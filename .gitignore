@@ -10,5 +10,12 @@ __pycache__/
 egs/**/local_setting.sh
 # Local result mirrors and sync scripts: they carry the cluster login host and account name.
 _results/
+_wmt_results/
 sync.sh
 .DS_Store
+# Raw data kept inside the repo folder (feature 17). Never commit.
+data/
+# Experiment yamls are local until selected. Files already tracked stay tracked; commit a new one
+# with `git add -f <file>`. List the ignored ones with `git status --short --ignored egs`.
+egs/**/sft_*.yaml
+egs/**/cpt_*.yaml

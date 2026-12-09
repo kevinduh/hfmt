@@ -241,6 +241,11 @@ Each feature directory contains three files:
   Granular, checkbox-style steps covering every aspect of the plan — think of it as a set of
   well-scoped GitLab issues. Items are **semantically grouped and ordered to capture
   dependencies** between them. Check items off as they are completed.
+  **Every group ends with a "Done when" block**: checkbox checks that show the group's work is
+  correct, not only that it ran or that a file exists. Use tests against hand-computed values,
+  controls expected to pass and to fail, counts compared with numbers measured beforehand, and a
+  rerun that must give the same result. Where a check cannot be run in the sandbox (Slurm, GPU),
+  say so and name the group that checks it on the cluster.
 
 There is also a single high-level **`decisions.md`** (project root). Update it infrequently
 and only to record important decisions and the context behind them — not routine progress.

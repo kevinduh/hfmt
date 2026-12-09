@@ -19,3 +19,6 @@ data/
 # with `git add -f <file>`. List the ignored ones with `git status --short --ignored egs`.
 egs/**/sft_*.yaml
 egs/**/cpt_*.yaml
+# Dataset preprocessing (feature 17): per-machine paths and the installed conda environments.
+dataset_preprocessing/local_setting.sh
+dataset_preprocessing/**/env/

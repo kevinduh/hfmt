@@ -33,25 +33,34 @@ Ground rules for every group:
 
 ## A. Scaffold and the CPU environment (§1, §6, R16)
 
-- [ ] `.gitignore`: add `data/` and the `env/` folders under `dataset_preprocessing/`. Check with
+- [x] `.gitignore`: add `data/` and the `env/` folders under `dataset_preprocessing/`. Check with
       `git status --short` that neither shows up any more.
-- [ ] Create `dataset_preprocessing/` with `core/`, `steps/`, `tools/`, `conf/`, `conf/subsets/`.
-- [ ] `local_setting.sh.example`: `HFMT_PREPROCESS_RAW_DIR`, `HFMT_PREPROCESS_WORK_DIR`,
+- [x] Create `dataset_preprocessing/` with `core/`, `steps/`, `tools/`, `conf/`, `conf/subsets/`.
+- [x] `local_setting.sh.example`: `HFMT_PREPROCESS_RAW_DIR`, `HFMT_PREPROCESS_WORK_DIR`,
       `HFMT_PREPROCESS_HELDOUT_DIR`, the optional `HFMT_PREPROCESS_ENV_ROOT`, the conda location.
       `local_setting.sh` itself is untracked (add it to `.gitignore`).
-- [ ] `core/requirements.txt`: PyYAML, numpy, pyarrow, matplotlib, with versions.
-- [ ] `core/environment.yaml`: the shared CPU environment (Python version, `core/requirements.txt`,
+- [x] `core/requirements.txt`: PyYAML, numpy, pyarrow, matplotlib, with versions.
+- [x] `core/environment.yaml`: the shared CPU environment (Python version, `core/requirements.txt`,
       `fasttext-turbo`).
-- [ ] `install.sh <cpu|comet_quality|laser_similarity|labse_similarity>`:
+- [x] `install.sh <cpu|comet_quality|laser_similarity|labse_similarity>`:
   - creates the environment from its `environment.yaml` in the `env/` folder next to it, or in
     `$HFMT_PREPROCESS_ENV_ROOT/<name>/` when that is set;
   - refuses an unknown name and an environment that already exists; prints the path it used.
-- [ ] Sandbox: `install.sh cpu` with `HFMT_PREPROCESS_ENV_ROOT` outside the repo folder.
+- [x] Sandbox: `install.sh cpu` with `HFMT_PREPROCESS_ENV_ROOT` outside the repo folder.
 
 ### Done when
-- [ ] `git status --short` shows no `data/` and no environment folder.
-- [ ] In the CPU environment, `python -c "import yaml, numpy, pyarrow, matplotlib, fasttext"` works.
-- [ ] `install.sh` refuses an unknown name and a second install of the same environment.
+Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
+- `install.sh cpu` took about 9 seconds and gave Python 3.12.16, PyYAML 6.0.4, numpy 2.5.5, pyarrow
+  26.0.1, matplotlib 3.11.2 and fasttext-turbo 0.1.1; these are now exact pins in
+  `core/environment.yaml`, and the install was repeated with the pins.
+- Also run: no argument (exit 2), a step whose `environment.yaml` does not exist yet (exit 1), the
+  default location without `HFMT_PREPROCESS_ENV_ROOT` (refuses an existing `core/env/`), conda not
+  on PATH without and with `HFMT_PREPROCESS_CONDA_SH`.
+- Not yet shown: the same install on the cluster (x86_64, its own conda and glibc). Group J.
+- `steps/`, `tools/` and `conf/subsets/` hold a `.gitkeep` until their first file arrives.
+- [x] `git status --short` shows no `data/` and no environment folder.
+- [x] In the CPU environment, `python -c "import yaml, numpy, pyarrow, matplotlib, fasttext"` works.
+- [x] `install.sh` refuses an unknown name and a second install of the same environment.
 
 ## B. Core: config, row ids, store (§1, §2, "Terms", "Pass 1 results are computed once")
 

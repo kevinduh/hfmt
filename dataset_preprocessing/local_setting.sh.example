@@ -1,0 +1,19 @@
+# Copy to local_setting.sh (untracked, one per machine) and edit the paths.
+# Sourced by dataset_preprocessing/install.sh, launch.sh and job.sh.
+
+# The mtdata train-parts folder: one line-aligned file pair per corpus. Read only.
+export HFMT_PREPROCESS_RAW_DIR=/path/to/train-parts
+# Everything the pipeline writes (shards, columns, row lists, reports, subsets) goes under here.
+# Reports contain sample rows: keep this folder out of version control.
+export HFMT_PREPROCESS_WORK_DIR=/path/to/preprocess_work
+# The folder that holds wmt24pp/ and wmt_devsets/ (the dev and test sets excluded by deduplicate).
+export HFMT_PREPROCESS_HELDOUT_DIR=/path/to/wmt25/mtdata
+
+# conda's activation script on this machine (the one install/path.sh sources). Only needed where
+# `conda` is not already on PATH.
+export HFMT_PREPROCESS_CONDA_SH=/path/to/conda/etc/profile.d/conda.sh
+
+# Optional. Where install.sh creates the environments, as <this folder>/<name>/. Unset: an env/
+# folder next to each environment.yaml inside the repo. Set it where the repo's filesystem is a
+# poor place for several GB of environments (a home quota).
+# export HFMT_PREPROCESS_ENV_ROOT=/path/to/environments

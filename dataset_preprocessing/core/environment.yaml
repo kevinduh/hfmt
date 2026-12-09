@@ -1,0 +1,18 @@
+# The shared CPU environment of the dataset preprocessing pipeline: used by length_statistics,
+# deduplicate and language_id, and by ingest, filter, report and subset.
+# Create it with: bash dataset_preprocessing/install.sh cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r requirements.txt
+      # Exact versions for this environment (requirements.txt gives the ranges every environment
+      # shares). Installed and import-tested with these on linux-aarch64, 2026-12-09.
+      - PyYAML==6.0.4
+      - numpy==2.5.5
+      - pyarrow==26.0.1
+      - matplotlib==3.11.2
+      # GlotLID's model card recommends fasttext-turbo: a drop-in `fasttext` with prebuilt wheels.
+      - fasttext-turbo==0.1.1

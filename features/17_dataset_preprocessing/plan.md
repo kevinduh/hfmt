@@ -128,8 +128,10 @@ What the corpus list implies (from what these corpora are and the sizes above, n
 
 - **The A100s were all in use when checked**, so a step must not be tied to one GPU type: the type
   is a setting per step and can be changed per launch (section 5).
-- Not collected: the V100s' memory, the conda location and whether a C++ compiler is present. They
-  are checked when the environments are installed.
+- Not collected: the V100s' memory and whether a C++ compiler is present. They are checked when
+  the environments are installed. `install.sh` assumes the `conda` command is available in the
+  shell it is run from (after `source install/path.sh`, for example); nothing else uses conda.
+  The machine-specific settings are three folders in `local_setting.sh`: raw, work and held-out.
 
 **Launch conventions to follow** (`egs/launch.sh`, `egs/job.sh`): submit and return; `LOCAL=1` runs
 here; `DRYRUN=1` prints the sbatch command; `--requeue --open-mode=append`; a GPU job waits until its GPU
@@ -270,7 +272,7 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 ├── launch.sh                          # launch.sh <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]
 ├── job.sh                             # one job: the step's env first on PATH, then a worker or a single job
 ├── install.sh                         # install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
-├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR, conda location
+├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR: the only settings
 ├── core/                              # Python package shared by all steps
 │   ├── config.py                      # dataclass schema, yaml loading, fingerprints
 │   ├── atomic.py                      # atomic file writes
@@ -298,8 +300,9 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   │   └── env/                       #   installed by install.sh (untracked)
 │   ├── laser_similarity/              # the same
 │   └── labse_similarity/              # the same
-├── tools/                             # the check against published annotations (section 9)
-│   ├── prepare_wmt24_annotations.py   # public WMT24 ja→zh annotations -> a raw folder + human scores
+├── tools/
+│   ├── compare_sample_with_full.py    # a step's values for the sampled rows: sample against full pipeline
+│   ├── prepare_wmt24_annotations.py   # section 9: public WMT24 ja→zh annotations -> a raw folder + human scores
 │   └── quality_model_check.py         # each quality model's agreement with the human scores
 └── conf/
     ├── wmt25_jpn-zho.yaml             # the pipeline: files, shard size, sample, steps, inputs, filters
@@ -327,8 +330,9 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
     to its definition. `job.sh` uses it by path (it puts the environment's `bin/` first on `PATH`;
     there is no `conda activate`, so a job needs no conda), so there are no environment names to collide
     or to remember.
-  - Where the repo's filesystem is a poor place for environments (a home quota),
-    `HFMT_PREPROCESS_ENV_ROOT` in `local_setting.sh` moves them to `<that folder>/<name>/`.
+  - There is no setting for another location (decided 2026-12-10, to keep the cluster setup to
+    the three folders in `local_setting.sh`). If the repo's filesystem ever runs short, an `env/`
+    folder can be a symbolic link to a folder elsewhere.
 - **The core imports only the standard library, PyYAML, numpy, pyarrow and matplotlib**, and every
   `environment.yaml` includes `core/requirements.txt`, so the core runs inside every environment.
   Model libraries are imported inside their step.
@@ -1004,8 +1008,9 @@ columns. The others:
 - **R15. Reports hold text.** Sample rows make reports data-bearing. They stay in the work folder and
   out of version control; if a proprietary dataset is ever processed, the same holds, and the number
   of sample rows can be set to 0.
-- **R16. Environments inside the repo folder.** They are large and must be ignored by git. Where a
-  home quota makes the repo folder a poor place for them, `HFMT_PREPROCESS_ENV_ROOT` moves them.
+- **R16. Environments inside the repo folder.** They are large (the CPU one is 545 MB; each GPU
+  one several GB, estimated) and must be ignored by git. There is no setting to move them; under a
+  home quota an `env/` folder can be a symbolic link.
 - **R17. Traditional Chinese targets.** At least 3.7 % of target lines are Traditional and the true
   share is higher, mostly in ccmatrix, wikimatrix and bible_uedin (A3); the task's target is
   Simplified (A4). With `include_traditional: false` (the default) those rows are dropped, which

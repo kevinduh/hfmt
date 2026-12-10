@@ -5,7 +5,8 @@ Generated from `plan.md` (state of 2026-12-09: design agreed, defaults confirmed
 
 - A to E build the core and can only be done in that order;
 - F, G, H (the CPU steps) each need A to E; I (subsets) needs one of them;
-- J runs F to I on the cluster; K (COMET) needs J's row lists for its full run only;
+- J runs the CPU steps on the cluster: J1 (ingest and `length_statistics`) needs A to F, J2 needs G to I;
+  K (COMET) needs J's row lists for its full run only;
 - L (the check) needs K's environment; M needs K and L; N and O need E and add to L; P needs M to O;
 - Q (docs) closes the feature.
 
@@ -37,16 +38,17 @@ Ground rules for every group:
       `git status --short` that neither shows up any more.
 - [x] Create `dataset_preprocessing/` with `core/`, `steps/`, `tools/`, `conf/`, `conf/subsets/`.
 - [x] `local_setting.sh.example`: `HFMT_PREPROCESS_RAW_DIR`, `HFMT_PREPROCESS_WORK_DIR`,
-      `HFMT_PREPROCESS_HELDOUT_DIR`, the optional `HFMT_PREPROCESS_ENV_ROOT`, the conda location.
+      `HFMT_PREPROCESS_HELDOUT_DIR`. (Two more settings were removed on 2026-12-10 to keep the
+      cluster setup simple: a conda location, since `install.sh` assumes `conda` is available, and
+      an environment root, since environments always sit in `env/` next to their definition.)
       `local_setting.sh` itself is untracked (add it to `.gitignore`).
 - [x] `core/requirements.txt`: PyYAML, numpy, pyarrow, matplotlib, with versions.
 - [x] `core/environment.yaml`: the shared CPU environment (Python version, `core/requirements.txt`,
       `fasttext-turbo`).
 - [x] `install.sh <cpu|comet_quality|laser_similarity|labse_similarity>`:
-  - creates the environment from its `environment.yaml` in the `env/` folder next to it, or in
-    `$HFMT_PREPROCESS_ENV_ROOT/<name>/` when that is set;
+  - creates the environment from its `environment.yaml` in the `env/` folder next to it;
   - refuses an unknown name and an environment that already exists; prints the path it used.
-- [x] Sandbox: `install.sh cpu` with `HFMT_PREPROCESS_ENV_ROOT` outside the repo folder.
+- [x] Sandbox: `install.sh cpu` (first outside the repo folder; since 2026-12-10 in `core/env/`).
 
 ### Done when
 Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
@@ -54,8 +56,8 @@ Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
   26.0.1, matplotlib 3.11.2 and fasttext-turbo 0.1.1; these are now exact pins in
   `core/environment.yaml`, and the install was repeated with the pins.
 - Also run: no argument (exit 2), a step whose `environment.yaml` does not exist yet (exit 1), the
-  default location without `HFMT_PREPROCESS_ENV_ROOT` (refuses an existing `core/env/`), conda not
-  on PATH without and with `HFMT_PREPROCESS_CONDA_SH`.
+  default location (refuses an existing `core/env/`), conda not
+  on PATH (exit 1 with a message; rerun on 2026-12-10 after the conda location variable was removed).
 - Not yet shown: the same install on the cluster (x86_64, its own conda and glibc). Group J.
 - `steps/`, `tools/` and `conf/subsets/` hold a `.gitkeep` until their first file arrives.
 - [x] `git status --short` shows no `data/` and no environment folder.
@@ -337,9 +339,10 @@ Result (2026-12-10, sandbox, made-up data only):
 - [x] `DRYRUN=1 launch.sh ingest` on the real pipeline yaml prints the sbatch command for the full
       ingest and writes nothing; `SAMPLE=1 launch.sh status` on the real sample prints its counts
       (29,225 rows, 6 shards).
-- [ ] Not verifiable in the sandbox, checked in J and K: the sbatch array itself, the use of the
-      environment in `job.sh` on the cluster (including whether a `module load` is needed, which
-      would go into `local_setting.sh`), requeue, and the wait for a usable GPU.
+- [ ] Not verifiable in the sandbox, checked in J1 (items J1.5, J1.9, J1.10): the sbatch array
+      itself, the use of the environment in `job.sh` on the cluster (including whether a `module
+      load` is needed, which would go into `local_setting.sh`), and requeue.
+- [ ] Not verifiable in the sandbox, checked in K: the wait for a usable GPU.
 
 ## F. `length_statistics` (§4, evidence 3.1)
 
@@ -380,10 +383,9 @@ Result (2026-12-10, sandbox):
 - [x] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `basic` filter run; the report opens. Both
       reports hold all 11 columns and 12 charts each; Claude read their structure and aggregate
       numbers, not the sample rows.
-- [ ] The developer opens the sample's report once:
-      `data/preprocess_work/wmt25_jpn-zho_sample/steps/length_statistics/filters/basic/report/report.html`
-- [ ] Not verifiable in the sandbox, checked in J: the step on all 27.4M rows on the cluster, where
-      the identical pairs must come to 254,527 (measured ahead on the raw files).
+- [ ] The developer opens the sample's report once (J1.6, on the cluster's copy of the sample).
+- [ ] Not verifiable in the sandbox, checked in J1 (J1.11): the step on all 27.4M rows on the
+      cluster, where the identical pairs must come to 254,527 (measured ahead on the raw files).
 
 ## G. `deduplicate` (§4, R5, evidence 3.2 and A5)
 
@@ -466,15 +468,99 @@ Result (2026-12-10, sandbox):
 
 ## J. The CPU steps on the cluster (build item 6)
 
-One step at a time; the developer reads each report before the next step.
+One step at a time; the developer reads each report before the next step. J1 can run now (A to F
+are built); J2 waits for G, H and I. Report results by item number; Claude ticks them.
 
-- [ ] **(cluster)** `local_setting.sh` with the three folders; `install.sh cpu`. Note the conda
-      location and whether a C++ compiler was needed.
-- [ ] **(cluster)** `SAMPLE=1`: ingest, then each CPU step's compute, report and filter. Confirms the
-      `cpu` partition settings.
-- [ ] **(cluster)** Full ingest (about 110 shards). `status` shows every corpus and 27,415,580 rows.
-- [ ] **(cluster)** `length_statistics`: compute, report. Developer decides the `basic` filter (any
-      relative length or ratio rule for outliers, any junk-rule condition) and runs it.
+Every command is run from the repo folder on a login node. Set these once per shell:
+
+```bash
+pipeline=dataset_preprocessing/conf/wmt25_jpn-zho.yaml
+launch="bash dataset_preprocessing/launch.sh"
+source dataset_preprocessing/local_setting.sh
+work=$HFMT_PREPROCESS_WORK_DIR
+python=dataset_preprocessing/core/env/bin/python      # the CPU environment's Python
+```
+
+### J1. Ingest and `length_statistics` (can run now)
+
+Setup
+- [ ] **J1.1 (cluster)** `cp dataset_preprocessing/local_setting.sh.example dataset_preprocessing/local_setting.sh`
+      and set `HFMT_PREPROCESS_RAW_DIR` and `HFMT_PREPROCESS_WORK_DIR` (the held-out folder is not
+      needed until G). Then `bash dataset_preprocessing/install.sh cpu`, from a shell in which `conda`
+      works (`command -v conda` prints something; `source install/path.sh` makes it so). Note
+      whether a C++ compiler was needed (fasttext-turbo), and any error.
+- [ ] **J1.2 (cluster)** The tests in that environment, on the login node (seconds; made-up data):
+      ```bash
+      for test in dataset_preprocessing/core/test_*.py dataset_preprocessing/steps/*/test_step.py \
+                  dataset_preprocessing/tools/test_*.py; do $python $test 2>&1 | tail -1; done
+      ```
+      Expected, in the loop's order: 9, 7, 10, 13, 8, 6, 18, 11 passed for the eight core files, then
+      4 and 4: 90 in all.
+
+The sample (the same 29,225 rows as in the sandbox: the seed is fixed)
+- [ ] **J1.3 (cluster)** `SAMPLE=1 DRYRUN=1 $launch ingest $pipeline` prints one `sbatch --chdir=<repo>
+      --partition=cpu ...` line and writes nothing.
+- [ ] **J1.4 (cluster)** `SAMPLE=1 $launch ingest $pipeline`, then, when the job has ended,
+      `SAMPLE=1 $launch status $pipeline` and `cut -f2,5 $work/wmt25_jpn-zho_sample/shards/files.tsv`.
+- [ ] **J1.5 (cluster)** `SAMPLE=1 $launch compute $pipeline length_statistics` (an array of 6 tasks),
+      then `SAMPLE=1 $launch status $pipeline`.
+- [ ] **J1.6 (cluster)** `SAMPLE=1 $launch report $pipeline length_statistics` and
+      `SAMPLE=1 $launch filter $pipeline length_statistics basic`, then status. Open
+      `$work/wmt25_jpn-zho_sample/steps/length_statistics/filters/basic/report/report.html` once.
+- [ ] **J1.7 (cluster)** `sacct -j <job ids> --format=JobID,JobName,State,Elapsed,MaxRSS,ExitCode` for
+      the four launches above.
+
+The full data
+- [ ] **J1.8 (cluster)** `$launch ingest $pipeline`; when it has ended, `$launch status $pipeline`,
+      `cut -f2,5 $work/wmt25_jpn-zho/shards/files.tsv`, `du -sh $work/wmt25_jpn-zho/shards`, and the
+      job's `Elapsed` and `MaxRSS` from `sacct`.
+- [ ] **J1.9 (cluster)** `$launch compute $pipeline length_statistics` (8 tasks). While it runs, cancel
+      one task: `scancel <job id>_3`. When the others have ended: `$launch status $pipeline`, then the
+      same `compute` command again, then status once more.
+- [ ] **J1.10 (cluster)** Optional, during a compute: `scontrol requeue <job id>_<task>`. The task's log
+      then shows a second `job.sh:` line with `restart 1`, and the shards it had done are skipped.
+- [ ] **J1.11 (cluster)** `$launch report $pipeline length_statistics`. The developer reads the report.
+      The flag counts without opening it:
+      ```bash
+      $python -c "import json,sys; s=json.load(open(sys.argv[1])); [print(k.split('.')[1], v['counts']) for k,v in s['columns'].items() if v.get('kind')=='flag']" \
+          $work/wmt25_jpn-zho/steps/length_statistics/report/statistics.json
+      ```
+- [ ] **J1.12 (cluster)** The developer decides whether `basic` stays as it is or gets a length, ratio or
+      junk rule (README of the step), then `$launch filter $pipeline length_statistics basic` and status.
+- [ ] **J1.13 (cluster)** `$python dataset_preprocessing/tools/compare_sample_with_full.py $pipeline length_statistics`
+- [ ] **J1.14 (cluster)** `time $launch status $pipeline` and `time DRYRUN=1 $launch compute $pipeline length_statistics`.
+
+#### Done when (J1)
+- [ ] J1.1: the environment installs; `$python -m pip freeze` shows the five pinned versions (PyYAML
+      6.0.4, numpy 2.5.5, pyarrow 26.0.1, matplotlib 3.11.2, fasttext-turbo 0.1.1). Whether
+      a compiler was needed is written into the plan.
+- [ ] J1.2: 90 tests pass on the cluster (x86_64; the sandbox is aarch64).
+- [ ] J1.4: the sample has **29,225 rows in 6 shards**, and `files.tsv` shows these line counts
+      (total 27,415,580), in this order: 1,625; 15,982; 18,098; 4,602,328; 83,892; 1,325,674;
+      12,403,136; 4,280,695; 1,267,153; 23,132; 124,260; 12,472; 118,258; 68,952; 12,214; 50; 34;
+      226; 1,661,283; 1,396,116; 0.
+- [ ] J1.5 to J1.7, Slurm mechanics: the array ran 6 tasks in the CPU environment (no `module load`
+      was needed, or the line is now in `local_setting.sh`), every task `COMPLETED`, one log per task
+      in `steps/length_statistics/logs/`, status shows `6 done, 0 stale, 0 failed, 0 pending`.
+- [ ] J1.6, the same numbers as in the sandbox: `basic` keeps **28,890 of 29,225**; the report shows
+      335 identical pairs and 0 empty sides. The developer has opened the report.
+- [ ] J1.8: **27,415,580 rows in 110 shards**; the same 21 line counts; the ingest's time, memory
+      and the shards' size are noted.
+- [ ] J1.9, resume: after the `scancel`, status shows pending shards and `0 failed`; the second
+      launch lists only those shards in its plan; afterwards `110 done` and
+      `27,415,580 of 27,415,580 input rows have a value`. The rows per second is noted.
+- [ ] J1.11: `source_equals_target` is true for **254,527** rows (measured ahead on the raw files).
+      The number of rows with an empty side is noted (not measured ahead).
+- [ ] J1.12: `basic` exists on the full data, status shows it up to date, its row count is noted.
+- [ ] J1.13, row identity: the tool prints `SAME` for all 29,225 sampled rows and 11 columns.
+- [ ] J1.14: the two times are noted (group E measured seconds on made-up rows only).
+- [ ] With J1.5, J1.9 and J1.10 done, E's open item (the sbatch array, the environment in `job.sh`,
+      requeue) and F's two open items are ticked. The wait for a usable GPU stays open until K.
+
+### J2. `deduplicate`, `language_id`, subsets (after G, H and I)
+
+- [ ] **(cluster)** `HFMT_PREPROCESS_HELDOUT_DIR` in `local_setting.sh`.
+- [ ] **(cluster)** `SAMPLE=1`: compute, report and filter of `deduplicate` and of `language_id`.
 - [ ] **(cluster)** `deduplicate`: compute, report. Developer decides `match` and `text` (compare
       with the counts measured ahead in §4) and runs the filter. Note the held-out matches, and the
       filter's time and memory on all rows (estimated, not measured, in the plan).
@@ -487,19 +573,11 @@ One step at a time; the developer reads each report before the next step.
 - [ ] Optional practice (evidence N9): read 100 sample rows per corpus from the reports, if a
       reader of the languages is available.
 
-### Done when
-- [ ] Slurm mechanics, on the sample: the array job runs in the CPU environment, logs land in
-      `steps/<step>/logs/`, every shard gets a marker. One task is cancelled mid-run with `scancel`
-      and the same command is launched again: only the missing shards are submitted.
-- [ ] Ingest: 27,415,580 rows, and the rows per corpus equal the table in the plan's "Starting
-      point".
-- [ ] The time `status` and the planning of a `compute` take on the full data is noted (group E
-      timed them on made-up rows only: seconds).
-- [ ] Row identity: for the sample's row ids, the exact pair hash in the sample pipeline equals the
-      one in the full pipeline.
+#### Done when (J2)
+- [ ] Row identity again, with hashes: `compare_sample_with_full.py $pipeline deduplicate language_id`
+      prints `SAME`.
 - [ ] The reports' counts against those measured ahead on the raw files (plan §4, evidence A3). A
       difference is explained before going on:
-  - identical source and target: 254,527 rows;
   - repeated exact pairs: 687,540 rows removed (before held-out matches); `normalised` about
     857,211 and `loose` about 2,601,772 (the earlier script's normalisation may differ slightly);
   - target rows with kana: 136,051; source rows without kana: 2,488,211;

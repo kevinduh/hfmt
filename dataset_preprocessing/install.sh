@@ -8,11 +8,11 @@
 # comet_quality, laser_similarity, labse_similarity: one environment per GPU step, defined in
 #      steps/<name>/environment.yaml.
 #
-# The environment is created in the env/ folder next to its environment.yaml, or in
-# $HFMT_PREPROCESS_ENV_ROOT/<name>/ when that variable is set (local_setting.sh). The pipeline
-# activates environments by this path, so they have no names to collide or to remember.
+# The environment is created in the env/ folder next to its environment.yaml (git-ignored). The
+# pipeline uses environments by this path, so they have no names to collide or to remember.
 #
-# It refuses an unknown name and a folder that already exists; to reinstall, remove that folder.
+# It needs the conda command (run it from a shell in which conda works), and refuses an unknown
+# name and a folder that already exists; to reinstall, remove that folder.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,11 +36,6 @@ case " $names " in
         ;;
 esac
 
-# Per-machine settings: HFMT_PREPROCESS_ENV_ROOT and HFMT_PREPROCESS_CONDA_SH are read here.
-if [ -f "$here/local_setting.sh" ]; then
-    source "$here/local_setting.sh"
-fi
-
 if [ "$name" = "cpu" ]; then
     definition="$here/core/environment.yaml"
 else
@@ -51,11 +46,7 @@ if [ ! -f "$definition" ]; then
     exit 1
 fi
 
-if [ -n "${HFMT_PREPROCESS_ENV_ROOT:-}" ]; then
-    target="$HFMT_PREPROCESS_ENV_ROOT/$name"
-else
-    target="$(dirname "$definition")/env"
-fi
+target="$(dirname "$definition")/env"
 if [ -e "$target" ]; then
     echo "The environment '$name' already exists at $target." >&2
     echo "Remove that folder to reinstall it." >&2
@@ -63,12 +54,9 @@ if [ -e "$target" ]; then
 fi
 
 if ! command -v conda >/dev/null 2>&1; then
-    if [ -z "${HFMT_PREPROCESS_CONDA_SH:-}" ] || [ ! -f "$HFMT_PREPROCESS_CONDA_SH" ]; then
-        echo "conda is not on PATH. Set HFMT_PREPROCESS_CONDA_SH in $here/local_setting.sh" >&2
-        echo "to conda's etc/profile.d/conda.sh (see local_setting.sh.example)." >&2
-        exit 1
-    fi
-    source "$HFMT_PREPROCESS_CONDA_SH"
+    echo "The conda command is not available in this shell. Make it available first, for example" >&2
+    echo "with: source install/path.sh" >&2
+    exit 1
 fi
 
 echo "Creating the environment '$name' from $definition"

@@ -35,28 +35,26 @@ SHARD_ZERO = [(1, 1), (1, 2), (1, 3), (1, 4)]
 GPU_SLURM = {"partition": "gpu", "gres": "gpu:a100:1", "time": "2:00:00", "mem_gb": 16, "cpus": 4}
 
 
-def with_environments(*names):
-    """Run a test with HFMT_PREPROCESS_ENV_ROOT at a made-up folder in which the named environments look installed.
+def with_cpu_environment(installed=True):
+    """Run a test with a made-up folder in place of ``core/``, in which the CPU environment is installed or not.
 
-    The test gets that folder as its argument. The variable is put back afterwards, so that nothing
-    run later in the same process (a launch.sh of another test) sees the made-up folder.
+    The test gets the environment's folder as its argument. ``runner.CORE_DIR`` is put back
+    afterwards. This keeps the tests independent of whether the real environment is installed.
     """
 
     def decorate(test):
         def wrapped():
-            root = tempfile.mkdtemp(prefix="environments_")
-            for name in names:
-                os.makedirs(os.path.join(root, name, "bin"))
-                with open(os.path.join(root, name, "bin", "python"), "w", encoding="utf-8") as handle:
+            core_dir = tempfile.mkdtemp(prefix="core_")
+            if installed:
+                os.makedirs(os.path.join(core_dir, "env", "bin"))
+                with open(os.path.join(core_dir, "env", "bin", "python"), "w", encoding="utf-8") as handle:
                     handle.write("")
-            before = os.environ.get(runner.ENVIRONMENT_ROOT_VARIABLE)
-            os.environ[runner.ENVIRONMENT_ROOT_VARIABLE] = root
+            real_core_dir = runner.CORE_DIR
+            runner.CORE_DIR = core_dir
             try:
-                test(root)
+                test(os.path.join(core_dir, "env"))
             finally:
-                os.environ.pop(runner.ENVIRONMENT_ROOT_VARIABLE, None)
-                if before is not None:
-                    os.environ[runner.ENVIRONMENT_ROOT_VARIABLE] = before
+                runner.CORE_DIR = real_core_dir
 
         wrapped.__name__ = test.__name__
         return wrapped
@@ -170,7 +168,7 @@ def test_limit_shards_takes_the_first_pending_shards():
 # ----------------------------------------------------------------------------------------------
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_dry_run_sbatch_command(environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[], quality_step={"slurm": dict(GPU_SLURM), "array_tasks": 2})
     work_folder = store.WorkFolder(pipeline.work_folder)
@@ -185,7 +183,7 @@ def test_dry_run_sbatch_command(environments):
     ]
     assert output.startswith(f"--output={logs}/compute-") and output.endswith("-task%a.log")
     environment, module, plan_path = launch.job_arguments
-    assert environment == os.path.join(environments, "cpu")  # fake_score has no environment of its own
+    assert environment == environments  # the CPU environment: fake_score has none of its own
     assert module == "worker" and plan_path.startswith(f"{logs}/compute-") and plan_path.endswith(".json")
     # A dry run writes nothing.
     assert not os.path.exists(logs) and not os.path.exists(work_folder.pipeline_yaml)
@@ -212,12 +210,12 @@ def test_dry_run_sbatch_command(environments):
         "--partition=cpu", "--time=1:00:00", "--mem=4G", "--cpus-per-task=1", "--requeue", "--open-mode=append",
         "--job-name=filter-short",
     ]
-    assert launch.job_arguments == [os.path.join(environments, "cpu"), "filtering", cpu_step.path, "lengths", "short"]
+    assert launch.job_arguments == [environments, "filtering", cpu_step.path, "lengths", "short"]
     launch = runner.launch_report(cpu_step, "lengths", Flags(dry_run=True), rows=["all"])
     assert launch.job_arguments[1:] == ["report", cpu_step.path, "lengths", "--rows", "all"]
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_jobs_are_told_when_they_address_the_sample(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[])
     block = {"fraction": 0.5, "minimum_rows_per_corpus": 1, "seed": 1, "shard_size": 2}
@@ -262,17 +260,23 @@ def test_bash_output_survives_spaces_and_quotes():
     assert printed == ["array", "2"] + launch.sbatch_arguments + launch.job_arguments + launch.local_logs
 
 
-@with_environments()
+@with_cpu_environment(installed=False)
 def test_environment_must_be_installed(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[])
     expect_error(RunnerError, lambda: runner.launch_compute(pipeline, "quality", Flags()), "'cpu' is not installed", "install.sh cpu")
     assert not os.path.exists(store.WorkFolder(pipeline.work_folder).logs_dir("quality"))  # refused before the plan is written
     assert runner.launch_compute(pipeline, "quality", Flags(dry_run=True)).mode == runner.ARRAY  # a dry run only warns
-    # Without HFMT_PREPROCESS_ENV_ROOT an environment sits next to its definition.
-    del os.environ[runner.ENVIRONMENT_ROOT_VARIABLE]  # put back by with_environments
+    # An environment sits in the env/ folder next to its definition: core/ for the CPU one, the step's folder otherwise.
     package = os.path.dirname(os.path.dirname(os.path.abspath(runner.__file__)))
-    assert runner.environment_folder("cpu") == os.path.join(package, "core", "env")
+    assert runner.environment_folder("cpu") == os.path.join(runner.CORE_DIR, "env")
     assert runner.environment_folder("comet_quality") == os.path.join(package, "steps", "comet_quality", "env")
+    assert runner.environment_folder("comet_quality", "/made/up/steps") == "/made/up/steps/comet_quality/env"
+
+
+def test_the_cpu_environment_is_looked_for_in_core():
+    package = os.path.dirname(os.path.dirname(os.path.abspath(runner.__file__)))
+    assert runner.CORE_DIR == os.path.join(package, "core")
+    assert runner.environment_folder("cpu") == os.path.join(package, "core", "env")
 
 
 # ----------------------------------------------------------------------------------------------
@@ -280,7 +284,7 @@ def test_environment_must_be_installed(_environments):
 # ----------------------------------------------------------------------------------------------
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_worker_computes_only_rows_without_a_value(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=SHARD_ZERO + [(1, 5), (2, 3)])
     before = stored(pipeline, "quality")
@@ -316,7 +320,7 @@ def test_worker_computes_only_rows_without_a_value(_environments):
     assert runner.launch_compute(pipeline, "quality", Flags(local=True)).mode == runner.NOTHING
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_larger_input_computes_only_the_new_rows(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[])
     filtering.run_filter(pipeline, "lengths", "short", write_report=False)
@@ -337,7 +341,7 @@ def test_larger_input_computes_only_the_new_rows(_environments):
     ).tolist()
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_stale_step_is_refused_then_recomputed(_environments):
     pipeline = made_up_scored_pipeline()  # every row has a value, made by the model 'made-up-model'
     changed = reload_with(pipeline, lambda raw: step_entry(raw, "quality").update(model="another-made-up-model"))
@@ -381,7 +385,7 @@ def test_stale_step_is_refused_then_recomputed(_environments):
     assert units_of(changed, "quality", ["all"]) == [(0, DONE, 4, 0), (1, DONE, 4, 0), (2, DONE, 2, 0)]
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_failed_shard_is_marked_and_the_others_go_on(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[])
     work_folder = store.WorkFolder(pipeline.work_folder)
@@ -433,7 +437,7 @@ def test_wait_for_gpu_tries_again_then_gives_up():
     assert pauses == [30] * 5  # six tries, five pauses between them
 
 
-@with_environments("cpu")
+@with_cpu_environment()
 def test_a_task_waits_for_its_gpu_when_the_launch_asked_for_one(_environments):
     on_gpu = made_up_scored_pipeline(rows_with_quality=[], quality_step={"slurm": dict(GPU_SLURM)})
     step = load_step(on_gpu.step("quality"), on_gpu)

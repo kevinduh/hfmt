@@ -65,9 +65,7 @@ shift 2
 if [ -f "$here/local_setting.sh" ]; then source "$here/local_setting.sh"; fi
 
 # 3. The runner runs in the CPU environment, by path. Nothing from the caller's Python setup is used.
-if [ -n "${HFMT_PREPROCESS_ENV_ROOT:-}" ]; then cpu_environment="$HFMT_PREPROCESS_ENV_ROOT/cpu"
-else cpu_environment="$here/core/env"; fi
-python="$cpu_environment/bin/python"
+python="$here/core/env/bin/python"
 if [ ! -x "$python" ]; then
     echo "launch.sh: the CPU environment is not installed (no $python)." >&2
     echo "Run: bash dataset_preprocessing/install.sh cpu" >&2

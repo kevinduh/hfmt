@@ -75,7 +75,7 @@ from dataset_preprocessing.core.store import (
 
 ARRAY, SINGLE, NOTHING = "array", "single", "none"
 CPU_ENVIRONMENT = "cpu"
-ENVIRONMENT_ROOT_VARIABLE = "HFMT_PREPROCESS_ENV_ROOT"
+CORE_DIR = os.path.join(PACKAGE_DIR, "core")  # holds the CPU environment's definition and, once installed, its env/
 COMMANDS = ("ingest", "compute", "filter", "report", "subset", "status")
 
 
@@ -178,11 +178,8 @@ def split_units(units: Sequence[WorkUnit], tasks: int) -> List[List[int]]:
 
 
 def environment_folder(name: str, steps_dir: str = DEFAULT_STEPS_DIR) -> str:
-    """Where ``install.sh <name>`` creates an environment: under ``HFMT_PREPROCESS_ENV_ROOT``, or next to its definition."""
-    root = os.environ.get(ENVIRONMENT_ROOT_VARIABLE)
-    if root:
-        return os.path.join(root, name)
-    definition_dir = os.path.join(PACKAGE_DIR, "core") if name == CPU_ENVIRONMENT else os.path.join(steps_dir, name)
+    """Where ``install.sh <name>`` creates an environment: the ``env/`` folder next to its definition."""
+    definition_dir = CORE_DIR if name == CPU_ENVIRONMENT else os.path.join(steps_dir, name)
     return os.path.join(definition_dir, "env")
 
 

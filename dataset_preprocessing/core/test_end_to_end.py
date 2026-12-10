@@ -266,7 +266,7 @@ def test_a_job_runs_the_code_of_the_checkout_it_was_launched_from():
     package = os.path.join(checkout, "dataset_preprocessing")
     original = os.path.join(REPOSITORY, "dataset_preprocessing")
     shutil.copytree(original, package, ignore=shutil.ignore_patterns("__pycache__", "env"))
-    if os.path.isdir(os.path.join(original, "core", "env")):  # the CPU environment, where it sits inside the repo
+    if os.path.isdir(os.path.join(original, "core", "env")):  # the copy uses this repo's CPU environment
         os.symlink(os.path.join(original, "core", "env"), os.path.join(package, "core", "env"))
     worker_file = os.path.join(package, "core", "worker.py")
     with open(worker_file, encoding="utf-8") as handle:

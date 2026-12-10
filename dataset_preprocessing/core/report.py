@@ -27,6 +27,7 @@ import html
 import io
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -34,10 +35,17 @@ import numpy as np
 
 from dataset_preprocessing.core import filtering
 from dataset_preprocessing.core.atomic import atomic_write_bytes, atomic_write_json, atomic_write_text
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, FilterConfig, PipelineConfig
+from dataset_preprocessing.core.config import (
+    DEFAULT_STEPS_DIR,
+    ConfigError,
+    FilterConfig,
+    PipelineConfig,
+    load_pipeline,
+    save_resolved,
+)
 from dataset_preprocessing.core.filtering import AT_LEAST, AT_MOST, FilterOutcome
 from dataset_preprocessing.core.step import NUMBER
-from dataset_preprocessing.core.store import Table, WorkFolder, load_table
+from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
 
 if TYPE_CHECKING:
     from dataset_preprocessing.core.step import Step
@@ -555,3 +563,40 @@ def run_report(
     out_dir = WorkFolder(pipeline.work_folder).report_dir(step_name)
     write_report(pipeline, step, table, out_dir)
     return out_dir
+
+
+def parse_row_list_names(text: str) -> List[str]:
+    """``a,b`` on the command line: one row-list name or several, separated by commas."""
+    names = [name.strip() for name in text.split(",") if name.strip()]
+    if not names:
+        raise ConfigError("--rows: expected a row-list name, or several separated by commas.")
+    return names
+
+
+def main(arguments: Optional[Sequence[str]] = None) -> int:
+    """``python -m dataset_preprocessing.core.report <pipeline yaml> <step> [--rows <row list>[,...]] [--sample]``."""
+    import argparse
+
+    from dataset_preprocessing.core import rows as rows_module
+    from dataset_preprocessing.core.step import StepError
+
+    parser = argparse.ArgumentParser(prog="python -m dataset_preprocessing.core.report")
+    parser.add_argument("pipeline_yaml")
+    parser.add_argument("step")
+    parser.add_argument("--rows", default=None, help="a row list, or several separated by commas; default: the step's input")
+    parser.add_argument("--sample", action="store_true", help="address the sample (also: SAMPLE=1)")
+    options = parser.parse_args(arguments)
+    try:
+        pipeline = load_pipeline(options.pipeline_yaml, sample=True if options.sample else None)
+        row_lists = None if options.rows is None else parse_row_list_names(options.rows)
+        out_dir = run_report(pipeline, options.step, rows=row_lists)
+    except (ConfigError, StoreError, StepError, rows_module.RowListError) as error:
+        print(f"report: {error}", file=sys.stderr)
+        return 1
+    save_resolved(pipeline)
+    print(f"Report of step '{options.step}' of pipeline '{pipeline.name}': {os.path.join(out_dir, 'report.html')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

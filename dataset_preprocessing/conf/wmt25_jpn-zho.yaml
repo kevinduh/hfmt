@@ -49,5 +49,11 @@ ignore:
   - ".valid.*"
   - "*.meta.jsonl.gz"
 
-# Steps are added here as they are built (todo groups F to O).
+# Steps are added here as they are built (todo groups F to O). One step is launched at a time, by
+# name. Every step names its input rows and the Slurm resources of one array task; compute splits
+# the pending shards over array_tasks tasks. Starting values:
+#   a CPU step:    slurm: {partition: cpu, time: "4:00:00", mem_gb: 16, cpus: 4}
+#   a model step:  slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+#                  array_tasks: 4 at most, the per-user GPU limit. The GPU type of one launch is
+#                  changed on the command line: --gres gpu:l40s:1
 steps: []

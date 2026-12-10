@@ -9,7 +9,8 @@ Everything a pipeline writes goes under ``$HFMT_PREPROCESS_WORK_DIR/<pipeline na
     shards/shard-00000.parquet                      file_id, line of each row of the shard
     steps/<step>/columns/shard-00000.parquet        pass 1: that step's columns for the shard
     steps/<step>/columns/shard-00000.done.json      rows with a value, seconds, host, job id, fingerprint
-    steps/<step>/logs/
+    steps/<step>/columns/shard-00000.failed.json    the error of the last attempt, if it failed
+    steps/<step>/logs/                              per launch: the plan (compute-<launch>.json) and the logs
     steps/<step>/report/                            report on the columns, without a filter
     steps/<step>/filters/<filter>/kept.parquet      pass 2: the row list (file_id, line)
     steps/<step>/filters/<filter>/filter.yaml       input, parameters, resolved thresholds, counts
@@ -154,8 +155,17 @@ class WorkFolder:
     def marker(self, step: str, shard: int) -> str:
         return os.path.join(self.step_dir(step), "columns", f"{shard_name(shard)}.done.json")
 
+    def failure(self, step: str, shard: int) -> str:
+        """The marker of a (step, shard) whose last attempt failed; removed when the shard is written."""
+        return os.path.join(self.step_dir(step), "columns", f"{shard_name(shard)}.failed.json")
+
     def logs_dir(self, step: str) -> str:
         return os.path.join(self.step_dir(step), "logs")
+
+    @property
+    def pipeline_logs_dir(self) -> str:
+        """Logs of jobs that belong to no step (the ingest)."""
+        return os.path.join(self.root, "logs")
 
     def report_dir(self, step: str) -> str:
         return os.path.join(self.step_dir(step), "report")
@@ -219,7 +229,7 @@ class WorkFolder:
         shards = self.shard_indices()
         if not shards:
             raise StoreError(f"Nothing has been ingested into {self.root} (no shards).")
-        return np.unique(np.concatenate([self.read_shard_rows(shard) for shard in shards]))
+        return rows_module.sorted_unique(np.concatenate([self.read_shard_rows(shard) for shard in shards]))
 
     # -- the table of raw files ----------------------------------------------------------------
 
@@ -272,6 +282,37 @@ def shard_state(work_folder: WorkFolder, step: str, shard: int, fingerprint: str
     if marker is None or not os.path.isfile(work_folder.columns(step, shard)):
         return MISSING
     return DONE if marker.get("fingerprint") == fingerprint else STALE
+
+
+def write_failure(work_folder: WorkFolder, step: str, shard: int, error: BaseException) -> dict:
+    """Record that the last attempt at a (step, shard) failed. The traceback is in the task's log."""
+    failure = {
+        "error": type(error).__name__,
+        "message": str(error)[:500],
+        "host": socket.gethostname(),
+        "job_id": os.environ.get("SLURM_ARRAY_JOB_ID") or os.environ.get("SLURM_JOB_ID"),
+        "task_id": os.environ.get("SLURM_ARRAY_TASK_ID"),
+        "failed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    atomic_write_json(work_folder.failure(step, shard), failure)
+    return failure
+
+
+def read_failure(work_folder: WorkFolder, step: str, shard: int) -> Optional[dict]:
+    """The failure marker of a (step, shard), or None when its last attempt did not fail."""
+    path = work_folder.failure(step, shard)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def clear_failure(work_folder: WorkFolder, step: str, shard: int) -> None:
+    """Remove the failure marker of a (step, shard), if there is one."""
+    try:
+        os.remove(work_folder.failure(step, shard))
+    except FileNotFoundError:
+        pass
 
 
 def _positions_in_shard(shard_keys: np.ndarray, keys: np.ndarray, what: str) -> np.ndarray:
@@ -454,7 +495,7 @@ def load_table(
     if rows is None:
         wanted = None
     elif isinstance(rows, np.ndarray):
-        wanted = np.unique(rows.astype(np.int64))
+        wanted = rows_module.sorted_unique(rows)
     else:
         wanted = rows_module.resolve_row_list(rows, work_folder)
 
@@ -463,7 +504,7 @@ def load_table(
     present_parts: Dict[str, List[np.ndarray]] = {name: [] for name in columns}
     for shard in work_folder.shard_indices():
         shard_keys = work_folder.read_shard_rows(shard)
-        selected = np.ones(shard_keys.size, dtype=bool) if wanted is None else np.isin(shard_keys, wanted)
+        selected = np.ones(shard_keys.size, dtype=bool) if wanted is None else rows_module.contains(wanted, shard_keys)
         if not selected.any():
             continue
         key_parts.append(shard_keys[selected])

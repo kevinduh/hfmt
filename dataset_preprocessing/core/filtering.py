@@ -3,7 +3,8 @@
 A filter reads columns for a row list and writes the list of rows it keeps:
 
     steps/<step>/filters/<filter name>/kept.parquet    the row list (file_id, line)
-    steps/<step>/filters/<filter name>/filter.yaml     input, parameters, resolved thresholds, counts
+    steps/<step>/filters/<filter name>/filter.yaml     input, parameters, resolved thresholds, counts,
+                                                       the fingerprints of the steps whose columns it read
     steps/<step>/filters/<filter name>/report/         the step's report, with the filter marked
 
 The default filter applies conditions to columns; all of them must hold for a row to be kept:
@@ -27,16 +28,25 @@ import datetime
 import hashlib
 import math
 import os
+import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import yaml
 
 from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.atomic import atomic_write_text
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, Condition, FilterConfig, PipelineConfig
-from dataset_preprocessing.core.store import Table, WorkFolder, load_table
+from dataset_preprocessing.core.config import (
+    DEFAULT_STEPS_DIR,
+    Condition,
+    ConfigError,
+    FilterConfig,
+    PipelineConfig,
+    load_pipeline,
+    save_resolved,
+)
+from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
 
 if TYPE_CHECKING:
     from dataset_preprocessing.core.step import Step
@@ -194,11 +204,30 @@ def apply_conditions(table: Table, step: "Step", filter_config: FilterConfig) ->
 
 def row_list_digest(keys: np.ndarray) -> str:
     """A short hash of a row list, to tell later whether it is still the one a filter was made from."""
-    return hashlib.sha256(np.sort(np.asarray(keys, dtype=np.int64)).tobytes()).hexdigest()[:16]
+    return hashlib.sha256(rows_module.sorted_unique(keys).tobytes()).hexdigest()[:16]
 
 
 def _plain_condition(condition: Condition) -> Dict[str, Any]:
     return {"column": condition.column, condition.operator: condition.value}
+
+
+def filter_parameters(filter_config: FilterConfig) -> Dict[str, Any]:
+    """A filter's parameters as ``filter.yaml`` records them. ``status`` compares them with the config."""
+    return {
+        "keep": [_plain_condition(condition) for condition in filter_config.conditions],
+        "missing": filter_config.missing,
+        **dict(filter_config.settings),
+    }
+
+
+def column_fingerprints(pipeline: PipelineConfig, columns: Sequence[str]) -> Dict[str, str]:
+    """The fingerprint of every step whose columns a filter reads (columns are named ``<step>.<column>``).
+
+    ``status`` compares them with the config: a filter is out of date once a step it read was
+    recomputed with another checkpoint or precision.
+    """
+    steps = dict.fromkeys(column.partition(".")[0] for column in columns)
+    return {name: pipeline.step(name).fingerprint for name in steps}
 
 
 def run_filter(
@@ -235,11 +264,8 @@ def run_filter(
         "filter": filter_name,
         "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "input": inputs,
-        "parameters": {
-            "keep": [_plain_condition(condition) for condition in filter_config.conditions],
-            "missing": filter_config.missing,
-            **dict(filter_config.settings),
-        },
+        "parameters": filter_parameters(filter_config),
+        "column_fingerprints": column_fingerprints(pipeline, step.filter_columns(filter_config)),
         "resolved": [condition.as_plain() for condition in outcome.resolved],
         "counts": {
             "input": len(table),
@@ -264,3 +290,31 @@ def read_filter_record(work_folder: WorkFolder, step_name: str, filter_name: str
         return None
     with open(path, encoding="utf-8") as handle:
         return yaml.safe_load(handle)
+
+
+def main(arguments: Optional[Sequence[str]] = None) -> int:
+    """``python -m dataset_preprocessing.core.filtering <pipeline yaml> <step> <filter name> [--sample]``."""
+    arguments = list(sys.argv[1:] if arguments is None else arguments)
+    sample = True if "--sample" in arguments else None  # None: SAMPLE=1 in the environment decides
+    arguments = [argument for argument in arguments if argument != "--sample"]
+    if len(arguments) != 3:
+        print("Usage: python -m dataset_preprocessing.core.filtering <pipeline yaml> <step> <filter name> [--sample]", file=sys.stderr)
+        return 2
+    from dataset_preprocessing.core.step import StepError
+
+    try:
+        pipeline = load_pipeline(arguments[0], sample=sample)
+        summary = run_filter(pipeline, arguments[1], arguments[2])
+    except (ConfigError, FilterError, StoreError, StepError, rows_module.RowListError) as error:
+        print(f"filter: {error}", file=sys.stderr)
+        return 1
+    save_resolved(pipeline)
+    print(f"Filter '{summary.step}/{summary.filter}' of pipeline '{pipeline.name}'")
+    print(f"  input rows: {summary.rows_in:,}    without a value: {summary.rows_without_value:,}    kept: {summary.rows_kept:,}")
+    print(f"  row list: {summary.row_list_path}")
+    print(f"  report:   {os.path.join(WorkFolder(pipeline.work_folder).filter_report_dir(summary.step, summary.filter), 'report.html')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

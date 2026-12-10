@@ -2,7 +2,7 @@
 
 Run once per pipeline, as one CPU job:
 
-    python -m dataset_preprocessing.core.ingest <pipeline yaml>        (SAMPLE=1 for the sample)
+    python -m dataset_preprocessing.core.ingest <pipeline yaml> [--sample]     (or SAMPLE=1)
 
 It reads every file pair the pipeline yaml lists, in the yaml's order, and writes
 
@@ -188,8 +188,11 @@ class _ShardWriter:
         self._keys, self._source, self._target = [], [], []
 
 
-def ingest(pipeline: PipelineConfig) -> IngestSummary:
-    """Copy the pipeline's raw files into shards in its work folder. See the module docstring."""
+def check_can_ingest(pipeline: PipelineConfig) -> None:
+    """The checks that cost nothing: no ingest is there already, and the raw folder matches the yaml.
+
+    ``ingest`` runs them first; the launcher runs them before it submits the job.
+    """
     work_folder = WorkFolder(pipeline.work_folder)
     if os.path.exists(work_folder.manifest):
         raise IngestError(
@@ -203,6 +206,12 @@ def ingest(pipeline: PipelineConfig) -> IngestSummary:
             "Remove that folder and run the ingest again."
         )
     check_raw_folder(pipeline)
+
+
+def ingest(pipeline: PipelineConfig) -> IngestSummary:
+    """Copy the pipeline's raw files into shards in its work folder. See the module docstring."""
+    work_folder = WorkFolder(pipeline.work_folder)
+    check_can_ingest(pipeline)
     line_counts = count_file_pairs(pipeline)  # also checks that the sides are aligned, before anything is written
 
     writer = _ShardWriter(work_folder, pipeline)
@@ -316,11 +325,13 @@ def format_summary(pipeline: PipelineConfig, summary: IngestSummary) -> str:
 def main(arguments: Optional[Sequence[str]] = None) -> int:
     """``python -m dataset_preprocessing.core.ingest <pipeline yaml>``."""
     arguments = list(sys.argv[1:] if arguments is None else arguments)
+    sample = True if "--sample" in arguments else None  # None: SAMPLE=1 in the environment decides
+    arguments = [argument for argument in arguments if argument != "--sample"]
     if len(arguments) != 1:
-        print("Usage: python -m dataset_preprocessing.core.ingest <pipeline yaml>   (SAMPLE=1 for the sample)", file=sys.stderr)
+        print("Usage: python -m dataset_preprocessing.core.ingest <pipeline yaml> [--sample]   (or SAMPLE=1)", file=sys.stderr)
         return 2
     try:
-        pipeline = load_pipeline(arguments[0])
+        pipeline = load_pipeline(arguments[0], sample=sample)
         summary = ingest(pipeline)
     except (ConfigError, IngestError) as error:
         print(f"ingest: {error}", file=sys.stderr)

@@ -268,7 +268,7 @@ order the work starts in, cheapest first; it may change with what the reports sh
 dataset_preprocessing/                 # own top-level folder; nothing under egs/, hfmt/ or conf/ changes
 ├── README.md
 ├── launch.sh                          # launch.sh <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]
-├── job.sh                             # one array task: activate the step's env, run its work units
+├── job.sh                             # one job: the step's env first on PATH, then a worker or a single job
 ├── install.sh                         # install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
 ├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR, conda location
 ├── core/                              # Python package shared by all steps
@@ -279,7 +279,8 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── step.py                        # the step interface: columns, compute, filter, report sections
 │   ├── filtering.py                   # the default filter (conditions), filter.yaml
 │   ├── report.py                      # the default report
-│   ├── runner.py  worker.py           # plan pending work units, sbatch commands, status; run units
+│   ├── runner.py                      # plans a launch (pending work units, sbatch options), status
+│   ├── worker.py                      # one array task: computes its share of the pending shards
 │   ├── ingest.py  subset.py
 │   ├── requirements.txt               # PyYAML, numpy, pyarrow, matplotlib
 │   ├── environment.yaml               # the shared CPU environment: the above plus GlotLID's fastText
@@ -323,7 +324,8 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
   - `comet_quality`, `laser_similarity`, `labse_similarity`: one each, with its own torch, so a
     dependency problem in one cannot block another.
   - `bash dataset_preprocessing/install.sh <name>` creates an environment in the `env/` folder next
-    to its definition. `job.sh` activates it by path, so there are no environment names to collide
+    to its definition. `job.sh` uses it by path (it puts the environment's `bin/` first on `PATH`;
+    there is no `conda activate`, so a job needs no conda), so there are no environment names to collide
     or to remember.
   - Where the repo's filesystem is a poor place for environments (a home quota),
     `HFMT_PREPROCESS_ENV_ROOT` in `local_setting.sh` moves them to `<that folder>/<name>/`.
@@ -352,7 +354,10 @@ shards/shard-00000.jpn  shard-00000.zho         # text, copied once at ingest
 shards/shard-00000.parquet                      # file_id, line of each row of the shard
 steps/<step>/columns/shard-00000.parquet        # pass 1: that step's columns for the shard
 steps/<step>/columns/shard-00000.done.json      #   rows with a value, seconds, host, job id, fingerprint
-steps/<step>/logs/
+steps/<step>/columns/shard-00000.failed.json    #   the error of the shard's last attempt, if it failed
+steps/<step>/logs/compute-<launch>.json         # the plan of one launch: the shards of each task, its input
+steps/<step>/logs/compute-<launch>-task<n>.log  #   and one log per task; filter-<name>-<launch>.log, report-<launch>.log
+logs/ingest-<launch>.log
 steps/<step>/report/                            # report on the columns, without a filter
 steps/<step>/filters/<filter name>/kept.parquet # pass 2: the row list (file_id, line)
 steps/<step>/filters/<filter name>/filter.yaml  #   input, parameters, resolved thresholds, counts
@@ -658,15 +663,56 @@ A condition may name another step's column as `<step>.<column>`.
 
 - All are `bash dataset_preprocessing/launch.sh <command> ...`. `compute` submits one sbatch array per
   step: each task takes its share of the pending shards and works through them, writing a marker per
-  shard. `filter`, `report` and `subset` are single CPU jobs.
+  shard. `ingest`, `filter`, `report` and `subset` are single CPU jobs; `status` runs on the login node.
+- **A launch is checked before anything is submitted** (`core/runner.py`, in the CPU environment):
+  the step, filter and row lists exist, the pipeline is ingested, the step's environment is
+  installed, no shard is stale. It then writes a **plan file**,
+  `steps/<step>/logs/compute-<launch>.json`: the input, the step's settings and fingerprint, the code's
+  commit, and the shards of each task. Every launch also saves the resolved `pipeline.yaml`.
+- **The split over tasks**: the pending shards go out largest first (by rows to compute), each to
+  the task with the fewest rows so far. There are never more tasks than pending shards.
+- **A task works out again, when it runs, which rows of its shards have no value**
+  (`core/worker.py`). So a requeued task, or the same plan run twice, computes nothing twice. It
+  refuses to start if the step's checkpoint or precision in the yaml changed since the launch.
+- **A shard that fails does not stop its task.** It gets a `.failed.json` marker (the error; the
+  traceback is in the task's log), the task goes on with its next shard and ends with an error.
+  `status` lists failed shards; the next `compute` holds them again, and a shard that is then written
+  loses its marker.
+- **`--rows a,b`** names several row lists: the rows that are in every one.
 - **Resume is the same command.** Done shards are skipped, so after a crash, a time limit or a
   `scancel`, only the remaining shards are submitted. A requeued task redoes at most the shard it was on.
-- `SAMPLE=1` addresses the sample (section 3); `DRYRUN=1` prints the sbatch commands;
-  `LIMIT_SHARDS=1` restricts a run to the first shard: the pilot for a new step. `LOCAL=1` runs
-  without Slurm (`LOCAL_WORKERS=<n>` runs shard units in n processes): for tests and development.
+- `SAMPLE=1` addresses the sample (section 3); `DRYRUN=1` prints the sbatch command and writes
+  nothing; `LIMIT_SHARDS=<n>` restricts a run to the first n pending shards (1: the pilot for a new
+  step). `LOCAL=1` runs without Slurm, for tests and development: a `compute` in `LOCAL_WORKERS=<n>`
+  processes with one log per task as under Slurm, the single jobs in the foreground.
+- **A job is told what it works on by its command line**: the environment folder, the plan file,
+  `--sample`. **It runs in the repo folder, which is the folder it is started in**: `launch.sh`
+  starts it there (`sbatch --chdir`, or its own folder with `LOCAL=1`). sbatch runs a copy of
+  `job.sh`, which therefore cannot find the repo from its own location. It does not read
+  `HFMT_ROOT`: a shell profile that exports it for another checkout would make jobs run that
+  checkout's code (seen in the sandbox, whose shell setup exports it in every new shell).
+- **Stale shards**: `compute` refuses a step in which any shard is stale. `--rerun-stale`
+  recomputes the stale shards that hold input rows, replacing their files; a worker never merges
+  into a stale file.
+- **What `status` counts**, per step against its `input:` in the yaml: a shard is *stale* (made by
+  another fingerprint), else *failed* (its last attempt failed), else *pending* (an input row
+  without a value), else *done*. Rows per second is per task, over the last write of every shard;
+  the hours left assume the step's `array_tasks` tasks. When the step's input is a filter that has
+  not been run, the rows cannot be counted and it says so. A filter is *out of date* when an input
+  row list changed after it ran (their digests are in `filter.yaml`), when its input or parameters
+  in the yaml changed, or when a step whose columns it read has another checkpoint or precision now.
+- **Planning and `status` take seconds.** Row lists are sorted, so whether a shard's rows are in a
+  list is a binary search: 10 ms for a 250,000-row shard against a list of 24 million made-up keys
+  (numpy's `isin` took 12 s for the same, 22 minutes over 110 shards). `status` on 2 million made-up
+  rows with two steps takes 0.2 s. Not yet measured on the full data (group J).
+- `subset` refuses with a message until it is built (group I).
 - **One step is launched at a time**, in parallel over its shards. The tasks of one launch work on
   different shards, so they never write the same file.
-- GPU steps wait for a usable GPU first, as `egs/job.sh` does.
+- **Whether a job uses a GPU is said once, by the step's `slurm.gres` in the yaml.** A task whose
+  launch asked for a GPU waits for it to be usable first, for the reason `egs/job.sh` does (tasks
+  that start together race for GPUs in exclusive-process mode). The wait is in `core/worker.py`,
+  which reads the launch's `gres` from the plan file; under Slurm only, up to six tries 30 s apart,
+  each in a process of its own. `job.sh` is not told, and a step type declares nothing about it.
 - **The GPU type is the step's `slurm.gres`, and `--gres gpu:l40s:1` changes it for one launch.**
   `bash tools/gpu_free.sh a100 l40s v100` shows which type is free. A step may be started on one
   type and finished on another: shards already done are skipped. `array_tasks` is at most 4, the
@@ -717,8 +763,9 @@ charts embedded, plus `statistics.json`, `figures/*.png` and `samples.tsv`:
   filter always agree.
 - A histogram shows the central 99.8 % of the values and says how many rows fall outside. A label
   column lists its 30 most frequent values. The sample rows are random but the same on every run.
-- `filter.yaml` also records a digest of each input row list, which is how `status` tells that an
-  input changed after the filter ran.
+- `filter.yaml` also records a digest of each input row list and the fingerprint of every step
+  whose columns the filter read, which is how `status` tells that an input changed after the filter
+  ran or that a column was recomputed with another checkpoint.
 - **Step-specific additions** are listed with each step in section 4: `deduplicate`, `language_id`,
   and the length statistics of the quality steps.
 
@@ -981,8 +1028,10 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
 - ingest: `zho_CN` and `zho-jpn` file names, an unlisted file refused, unequal line counts refused,
   empty file skipped, a carriage return inside a line keeps the alignment, sampling picks the same
   lines on both sides and the same lines for the same seed;
-- runner: pending units, the split over array tasks, the `DRYRUN=1` sbatch command, `--gres`
-  replacing the step's GPU type;
+- runner and worker: pending units for an input, the split over array tasks, the `DRYRUN=1` sbatch
+  command, `--gres` replacing the step's GPU type, `LIMIT_SHARDS`, a missing environment refused, a
+  stale step refused and then recomputed, a failed shard marked while the others go on, and
+  `status` (shard counts, rows, speed, filters out of date, a touched raw file);
 - default filter: each condition, and the relative ones against a hand-computed quantile;
 - default report: statistics on a small made-up table, the files it writes, sample rows off at 0;
 - length statistics of the quality steps: bands, per-band statistics and Spearman against
@@ -995,8 +1044,9 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
   `target_script` on made-up Simplified, Traditional, mixed and shared-character lines, and
   `include_traditional` on and off;
 - subsets: intersection of row lists, sort, pool, and the same seed giving the same rows;
-- end to end with `LOCAL=1` and the `fake_score` step, including a run killed after some shards and
-  rerun: only the missing shards are computed;
+- end to end through `launch.sh` with `LOCAL=1` and the `fake_score` step: every stored value is
+  compared with the value worked out from the row id alone; a run killed after some shards and
+  rerun computes only the missing shards; the sample has its own work folder; no log holds text;
 - computed once: a second run with a larger input computes only rows without a value (the fake step
   counts its calls), and a changed checkpoint is reported as stale;
 - the check against published annotations: the prepare script on a made-up annotation file (weights,

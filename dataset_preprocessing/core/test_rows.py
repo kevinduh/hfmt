@@ -43,6 +43,37 @@ def test_row_keys_round_trip():
     expect_error(RowListError, lambda: rows.row_keys(1, 2**31), "line number")
 
 
+def test_contains():
+    row_list = keys_of((1, 2), (1, 5), (2, 1), (3, 7))  # sorted, no repeats
+    asked = keys_of((1, 5), (1, 1), (3, 7), (2, 2), (1, 2), (3, 8), (0, 9), (2, 1), (1, 5))  # any order, with a repeat
+    assert rows.contains(row_list, asked).tolist() == [True, False, True, False, True, False, False, True, True]
+    assert rows.contains(row_list, row_list).all()
+    assert rows.contains(row_list, np.zeros(0, dtype=np.int64)).tolist() == []
+    assert rows.contains(np.zeros(0, dtype=np.int64), asked).tolist() == [False] * 9
+    # the same answer as numpy's set membership on random keys
+    generator = np.random.default_rng(0)
+    some = np.unique(generator.integers(0, 2000, size=500))
+    others = generator.integers(-10, 2010, size=3000)
+    assert np.array_equal(rows.contains(some, others), np.isin(others, some))
+
+
+def test_sorted_unique():
+    in_order = keys_of((1, 2), (1, 5), (2, 1))
+    assert rows.sorted_unique(in_order) is in_order  # nothing to do: the same array comes back
+    assert rows.sorted_unique(keys_of((2, 1), (1, 5), (1, 2))).tolist() == in_order.tolist()  # unsorted
+    assert rows.sorted_unique(keys_of((1, 2), (1, 5), (1, 5), (2, 1))).tolist() == in_order.tolist()  # a repeat, in order
+    assert rows.sorted_unique(keys_of((1, 5), (1, 2), (2, 1), (1, 5))).tolist() == in_order.tolist()
+    assert rows.sorted_unique(np.zeros(0, dtype=np.int64)).tolist() == []
+    assert rows.sorted_unique(keys_of((4, 4))).tolist() == keys_of((4, 4)).tolist()
+    # intersect: unsorted lists with repeats, an empty overlap, one list
+    first = keys_of((2, 1), (1, 5), (1, 2), (1, 5), (3, 3))
+    second = keys_of((3, 3), (1, 5), (9, 9))
+    assert rows.intersect([first, second]).tolist() == keys_of((1, 5), (3, 3)).tolist()
+    assert rows.intersect([second, first, first]).tolist() == keys_of((1, 5), (3, 3)).tolist()
+    assert rows.intersect([first, keys_of((7, 7))]).tolist() == []
+    assert rows.intersect([first]).tolist() == keys_of((1, 2), (1, 5), (2, 1), (3, 3)).tolist()
+
+
 def test_row_list_round_trip():
     folder = tempfile.mkdtemp()
     path = os.path.join(folder, "nested", "kept.parquet")

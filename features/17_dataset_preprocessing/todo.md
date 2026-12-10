@@ -246,18 +246,18 @@ pass; all 55 core tests pass as standalone scripts and under pytest.
       hand-computed numbers; the near-threshold samples are the rows nearest the threshold; every
       chart file exists and is embedded in `report.html`; sample rows off at 0 leaves no text in
       any output file.
-- [ ] The developer opens the `fake_score` report once and confirms it is readable:
+- [x] The developer opens the `fake_score` report once and confirms it is readable:
       `data/preprocess_work/made_up_report_demo/steps/fake_score/filters/upper_70_percent/report/report.html`
       (1,700 made-up rows in three made-up corpora; Claude checked its numbers and looked at two of
       its charts).
 
 ## E. Runner, worker, launch scripts, status (§5, §6, R11)
 
-- [ ] `core/runner.py`: for a step and an input row list, the pending work units (shards with an
+- [x] `core/runner.py`: for a step and an input row list, the pending work units (shards with an
       input row that has no value), split over `array_tasks`.
-- [ ] `core/worker.py`: runs the work units of one task: reads the shard text for the rows without a
+- [x] `core/worker.py`: runs the work units of one task: reads the shard text for the rows without a
       value, calls `compute`, merges and writes the columns, then the marker.
-- [ ] `launch.sh <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]`:
+- [x] `launch.sh <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]`:
   - sources `local_setting.sh`; derives `HFMT_ROOT` itself;
   - `compute <yaml> <step> [--rows <row list>] [--gres <type>] [--rerun-stale]`: one sbatch array
     per launch, `--requeue --open-mode=append`, logs in `steps/<step>/logs/`; submits and returns;
@@ -266,32 +266,80 @@ pass; all 55 core tests pass as standalone scripts and under pytest.
     partition;
   - a step is always named; there is no way to launch a group of steps;
   - `compute` refuses a step with stale markers unless `--rerun-stale`.
-- [ ] `job.sh`: activates the step's environment by path (its own, or the shared CPU one), waits
-      for a usable GPU on GPU steps as `egs/job.sh` does, runs the worker.
-- [ ] Environment flags: `SAMPLE=1`, `DRYRUN=1` (prints the sbatch command), `LIMIT_SHARDS=1` (first
-      shard only), `LOCAL=1` with `LOCAL_WORKERS=<n>` (no Slurm).
-- [ ] `--gres gpu:<type>:1` replaces the step's `slurm.gres` for one launch.
-- [ ] Slurm defaults in the yaml: `partition: cpu` for the CPU steps and single jobs, `partition:
-      gpu` for the model steps, `array_tasks` at most 4 on GPU steps (the per-user limit).
-- [ ] `status <yaml>`: per step the shards done, stale, failed and pending, rows computed against
+  - `subset` refuses with "not built yet" until group I adds it.
+- [x] `job.sh`: uses the step's environment by path (its own, or the shared CPU one) and runs the
+      worker. The wait for a usable GPU (as in `egs/job.sh`) is in the worker, for a launch whose
+      `slurm.gres` asked for one; `job.sh` takes only the environment folder and the module.
+- [x] Environment flags: `SAMPLE=1`, `DRYRUN=1` (prints the sbatch command), `LIMIT_SHARDS=<n>` (the
+      first n pending shards), `LOCAL=1` with `LOCAL_WORKERS=<n>` (no Slurm).
+- [x] `--gres gpu:<type>:1` replaces the step's `slurm.gres` for one launch.
+- [x] Slurm defaults in the yaml: `partition: cpu` for the CPU steps and single jobs, `partition:
+      gpu` for the model steps, `array_tasks` at most 4 on GPU steps (the per-user limit). The yaml
+      has no steps yet, so these are written above `steps:` as the starting values; F to O use them.
+- [x] `status <yaml>`: per step the shards done, stale, failed and pending, rows computed against
       rows asked for, rows per second and projected hours left; per filter the rows kept and whether
       it is up to date with its inputs; a raw file whose size or mtime changed since ingest.
 
+Result (2026-12-10, sandbox, made-up data only):
+- 81 tests pass standalone and under pytest: `test_runner.py` 17, `test_end_to_end.py` 7, the six
+  earlier files 57 (two new in `test_rows.py`).
+- Mutation checks: 74 deliberate faults, one at a time, in a scratch copy (the planner, the split,
+  the sbatch options, the worker and its GPU wait, `status`, `launch.sh`, `job.sh`, row-list
+  membership); 73 make a test fail. Six were not caught at first; five got a new test (a failed task's exit code and the
+  plan's sample flag were hidden by the `HFMT_ROOT` problem below; a shard turning stale after the
+  launch; `job.sh` given a missing environment; `job.sh` running another checkout's code) and one
+  was redundant code, now removed. The one left is not a fault: another correct way to write the
+  binary search.
+- **Found while building, and fixed:**
+  - `job.sh` took the repo folder from `HFMT_ROOT` in its environment. The sandbox's shell setup
+    exports `HFMT_ROOT` in every new shell, so jobs of a scratch copy ran the real repo's code.
+    `job.sh` now runs in the folder it is started in, and `launch.sh` starts it in the repo folder
+    (`sbatch --chdir`); it does not read `HFMT_ROOT`. A test launches from a second checkout with
+    `HFMT_ROOT` naming the first and checks that the second checkout's worker ran.
+  - Row-list membership used numpy's `isin`, which sorts both arrays together: 12 s for one
+    250,000-row shard against a list of 24 million made-up keys (22 minutes over 110 shards), in
+    the planner and in `load_table` (group B). It is now a binary search in the sorted list: 10 ms.
+    Lists that are already sorted are no longer sorted again; `status` on 2 million made-up rows
+    with two steps went from 1.5 s to 0.2 s.
+- Timed on 2 million made-up rows in eight 250,000-row shards, `LOCAL=1`: ingest 1.6 s, planning a
+  compute under 1 s, report 6 s, filter with its report 7 s, status 0.2 s.
+- Decided while building, and written back into the plan (§5):
+  - each launch writes a plan file, `steps/<step>/logs/compute-<launch>.json`; a task works out
+    again at run time which rows have no value, and refuses a yaml whose checkpoint changed since;
+  - the split: largest shard first, to the task with the fewest rows so far;
+  - a failed shard gets a `.failed.json` marker and does not stop its task;
+  - any stale shard refuses the whole step; `--rerun-stale` replaces the stale shards that hold
+    input rows;
+  - `job.sh` puts the environment's `bin/` first on `PATH`; there is no `conda activate`;
+  - whether a job uses a GPU is said once, by the step's `slurm.gres` in the yaml: the worker
+    reads it from the plan file and waits for the GPU; `job.sh` is not told. The wait's logic is
+    tested with a made-up probe; the real probe (a tensor on `cuda`) can only be tried on the
+    cluster (group K);
+  - `DRYRUN=1` writes nothing; `LOCAL=1` runs single jobs in the foreground;
+  - `filter.yaml` also records the fingerprints of the steps whose columns it read, so `status`
+    marks a filter out of date after `--rerun-stale` with another checkpoint;
+  - `--rows a,b` for several row lists; `LIMIT_SHARDS=<n>` for the first n pending shards.
+
 ### Done when
-- [ ] `test_runner.py`: pending units, the split over array tasks, the `DRYRUN=1` sbatch command
+- [x] `test_runner.py`: pending units, the split over array tasks, the `DRYRUN=1` sbatch command
       (partition, gres, array range, `--requeue --open-mode=append`), `--gres` replacing the GPU
       type, `LIMIT_SHARDS=1`.
-- [ ] `test_end_to_end.py` with `LOCAL=1` and `fake_score` on made-up files, through `launch.sh`:
+- [x] `test_end_to_end.py` with `LOCAL=1` and `fake_score` on made-up files, through `launch.sh`:
       ingest, compute, filter, report; `pipeline.yaml` and `git_rev` are saved; a run killed after
-      some shards and rerun computes only the missing shards.
-- [ ] Computed once: a second run with a larger input computes only the rows without a value (the
-      fake step counts its calls); a changed checkpoint is reported as stale and refused without
-      `--rerun-stale`.
-- [ ] `status` on that run: the done, stale and pending counts match what the test set up; a filter
+      some shards and rerun computes only the missing shards. Every stored value is compared with
+      the value worked out from the row id alone (23 rows, 5 shards), also for the sample.
+- [x] Computed once: a second run with a larger input computes only the rows without a value (the
+      fake step counts its calls: 12 rows, then 11); a changed checkpoint is reported as stale and
+      refused without `--rerun-stale`.
+- [x] `status` on that run: the done, stale and pending counts match what the test set up; a filter
       is marked out of date after its input row list changes; a raw file touched after ingest is
       reported.
-- [ ] Not verifiable in the sandbox, checked in J and K: the sbatch array itself, the environment
-      activation in `job.sh`, requeue, and the wait for a usable GPU.
+- [x] `DRYRUN=1 launch.sh ingest` on the real pipeline yaml prints the sbatch command for the full
+      ingest and writes nothing; `SAMPLE=1 launch.sh status` on the real sample prints its counts
+      (29,225 rows, 6 shards).
+- [ ] Not verifiable in the sandbox, checked in J and K: the sbatch array itself, the use of the
+      environment in `job.sh` on the cluster (including whether a `module load` is needed, which
+      would go into `local_setting.sh`), requeue, and the wait for a usable GPU.
 
 ## F. `length_statistics` (§4, evidence 3.1)
 
@@ -422,6 +470,8 @@ One step at a time; the developer reads each report before the next step.
       and the same command is launched again: only the missing shards are submitted.
 - [ ] Ingest: 27,415,580 rows, and the rows per corpus equal the table in the plan's "Starting
       point".
+- [ ] The time `status` and the planning of a `compute` take on the full data is noted (group E
+      timed them on made-up rows only: seconds).
 - [ ] Row identity: for the sample's row ids, the exact pair hash in the sample pipeline equals the
       one in the full pipeline.
 - [ ] The reports' counts against those measured ahead on the raw files (plan §4, evidence A3). A
@@ -488,7 +538,8 @@ One step at a time; the developer reads each report before the next step.
 - [ ] Half precision against full precision on a few thousand rows of the pilot shard: the scores
       agree to three significant figures (the plan's claim from [Zouhar24]); the largest difference
       is noted.
-- [ ] The pilot ran on a GPU through `job.sh` (environment activated by path, GPU wait loop), and
+- [ ] The pilot ran on a GPU through `job.sh` (environment used by path; the worker's log shows
+      the GPU wait passing, on the first try or after a retry), and
       its report shows the length statistics and the truncation share.
 - [ ] Rows per second and GPU memory are written into the plan's R2.
 

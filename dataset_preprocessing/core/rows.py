@@ -64,9 +64,21 @@ def keys_of_table(table: pa.Table) -> np.ndarray:
     return row_keys(table.column("file_id").to_numpy(), table.column("line").to_numpy())
 
 
+def sorted_unique(keys: np.ndarray) -> np.ndarray:
+    """The keys sorted and without repeats. Keys that are already so are returned as they are.
+
+    Row lists are written sorted, so the check (one pass) nearly always saves the sort, which on
+    27 million keys takes seconds.
+    """
+    keys = np.asarray(keys, dtype=np.int64)
+    if keys.size < 2 or bool(np.all(keys[1:] > keys[:-1])):
+        return keys
+    return np.unique(keys)
+
+
 def write_row_list(path: str, keys: Iterable[int]) -> int:
     """Write a row list to ``path`` (sorted, without repeats, atomically). Returns the number of rows."""
-    unique_keys = np.unique(np.asarray(list(keys) if not isinstance(keys, np.ndarray) else keys, dtype=np.int64))
+    unique_keys = sorted_unique(np.asarray(list(keys) if not isinstance(keys, np.ndarray) else keys, dtype=np.int64))
     atomic_write_parquet(path, row_table(unique_keys))
     return int(unique_keys.size)
 
@@ -76,16 +88,30 @@ def read_row_list(path: str) -> np.ndarray:
     if not os.path.isfile(path):
         raise RowListError(f"There is no row list at {path}.")
     keys = keys_of_table(pq.read_table(path, columns=["file_id", "line"]))
-    return np.unique(keys)
+    return sorted_unique(keys)
+
+
+def contains(sorted_keys: np.ndarray, keys: np.ndarray) -> np.ndarray:
+    """For each of ``keys``: whether it is in ``sorted_keys``, a sorted row list without repeats.
+
+    A binary search per key. ``np.isin`` sorts both arrays together, which for one shard against a
+    row list of 24 million rows took 12 seconds where this takes 10 milliseconds.
+    """
+    keys = np.asarray(keys, dtype=np.int64)
+    if sorted_keys.size == 0:
+        return np.zeros(keys.shape, dtype=bool)
+    positions = np.searchsorted(sorted_keys, keys)
+    positions[positions == sorted_keys.size] = 0  # beyond the last key: compare with any key, it differs
+    return sorted_keys[positions] == keys
 
 
 def intersect(row_lists: Sequence[np.ndarray]) -> np.ndarray:
     """The rows that are in every one of the given row lists (sorted row keys)."""
     if not row_lists:
         raise RowListError("Cannot intersect an empty list of row lists.")
-    result = np.unique(np.asarray(row_lists[0], dtype=np.int64))
+    result = sorted_unique(row_lists[0])
     for other in row_lists[1:]:
-        result = np.intersect1d(result, np.asarray(other, dtype=np.int64), assume_unique=False)
+        result = result[contains(sorted_unique(other), result)]
     return result
 
 

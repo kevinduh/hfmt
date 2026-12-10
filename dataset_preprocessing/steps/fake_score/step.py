@@ -4,12 +4,19 @@ It needs no model: the score of a pair is a number between 0 and 1 derived from 
 so the same pair always gets the same score. It also records every ``compute`` call in
 ``steps/<step name>/compute_calls.tsv`` in the work folder, so a test can check that a row is
 computed once and that a resumed run only computes what was missing.
+
+Two environment variables let a test break a run on purpose:
+
+    FAKE_SCORE_FAIL_SHARDS=1,3    compute raises an error for these shards
+    FAKE_SCORE_KILL_ON_CALL=3     the process kills itself (SIGKILL) at the start of its third compute
+                                  call, as a time limit or a scancel would in the middle of a shard
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import signal
 from typing import Dict, List, Sequence, Tuple
 
 from dataset_preprocessing.core.step import Column, ShardRows, Step
@@ -38,7 +45,10 @@ class FakeScoreStep(Step):
         "source_is_empty": Column("bool", "the source has no characters"),
     }
 
+    calls_in_this_process = 0
+
     def compute(self, rows: ShardRows) -> Dict[str, Sequence]:
+        self._break_on_purpose(rows)
         model = str(self.settings["model"])
         longer_side = []
         for source, target in zip(rows.source, rows.target):
@@ -50,6 +60,14 @@ class FakeScoreStep(Step):
             "longer_side": longer_side,
             "source_is_empty": [not source for source in rows.source],
         }
+
+    def _break_on_purpose(self, rows: ShardRows) -> None:
+        """The test hooks of the module docstring."""
+        FakeScoreStep.calls_in_this_process += 1
+        if os.environ.get("FAKE_SCORE_KILL_ON_CALL") == str(FakeScoreStep.calls_in_this_process):
+            os.kill(os.getpid(), signal.SIGKILL)
+        if str(rows.shard) in os.environ.get("FAKE_SCORE_FAIL_SHARDS", "").split(","):
+            raise RuntimeError(f"a made-up failure of shard {rows.shard}")
 
     def calls_file(self) -> str:
         return os.path.join(WorkFolder(self.pipeline.work_folder).step_dir(self.name), CALLS_FILE_NAME)

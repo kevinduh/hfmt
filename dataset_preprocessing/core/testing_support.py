@@ -126,23 +126,88 @@ def made_up_target(file_id: int, line: int) -> str:
     return f"编造的句子 & {MADE_UP_CORPORA[file_id]} {line}"
 
 
-def made_up_scored_pipeline(filters: Any = None, sample_rows: int = 2, rows_with_quality: Any = None, values: Any = None):
+def write_made_up_raw_files(lines_per_corpus: Mapping[int, int]) -> str:
+    """A temporary raw folder with one made-up file pair per corpus of ``MADE_UP_CORPORA``; returns the folder."""
+    raw_dir = tempfile.mkdtemp(prefix="raw_")
+    for file_id, lines in lines_per_corpus.items():
+        corpus = MADE_UP_CORPORA[file_id]
+        for extension, make in (("jpn", made_up_source), ("zho", made_up_target)):
+            with open(os.path.join(raw_dir, f"{corpus}.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("".join(make(file_id, line) + "\n" for line in range(1, lines + 1)))
+    return raw_dir
+
+
+def write_pipeline_yaml(raw: Mapping[str, Any], folder: Any = None) -> str:
+    """Write a pipeline dictionary as a yaml file in a temporary folder; returns the file's path."""
+    import yaml
+
+    folder = folder or tempfile.mkdtemp(prefix="pipeline_")
+    path = os.path.join(folder, f"pipeline_{len(os.listdir(folder))}.yaml")
+    with open(path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(dict(raw), handle, sort_keys=False, allow_unicode=True)
+    return path
+
+
+def reload_with(pipeline, change: Callable[[Dict[str, Any]], None], **load_options):
+    """The pipeline again, from a copy of its yaml file to which ``change`` was applied (same work folder)."""
+    import yaml
+
+    from dataset_preprocessing.core import config
+
+    with open(pipeline.path, encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    change(raw)
+    load_options.setdefault("sample", False)
+    return config.load_pipeline(write_pipeline_yaml(raw, os.path.dirname(pipeline.path)), **load_options)
+
+
+def step_entry(raw: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """The entry of the step called ``name`` in a pipeline dictionary."""
+    return next(step for step in raw["steps"] if step["name"] == name)
+
+
+def expected_fake_values(row: Any, model: str = "made-up-model"):
+    """What the ``fake_score`` step must compute for a made-up row, worked out from the row id alone.
+
+    Returns ``(score as float32, characters in the source)``. A test compares stored values with
+    these, which shows that every value sits with the row whose text it was computed from.
+    """
+    import importlib.util
+
+    import numpy as np
+
+    from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR
+
+    specification = importlib.util.spec_from_file_location(
+        "fake_score_for_tests", os.path.join(DEFAULT_STEPS_DIR, "fake_score", "step.py")
+    )
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    source, target = made_up_source(*row), made_up_target(*row)
+    return np.float32(module.fake_score(source, target, model)), len(source)
+
+
+def made_up_scored_pipeline(
+    filters: Any = None,
+    sample_rows: int = 2,
+    rows_with_quality: Any = None,
+    values: Any = None,
+    quality_step: Any = None,
+):
     """Ingest the ten made-up rows and store known values for two steps of type ``fake_score``.
 
     ``lengths`` has every row. ``quality`` has every row, or only ``rows_with_quality`` (a list of
-    ``(file_id, line)``). ``filters`` are the filters of ``quality``. ``values`` replaces columns of
-    ``MADE_UP_VALUES``. Returns the pipeline config.
+    ``(file_id, line)``). ``filters`` are the filters of ``quality``; ``quality_step`` replaces other
+    keys of its entry (``slurm``, ``array_tasks``). ``values`` replaces columns of ``MADE_UP_VALUES``.
+    Returns the pipeline config, loaded from a yaml file as a launch would load it.
     """
     import numpy as np
 
     from dataset_preprocessing.core import config, ingest, rows, store
 
-    raw_dir = tempfile.mkdtemp(prefix="raw_")
-    for file_id, corpus in MADE_UP_CORPORA.items():
-        lines = [line for one_file_id, line in MADE_UP_ROWS if one_file_id == file_id]
-        for extension, make in (("jpn", made_up_source), ("zho", made_up_target)):
-            with open(os.path.join(raw_dir, f"{corpus}.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
-                handle.write("".join(make(file_id, line) + "\n" for line in lines))
+    raw_dir = write_made_up_raw_files(
+        {file_id: sum(1 for one_file_id, _ in MADE_UP_ROWS if one_file_id == file_id) for file_id in MADE_UP_CORPORA}
+    )
     cpu = {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1}
     raw = {
         "name": "made_up",
@@ -163,7 +228,8 @@ def made_up_scored_pipeline(filters: Any = None, sample_rows: int = 2, rows_with
             {"name": "quality", "type": "fake_score", "input": "all", "slurm": dict(cpu), "filters": filters or {}},
         ],
     }
-    pipeline = config.parse_pipeline(raw, sample=False)
+    step_entry(raw, "quality").update(quality_step or {})
+    pipeline = config.load_pipeline(write_pipeline_yaml(raw), sample=False)
     ingest.ingest(pipeline)
 
     known = dict(MADE_UP_VALUES)

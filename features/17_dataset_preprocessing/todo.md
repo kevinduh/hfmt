@@ -65,46 +65,66 @@ Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
 ## B. Core: config, row ids, store (§1, §2, "Terms", "Pass 1 results are computed once")
 
 ### B1. Config (`core/config.py`)
-- [ ] Dataclass schema for the pipeline yaml: name, raw folder, the corpus file list (`file_id`,
+- [x] Dataclass schema for the pipeline yaml: name, raw folder, the corpus file list (`file_id`,
       corpus name, source file, target file), `ignore:`, `shard_size`, the `sample:` block, report
       settings (number of sample rows, `length_bands`), and the steps.
-- [ ] Per step: `name`, `type`, `input`, `slurm` (`partition`, `gres`, `time`, `mem_gb`, `cpus`),
+- [x] Per step: `name`, `type`, `input`, `slurm` (`partition`, `gres`, `time`, `mem_gb`, `cpus`),
       `array_tasks`, step-specific keys (`model`, `batch_size`, …) and `filters`.
-- [ ] Per filter: `input`, `keep` conditions, `missing`, step-specific settings
+- [x] Per filter: `input`, `keep` conditions, `missing`, step-specific settings
       (`include_traditional`, the `deduplicate` parameters).
-- [ ] Plain YAML read into the dataclasses, no Hydra or OmegaConf. `${env:NAME}` is expanded by a
+- [x] Plain YAML read into the dataclasses, no Hydra or OmegaConf. `${env:NAME}` is expanded by a
       small function.
-- [ ] Fails before anything is submitted on: an unknown key, a missing environment variable, a
+- [x] Fails before anything is submitted on: an unknown key, a missing environment variable, a
       duplicate step name or `file_id`, a `type` with no `steps/<type>/step.py`, an input that names
       no existing step, filter or subset.
-- [ ] `SAMPLE=1`: the pipeline name gets `_sample` and the `sample:` block applies.
-- [ ] Fingerprint of a step: a hash of the step type, the checkpoint and the numeric precision. Not
+- [x] `SAMPLE=1`: the pipeline name gets `_sample` and the `sample:` block applies.
+- [x] Fingerprint of a step: a hash of the step type, the checkpoint and the numeric precision. Not
       batch size, input or Slurm settings.
-- [ ] The resolved config is saved as `<work folder>/pipeline.yaml` with `git_rev` at each launch.
+- [x] The resolved config is saved as `<work folder>/pipeline.yaml` with `git_rev` at each launch.
 
 ### B2. Row ids and row lists (`core/rows.py`)
-- [ ] Row id `(file_id, line)`, lines counted from 1.
-- [ ] Row list: a Parquet file of row ids. Read, write, and the intersection of several.
-- [ ] Resolve a name to a row list: `all`, `<step>/<filter name>`, `subsets/<name>`, or a list of
+- [x] Row id `(file_id, line)`, lines counted from 1.
+- [x] Row list: a Parquet file of row ids. Read, write, and the intersection of several.
+- [x] Resolve a name to a row list: `all`, `<step>/<filter name>`, `subsets/<name>`, or a list of
       these (rows in every one).
 
 ### B3. Store (`core/store.py`)
-- [ ] The work-folder layout of §2, under `$HFMT_PREPROCESS_WORK_DIR/<pipeline name>/`.
-- [ ] Columns: one Parquet file per (step, shard), carrying `file_id` and `line`. A file whose row
+- [x] The work-folder layout of §2, under `$HFMT_PREPROCESS_WORK_DIR/<pipeline name>/`.
+- [x] Columns: one Parquet file per (step, shard), carrying `file_id` and `line`. A file whose row
       ids do not match the shard's is refused on read.
-- [ ] Atomic writes: temporary name, rename, then the `.done.json` marker (rows with a value,
+- [x] Atomic writes: temporary name, rename, then the `.done.json` marker (rows with a value,
       seconds, host, job id, fingerprint).
-- [ ] Partial shards: a shard file may hold values for only some rows. Writing merges new rows into
+- [x] Partial shards: a shard file may hold values for only some rows. Writing merges new rows into
       the existing file. Which rows have a value is read from the file, not from the marker.
-- [ ] Stale detection: a marker whose fingerprint differs from the current config.
-- [ ] `load_table(pipeline, columns=[...], rows=...)`: one table with the named columns from any
+- [x] Stale detection: a marker whose fingerprint differs from the current config.
+- [x] `load_table(pipeline, columns=[...], rows=...)`: one table with the named columns from any
       steps (`<step>.<column>`), plus `file_id`, `line` and the corpus name.
 
 ### Done when
-- [ ] `test_config.py`: unknown key, missing variable, `SAMPLE=1` naming, the fingerprint changes
+Result (2026-12-09, sandbox, CPU environment): 24 tests pass (`test_config.py` 9, `test_rows.py` 4,
+`test_store.py` 11), as standalone scripts and under pytest.
+- The tests catch breakage: 10 of 10 deliberate faults put into a copy of the code made a test fail
+  (merge dropping earlier rows, values out of shard order, a stale shard merged into, a marker
+  trusted with another fingerprint, every setting entering the fingerprint, the checkpoint leaving
+  it, unknown keys accepted, a missing variable expanding to nothing, intersection as union, a file
+  written in place instead of renamed).
+- Found while testing: line numbers above 2^31 - 1 would have wrapped in the Parquet files; row ids
+  now refuse them.
+- Decided while building, and written back into the plan:
+  - a step declares its own yaml keys in `step.py` (`STEP_SETTINGS`, `FILTER_SETTINGS`,
+    `FINGERPRINT_SETTINGS`), read without importing the step;
+  - `keep` in a filter is always the list of conditions, so the de-duplication count is
+    `keep_per_group`;
+  - step and filter names cannot contain a dot;
+  - a shard file holds only the rows that have a value, and a file without a marker holds nothing;
+  - new top-level keys: `source_language`, `target_language`, `single_job_slurm`, `heldout_dir`,
+    `report`.
+- Also added: `core/atomic.py` (atomic writes), `core/testing_support.py` (made-up pipeline and
+  step types for the tests), `dataset_preprocessing/__init__.py`.
+- [x] `test_config.py`: unknown key, missing variable, `SAMPLE=1` naming, the fingerprint changes
       when and only when the step type, checkpoint or precision changes.
-- [ ] `test_rows.py`: round trip, intersection, name resolution.
-- [ ] `test_store.py`: atomic write (a write killed before the rename leaves the old file), markers,
+- [x] `test_rows.py`: round trip, intersection, name resolution.
+- [x] `test_store.py`: atomic write (a write killed before the rename leaves the old file), markers,
       merge of partial shards, stale detection, a misaligned file is refused, `load_table` across
       two steps.
 
@@ -252,11 +272,11 @@ Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
   - `loose`: normalised, then every digit replaced by 0 and punctuation, symbols, control
     characters and whitespace removed.
 - [ ] Pass 2, its own `filter`: groups the input rows by one hash and keeps rows of each group.
-  - `match` (`pair` | `source` | `target`), `text` (`exact` | `normalised` | `loose`), `keep` (N),
+  - `match` (`pair` | `source` | `target`), `text` (`exact` | `normalised` | `loose`), `keep_per_group` (N),
     `rank_by` (none: file order; or a column such as `cometkiwi22.score`), `missing: drop`.
   - `exclude_heldout`: file pairs under `$HFMT_PREPROCESS_HELDOUT_DIR`; drops rows whose source or
     target equals a held-out line.
-- [ ] Pipeline yaml entry with the default filter `exact_pair`: `match: pair, text: exact, keep: 1`
+- [ ] Pipeline yaml entry with the default filter `exact_pair`: `match: pair, text: exact, keep_per_group: 1`
       and `exclude_heldout` listing WMT24++ (`wmt24pp/wmt24pp.ja`, `.zh`) and the WMT24 test set
       (`wmt_devsets/txt/wmttest2024.ja-zh.ja`, `.zh`).
 - [ ] Report additions: group-size distribution, duplicate share per corpus, a corpus-by-corpus
@@ -268,7 +288,7 @@ Result (2026-12-09, sandbox, linux-aarch64, conda 26.7.2):
 ### Done when
 - [ ] `test_step.py`: the three text levels on made-up lines; the hashes of fixed made-up lines
       equal values written in the test (so they are the same on every machine); `match`, `text`,
-      `keep`; `rank_by` keeps the best-scored rows; a missing score stops the filter and
+      `keep_per_group`; `rank_by` keeps the best-scored rows; a missing score stops the filter and
       `missing: drop` drops the row; held-out matches on either side.
 - [ ] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `exact_pair` filter run.
 
@@ -458,7 +478,7 @@ One step at a time; the developer reads each report before the next step.
       the score by length band and the truncation share, and decides the first filter (a relative
       cut).
 - [ ] One-sided de-duplication by score is now usable: an example filter
-      `match: source, keep: 3, rank_by: cometkiwi22.score` in the yaml, run if the developer wants it.
+      `match: source, keep_per_group: 3, rank_by: cometkiwi22.score` in the yaml, run if the developer wants it.
 
 ### Done when
 - [ ] Every input row has a score: `status` shows full coverage and no failed or stale shards.

@@ -264,7 +264,8 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 ├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR, conda location
 ├── core/                              # Python package shared by all steps
 │   ├── config.py                      # dataclass schema, yaml loading, fingerprints
-│   ├── store.py                       # work-folder layout, atomic writes, done-markers, load_table
+│   ├── atomic.py                      # atomic file writes
+│   ├── store.py                       # work-folder layout, columns, done-markers, load_table
 │   ├── rows.py                        # row ids and row lists
 │   ├── step.py                        # the step interface, default filter and default report
 │   ├── runner.py  worker.py           # plan pending work units, sbatch commands, status; run units
@@ -294,6 +295,11 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
     └── subsets/*.yaml                 # subset recipes
 ```
 
+- **A step declares its own yaml keys** in its `step.py`, as three constants: `STEP_SETTINGS` (keys
+  of the step entry, such as `model`), `FILTER_SETTINGS` (keys of its filters, such as
+  `include_traditional`) and `FINGERPRINT_SETTINGS` (the step settings that change its values). The
+  config check reads them without importing the step, so any key no step declares fails before
+  launch. Step and filter names cannot contain a dot, since a column is written `<step>.<column>`.
 - **A step is a directory.** Adding one means adding a directory and an entry in the pipeline yaml;
   `type: comet_quality` in the yaml finds `steps/comet_quality/step.py`. Existing steps and their
   output are untouched.
@@ -317,6 +323,10 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
   so a core that needs a recent OmegaConf could not be imported in the LASER environment. `${env:NAME}`
   is expanded by a small function; an unknown key or a missing variable fails before anything is
   submitted.
+  - Top-level keys of a pipeline yaml: `name`, `raw_dir`, `work_dir`, `heldout_dir` (optional),
+    `source_language`, `target_language` (the extensions of the shard and subset files),
+    `shard_size`, `sample`, `report` (`sample_rows`, `length_bands`), `single_job_slurm` (the
+    resources of `ingest`, `filter`, `report` and `subset`), `files`, `ignore`, `steps`.
 
 ### 2. Work folder
 
@@ -342,9 +352,10 @@ subsets/<subset>/                               # training files, kept.parquet, 
 - **Columns are Parquet**, written and read with `pyarrow` (typed columns, compressed, readable with
   pandas or duckdb). In memory they are numpy arrays; pandas is not needed by the pipeline.
 - **One file per (step, shard)**, because steps are written at different times by different jobs and a
-  Parquet file cannot gain a column in place. Rows are aligned by position within a shard. Every file
-  also carries `file_id` and `line`, so outside tools can join the output of several steps and a
-  misaligned file is detected on read.
+  Parquet file cannot gain a column in place. A file holds the rows that have a value, in the
+  shard's row order, with their `file_id` and `line`; it may hold only some of the shard's rows.
+  Outside tools can join the output of several steps on those two columns, and a file whose rows
+  are not the shard's rows in the shard's order is refused on read.
 - **A work unit is done when its `.done.json` exists.** Output is written to a temporary name and
   renamed, and the marker is written last, so a killed job leaves no half-written shard.
 - **A work unit is pending for a run when an input row in that shard has no value.** The marker records
@@ -428,18 +439,18 @@ subsets/<subset>/                               # training files, kept.parquet, 
   |---|---|---|
   | `match` | `pair` (default), `source`, `target` | which text must be equal |
   | `text` | `exact` (default), `normalised`, `loose` | which hash is compared |
-  | `keep` | 1 (default), N | rows kept per group |
-  | `rank_by` | none (default: file order), a column such as `cometkiwi22.score` | which rows of a group are kept: the top `keep` by this column |
+  | `keep_per_group` | 1 (default), N | rows kept per group |
+  | `rank_by` | none (default: file order), a column such as `cometkiwi22.score` | which rows of a group are kept: the top `keep_per_group` by this column |
   | `exclude_heldout` | list of dev/test file pairs | also drops rows whose source or target equals a held-out line |
 
-  - The default filter is `match: pair, text: exact, keep: 1`: one copy of every exact pair. It
+  - The default filter is `match: pair, text: exact, keep_per_group: 1`: one copy of every exact pair. It
     also excludes the dev and test sets the experiments use (`egs/wmt25/jpn-zho`'s dataset yaml):
     ```yaml
     exclude_heldout:        # under HFMT_PREPROCESS_HELDOUT_DIR, the folder holding wmt24pp/ and wmt_devsets/
       - [wmt24pp/wmt24pp.ja, wmt24pp/wmt24pp.zh]                                       # dev: WMT24++
       - [wmt_devsets/txt/wmttest2024.ja-zh.ja, wmt_devsets/txt/wmttest2024.ja-zh.zh]   # test: WMT24
     ```
-  - One-sided de-duplication by quality is `match: source, keep: 3, rank_by: cometkiwi22.score`: at
+  - One-sided de-duplication by quality is `match: source, keep_per_group: 3, rank_by: cometkiwi22.score`: at
     most the three best-scored translations of each source sentence. It needs the score on the input
     rows; a row without one stops the filter unless `missing: drop` is set.
 - `exclude_heldout` finds exact copies of whole segments only. A training sentence that appears inside
@@ -464,7 +475,7 @@ per group):
   merges rows that differ only in their digits and rows that are only punctuation or numbers (the
   group of 47,781), so it is an option to read in the report first, not a default.
 - One-sided matching removes about a fifth of the data and two thirds of the title corpus, which is
-  why it stays an option with `keep` and `rank_by`.
+  why it stays an option with `keep_per_group` and `rank_by`.
 
 - **text-dedup is not used.** Its near-duplicate matching splits text on spaces and punctuation, so
   it does not work on Japanese or Chinese sentences as it is, and its exact matching cannot keep N
@@ -957,7 +968,7 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
 - each step directory's `test_step.py`: `length_statistics` columns, with the junk-rule columns on
   made-up lines (full-width digits, a number in kanji on one side, corner brackets, a repeated
   character); `deduplicate` hashes, `match`,
-  `text`, `keep`, `rank_by`, a missing score, held-out matches on either side; `language_id` character counts,
+  `text`, `keep_per_group`, `rank_by`, a missing score, held-out matches on either side; `language_id` character counts,
   `target_script` on made-up Simplified, Traditional, mixed and shared-character lines, and
   `include_traditional` on and off;
 - subsets: intersection of row lists, sort, pool, and the same seed giving the same rows;

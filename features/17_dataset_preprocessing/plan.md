@@ -426,6 +426,9 @@ subsets/<subset>/                               # training files, kept.parquet, 
 
 **`length_statistics`**
 - Lengths are counted in characters, on the text as it is.
+- `has_empty_side` is true for a side with no characters or with whitespace only. `length_ratio`
+  (source ÷ target) has no value for such a row, so the row fails any condition on the ratio.
+- `source_equals_target` compares the strings as they are.
 - **Junk-rule columns** find rows that are not sentences: lists of numbers, markup, repeated
   characters (`evidence.md` 3.1). They are computed on a Unicode NFKC copy of each side, which turns
   full-width digits and brackets into the ordinary ones.
@@ -442,6 +445,12 @@ subsets/<subset>/                               # training files, kept.parquet, 
   - Numbers written in kanji are not parsed, since the same characters are ordinary words. So `3人`
     against `三人` counts as a mismatch, and `numbers_match: false` is a hint, not proof.
   - Corner brackets `「」『』` are quotation marks in Japanese and are not counted.
+  - Decided while building: a combining mark counts with its letter; a separator counts as part
+    of a number only between digits, and a decimal point is one (`3.5` and `35` give the same
+    digits); brackets are compared by their total number, whatever their kind; a repeated run may
+    be of any character, whitespace included.
+- **Speed**: about 70,000 rows per second per task on the real 0.1 % sample in the sandbox, so
+  roughly 7 minutes of one task for all rows. The yaml gives it 8 tasks of one CPU.
 
 **`deduplicate`**
 - **Pass 1** hashes each row's texts (64 bits each): the pair as the source, a line break, and the

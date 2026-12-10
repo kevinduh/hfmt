@@ -166,23 +166,70 @@ def step_entry(raw: Dict[str, Any], name: str) -> Dict[str, Any]:
     return next(step for step in raw["steps"] if step["name"] == name)
 
 
+def load_step_module(step_type: str):
+    """The ``step.py`` of a step type as a module, for testing the functions in it."""
+    import importlib.util
+
+    from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR
+
+    specification = importlib.util.spec_from_file_location(
+        f"{step_type}_for_tests", os.path.join(DEFAULT_STEPS_DIR, step_type, "step.py")
+    )
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, sample_rows: int = 2, heldout_dir: Any = None):
+    """Ingest made-up sentence pairs (one corpus, file id 1) into a new pipeline with the given step entries.
+
+    ``pairs`` is a list of ``(source, target)``; row ``n`` of the list is line ``n + 1`` of the raw
+    files. Returns the pipeline config, loaded from a yaml file as a launch would load it.
+    """
+    from dataset_preprocessing.core import config, ingest
+
+    raw_dir = tempfile.mkdtemp(prefix="raw_")
+    for extension, side in (("jpn", 0), ("zho", 1)):
+        with open(os.path.join(raw_dir, f"made_up.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("".join(pair[side] + "\n" for pair in pairs))
+    raw = {
+        "name": "made_up",
+        "raw_dir": raw_dir,
+        "work_dir": tempfile.mkdtemp(prefix="work_"),
+        "source_language": "jpn",
+        "target_language": "zho",
+        "shard_size": shard_size,
+        "report": {"sample_rows": sample_rows, "length_bands": [10, 20]},
+        "single_job_slurm": {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1},
+        "files": [{"file_id": 1, "corpus": "made_up", "source": "made_up.jpn", "target": "made_up.zho"}],
+        "steps": list(steps),
+    }
+    if heldout_dir is not None:
+        raw["heldout_dir"] = heldout_dir
+    pipeline = config.load_pipeline(write_pipeline_yaml(raw), sample=False)
+    ingest.ingest(pipeline)
+    return pipeline
+
+
+def compute_step(pipeline, step_name: str, rows: Any = None) -> None:
+    """Run pass 1 of a step in this process, as one task, for the rows that have no value yet."""
+    from dataset_preprocessing.core import runner, worker
+
+    plan = runner.plan_compute(pipeline, step_name, rows=rows, tasks=1)
+    if plan.pending:
+        summary = worker.run_task(runner.plan_record(plan, pipeline, "in-process"), 0, pipeline=pipeline)
+        assert summary.shards_failed == 0, f"{summary.shards_failed} shard(s) of '{step_name}' failed"
+
+
 def expected_fake_values(row: Any, model: str = "made-up-model"):
     """What the ``fake_score`` step must compute for a made-up row, worked out from the row id alone.
 
     Returns ``(score as float32, characters in the source)``. A test compares stored values with
     these, which shows that every value sits with the row whose text it was computed from.
     """
-    import importlib.util
-
     import numpy as np
 
-    from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR
-
-    specification = importlib.util.spec_from_file_location(
-        "fake_score_for_tests", os.path.join(DEFAULT_STEPS_DIR, "fake_score", "step.py")
-    )
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    module = load_step_module("fake_score")
     source, target = made_up_source(*row), made_up_target(*row)
     return np.float32(module.fake_score(source, target, model)), len(source)
 

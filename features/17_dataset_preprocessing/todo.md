@@ -343,7 +343,7 @@ Result (2026-12-10, sandbox, made-up data only):
 
 ## F. `length_statistics` (§4, evidence 3.1)
 
-- [ ] `steps/length_statistics/step.py`, columns:
+- [x] `steps/length_statistics/step.py`, columns:
   - `source_characters`, `target_characters` (on the text as it is), `length_ratio` (source ÷
     target; empty when a side is empty), `source_equals_target`, `has_empty_side`;
   - junk-rule columns on a Unicode NFKC copy of each side: `source_non_letter_share`,
@@ -351,16 +351,39 @@ Result (2026-12-10, sandbox, made-up data only):
     sequences equal in any order, separators inside a number removed), `brackets_match`
     (`()[]{}【】〔〕`; corner brackets not counted), `source_longest_repeated_run`,
     `target_longest_repeated_run`.
-- [ ] Pipeline yaml entry with the `basic` filter: `has_empty_side` false, `source_equals_target`
+- [x] Pipeline yaml entry with the `basic` filter: `has_empty_side` false, `source_equals_target`
       false. No default filter on the junk-rule columns or on length.
-- [ ] `README.md`: the columns, an example of a relative rule for outliers
+- [x] `README.md`: the columns, an example of a relative rule for outliers
       (`drop_top_fraction`), the limits (numbers in kanji are not parsed; thresholds from
       Latin-script papers do not transfer).
 
+Result (2026-12-10, sandbox):
+- `test_step.py`: 4 tests on 18 made-up pairs, every column of every pair against a value worked
+  out by hand in the test's comments. Two of my hand counts were wrong and were corrected (a
+  13-character line counted as 14; NFKC turns an ideographic space into an ordinary one, which
+  makes a run of 2); the code was right both times. All 85 tests of the pipeline pass, standalone
+  and under pytest.
+- Mutation checks: 31 deliberate faults in a scratch copy of the step and of its yaml entry; all
+  31 make a test fail. Three were not caught at first and got a made-up pair each (full-width
+  letters against ordinary ones; a combining mark that NFKC cannot merge; `㈱`, which NFKC expands
+  to `(株)`).
+- On the real sample (29,225 rows, counts only): the step's counts equal an independent pass over
+  the shard text: 335 identical pairs, 0 empty sides, 1,117,324 source and 882,068 target
+  characters. `basic` keeps 28,890 rows. About 70,000 rows per second per task.
+- Decided while building, and written into the plan (§4) and the step's README: whitespace-only is
+  an empty side; a combining mark counts with its letter; a decimal point is a separator inside a
+  number; brackets are compared by their total number; the yaml gives the step 8 tasks of one CPU.
+
 ### Done when
-- [ ] `test_step.py` on made-up lines: every column; full-width digits; a number in kanji on one
+- [x] `test_step.py` on made-up lines: every column; full-width digits; a number in kanji on one
       side gives `numbers_match` false; corner brackets ignored; a repeated character; an empty side.
-- [ ] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `basic` filter run; the report opens.
+- [x] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `basic` filter run; the report opens. Both
+      reports hold all 11 columns and 12 charts each; Claude read their structure and aggregate
+      numbers, not the sample rows.
+- [ ] The developer opens the sample's report once:
+      `data/preprocess_work/wmt25_jpn-zho_sample/steps/length_statistics/filters/basic/report/report.html`
+- [ ] Not verifiable in the sandbox, checked in J: the step on all 27.4M rows on the cluster, where
+      the identical pairs must come to 254,527 (measured ahead on the raw files).
 
 ## G. `deduplicate` (§4, R5, evidence 3.2 and A5)
 

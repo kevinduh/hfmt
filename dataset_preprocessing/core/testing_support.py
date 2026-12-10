@@ -99,3 +99,88 @@ def run_tests(namespace: Mapping[str, Any]) -> None:
         function()
         print(f"ok  {function.__name__}")
     print(f"\n{len(functions)} passed")
+
+
+# ----------------------------------------------------------------------------------------------
+# A made-up, ingested pipeline with known column values (for the filter and report tests)
+# ----------------------------------------------------------------------------------------------
+
+# Ten made-up rows in two corpora, in ingest order: (file_id, line). Three shards of up to four rows.
+MADE_UP_ROWS = [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (2, 1), (2, 2), (2, 3), (2, 4)]
+MADE_UP_CORPORA = {1: "alpha", 2: "beta"}
+# Known values per row, in the same order. The scores are 1 to 10, so quantiles can be worked out by hand.
+MADE_UP_VALUES = {
+    "score": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+    "source_characters": [5, 3, 8, 8, 2, 9, 4, 8, 1, 7],
+    "longer_side": ["source", "target", "source", "equal", "target", "source", "equal", "source", "target", "source"],
+    "source_is_empty": [False, False, False, False, True, False, False, False, True, False],
+}
+
+
+def made_up_source(file_id: int, line: int) -> str:
+    """A made-up source sentence; it carries markup characters so that escaping in reports can be checked."""
+    return f"作り物の文 <b>{MADE_UP_CORPORA[file_id]}</b> {line} です"
+
+
+def made_up_target(file_id: int, line: int) -> str:
+    return f"编造的句子 & {MADE_UP_CORPORA[file_id]} {line}"
+
+
+def made_up_scored_pipeline(filters: Any = None, sample_rows: int = 2, rows_with_quality: Any = None, values: Any = None):
+    """Ingest the ten made-up rows and store known values for two steps of type ``fake_score``.
+
+    ``lengths`` has every row. ``quality`` has every row, or only ``rows_with_quality`` (a list of
+    ``(file_id, line)``). ``filters`` are the filters of ``quality``. ``values`` replaces columns of
+    ``MADE_UP_VALUES``. Returns the pipeline config.
+    """
+    import numpy as np
+
+    from dataset_preprocessing.core import config, ingest, rows, store
+
+    raw_dir = tempfile.mkdtemp(prefix="raw_")
+    for file_id, corpus in MADE_UP_CORPORA.items():
+        lines = [line for one_file_id, line in MADE_UP_ROWS if one_file_id == file_id]
+        for extension, make in (("jpn", made_up_source), ("zho", made_up_target)):
+            with open(os.path.join(raw_dir, f"{corpus}.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("".join(make(file_id, line) + "\n" for line in lines))
+    cpu = {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1}
+    raw = {
+        "name": "made_up",
+        "raw_dir": raw_dir,
+        "work_dir": tempfile.mkdtemp(prefix="work_"),
+        "source_language": "jpn",
+        "target_language": "zho",
+        "shard_size": 4,
+        "report": {"sample_rows": sample_rows, "length_bands": [10]},
+        "single_job_slurm": dict(cpu),
+        "files": [
+            {"file_id": file_id, "corpus": corpus, "source": f"{corpus}.jpn", "target": f"{corpus}.zho"}
+            for file_id, corpus in MADE_UP_CORPORA.items()
+        ],
+        "steps": [
+            {"name": "lengths", "type": "fake_score", "input": "all", "slurm": dict(cpu),
+             "filters": {"short": {"input": "all", "keep": [{"column": "source_characters", "at_most": 5}]}}},
+            {"name": "quality", "type": "fake_score", "input": "all", "slurm": dict(cpu), "filters": filters or {}},
+        ],
+    }
+    pipeline = config.parse_pipeline(raw, sample=False)
+    ingest.ingest(pipeline)
+
+    known = dict(MADE_UP_VALUES)
+    known.update(values or {})
+    dtypes = {"score": np.float32, "source_characters": np.int32, "longer_side": object, "source_is_empty": bool}
+    work_folder = store.WorkFolder(pipeline.work_folder)
+    position_of = {row: position for position, row in enumerate(MADE_UP_ROWS)}
+    for step in pipeline.steps:
+        wanted = MADE_UP_ROWS if step.name == "lengths" or rows_with_quality is None else rows_with_quality
+        for shard in work_folder.shard_indices():
+            file_id, line = rows.split_row_keys(work_folder.read_shard_rows(shard))
+            shard_rows = [row for row in zip(file_id.tolist(), line.tolist()) if row in wanted]
+            if not shard_rows:
+                continue
+            columns = {
+                name: np.array([known[name][position_of[row]] for row in shard_rows], dtype=dtypes[name]) for name in known
+            }
+            keys = rows.row_keys([row[0] for row in shard_rows], [row[1] for row in shard_rows])
+            store.write_columns(work_folder, step.name, shard, keys, columns, step.fingerprint, seconds=0.0)
+    return pipeline

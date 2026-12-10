@@ -192,7 +192,7 @@ Every step type implements the same three methods; the core supplies defaults fo
 |---|---|---|---|---|
 | `compute(rows)` | 1 | the text of the rows of one shard that have no value yet | the step's columns for those rows | may be slow; once per row |
 | `filter(table, parameters)` | 2 | the step's columns (and any other step's) for a row list, plus parameters | which rows are kept | seconds to minutes; repeatable |
-| `report(table, kept, parameters)` | after either pass | the same table, and the kept rows if a filter ran | statistics, charts, sample rows | seconds to minutes |
+| `report_sections(context)` | after either pass | the same table, and the kept rows if a filter ran | what the step adds to the default report (statistics, charts, tables) | seconds to minutes |
 
 - **Input is always a row list**: `all`, the output of any filter (`<step>/<filter name>`), a subset
   (`subsets/<name>`), or several of these, meaning the rows that are in every one of them.
@@ -202,10 +202,19 @@ Every step type implements the same three methods; the core supplies defaults fo
   - relative to the input row list: `drop_top_fraction`, `drop_bottom_fraction`, `keep_top_rows`,
     `keep_bottom_rows`. "Drop the 10 % longest" is `{column: source_characters, drop_top_fraction: 0.10}`.
     The value the fraction resolves to is written into the filter's output, so the result is reproducible.
-- **The default `report`** covers any step: per column a histogram (numbers) or bar chart (labels) with
+  - All conditions must hold. Each relative condition is resolved on the filter's input rows, not on
+    what the other conditions left, so their order does not matter.
+  - Rows that tie with a threshold are kept. A relative condition therefore never chooses between
+    equal rows; it may keep slightly more rows than asked for, never fewer. A fraction of the rows
+    is rounded down.
+  - A value that is not a number fails every numeric condition and is left out of the ranking.
+  - A column of another step is written `<step>.<column>`; the step must be in the pipeline.
+- **The default report** covers any step: per column a histogram (numbers) or bar chart (labels) with
   the filter's thresholds marked, quantiles, coverage, a per-corpus table, and sample rows. A step
-  overrides `filter` or `report` only for what is specific to it (`deduplicate` does both; the quality
-  steps add length statistics to the report).
+  overrides `filter` or adds report sections only for what is specific to it (`deduplicate` does
+  both; the quality steps add length statistics to the report).
+- **A step declares its columns** with their types. A column can be kept out of reports (a hash has
+  no distribution worth showing).
 
 ### One step at a time
 
@@ -267,7 +276,9 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── atomic.py                      # atomic file writes
 │   ├── store.py                       # work-folder layout, columns, done-markers, load_table
 │   ├── rows.py                        # row ids and row lists
-│   ├── step.py                        # the step interface, default filter and default report
+│   ├── step.py                        # the step interface: columns, compute, filter, report sections
+│   ├── filtering.py                   # the default filter (conditions), filter.yaml
+│   ├── report.py                      # the default report
 │   ├── runner.py  worker.py           # plan pending work units, sbatch commands, status; run units
 │   ├── ingest.py  subset.py
 │   ├── requirements.txt               # PyYAML, numpy, pyarrow, matplotlib
@@ -700,8 +711,14 @@ charts embedded, plus `statistics.json`, `figures/*.png` and `samples.tsv`:
 - **Sample rows** (source, target, row id, the step's values; the number is a setting, 0 turns them
   off): random kept rows, random dropped rows, and the rows nearest each threshold on both sides, which
   is where a threshold is judged.
-- **Threshold table** per numeric column: for a range of thresholds and fractions, how many rows each
-  keeps, in total and per corpus.
+- **Threshold table** per numeric column: for the fractions 0.01, 0.05, 0.10, 0.25, 0.50, 0.75 and
+  0.90, the threshold that `drop_bottom_fraction` and `drop_top_fraction` would resolve to and how
+  many rows each keeps, in total and per corpus. It uses the filter's own rule, so the table and a
+  filter always agree.
+- A histogram shows the central 99.8 % of the values and says how many rows fall outside. A label
+  column lists its 30 most frequent values. The sample rows are random but the same on every run.
+- `filter.yaml` also records a digest of each input row list, which is how `status` tells that an
+  input changed after the filter ran.
 - **Step-specific additions** are listed with each step in section 4: `deduplicate`, `language_id`,
   and the length statistics of the quality steps.
 

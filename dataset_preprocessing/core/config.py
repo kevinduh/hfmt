@@ -584,8 +584,16 @@ def parse_pipeline(
         for name in step.input:
             check_row_list_name(name, steps, f"steps[{step.name}].input")
         for step_filter in step.filters.values():
+            where = f"steps[{step.name}].filters.{step_filter.name}"
             for name in step_filter.input:
-                check_row_list_name(name, steps, f"steps[{step.name}].filters.{step_filter.name}.input")
+                check_row_list_name(name, steps, f"{where}.input")
+            for condition in step_filter.conditions:  # '<step>.<column>' names another step's column
+                other_step, separator, _ = condition.column.partition(".")
+                if separator and other_step not in names:
+                    raise ConfigError(
+                        f"{where}.keep: column '{condition.column}' names the step '{other_step}', which is not "
+                        f"in the pipeline. Steps: {', '.join(names)}."
+                    )
 
     ignore = raw.get("ignore") or []
     if not isinstance(ignore, list) or not all(isinstance(item, str) for item in ignore):

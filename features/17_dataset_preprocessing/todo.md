@@ -189,44 +189,67 @@ Decided while building, and written back into the plan:
 ## D. The step interface, default filter, default report (§"The step interface", §7, R10, R14, R15)
 
 ### D1. Step interface (`core/step.py`)
-- [ ] Base class with `compute(rows)`, `filter(table, parameters)`, `report(table, kept,
+- [x] Base class with `compute(rows)`, `filter(table, parameters)`, `report(table, kept,
       parameters)`; `type: <name>` loads `steps/<name>/step.py`.
-- [ ] A step declares its columns and their types, and whether its directory has its own
+- [x] A step declares its columns and their types, and whether its directory has its own
       environment.
-- [ ] `steps/fake_score/`: a test step that scores made-up rows deterministically and counts its
+- [x] `steps/fake_score/`: a test step that scores made-up rows deterministically and counts its
       `compute` calls.
 
 ### D2. Default filter
-- [ ] Conditions on columns, all of which must hold: `equals`, `in`, `at_least`, `at_most`;
+- [x] Conditions on columns, all of which must hold: `equals`, `in`, `at_least`, `at_most`;
       relative to the input row list: `drop_top_fraction`, `drop_bottom_fraction`, `keep_top_rows`,
       `keep_bottom_rows`.
-- [ ] A condition may name another step's column as `<step>.<column>`.
-- [ ] A row without a value in a column a condition uses stops the filter, unless `missing: drop`.
-- [ ] Output in `steps/<step>/filters/<filter name>/`: `kept.parquet`, and `filter.yaml` with the
+- [x] A condition may name another step's column as `<step>.<column>`.
+- [x] A row without a value in a column a condition uses stops the filter, unless `missing: drop`.
+- [x] Output in `steps/<step>/filters/<filter name>/`: `kept.parquet`, and `filter.yaml` with the
       input row lists, the parameters, the value each relative condition resolved to, and the counts.
 
 ### D3. Default report
-- [ ] `report.html` with the charts embedded, plus `statistics.json`, `figures/*.png` and
+- [x] `report.html` with the charts embedded, plus `statistics.json`, `figures/*.png` and
       `samples.tsv`, in the step's `report/` folder (no filter) or the filter's.
-- [ ] Statistics: rows in, rows with a value, rows kept and dropped, in total and per corpus;
+- [x] Statistics: rows in, rows with a value, rows kept and dropped, in total and per corpus;
       quantiles of each numeric column; label counts.
-- [ ] Charts: a histogram per numeric column and a bar chart per label column, with the filter's
+- [x] Charts: a histogram per numeric column and a bar chart per label column, with the filter's
       thresholds marked; rows kept per corpus.
-- [ ] Sample rows (source, target, row id, the step's values): random kept, random dropped, and the
+- [x] Sample rows (source, target, row id, the step's values): random kept, random dropped, and the
       rows nearest each threshold on both sides. The number is a setting; 0 turns them off.
-- [ ] Threshold table per numeric column: for a range of thresholds and fractions, the rows each
+- [x] Threshold table per numeric column: for a range of thresholds and fractions, the rows each
       keeps, in total and per corpus.
-- [ ] A hook for step-specific additions (used by G, H and K).
+- [x] A hook for step-specific additions (used by G, H and K).
 
 ### Done when
-- [ ] `test_filter.py`: each condition; the relative ones against a hand-computed quantile; a
+Result (2026-12-10, sandbox, CPU environment): `test_filter.py` 10 tests and `test_report.py` 8 tests
+pass; all 55 core tests pass as standalone scripts and under pytest.
+- The filter and report numbers are checked against values worked out by hand on ten made-up rows
+  (scores 1 to 10 in two corpora): thresholds, ties, quantiles, per-corpus counts, the threshold
+  table, the rows nearest a threshold.
+- 20 of 21 deliberate faults put into a copy of the code made a test fail. Two were not caught at
+  first and each got a new assertion (a relative threshold ranking rows that have no value, for a
+  whole-number column; a NaN entering the ranking). The one left is not a fault: removing an early
+  return that the code after it makes redundant.
+- Decided while building, and written back into the plan:
+  - the code is three modules: `core/step.py` (interface), `core/filtering.py`, `core/report.py`;
+  - a step adds to the default report through `report_sections(context)`, not by replacing it;
+  - relative conditions are each resolved on the input rows; ties at a threshold are kept; a
+    fraction of the rows is rounded down; NaN fails numeric conditions;
+  - a `<step>.<column>` in a condition must name a step of the pipeline (checked when the yaml is
+    read);
+  - `filter.yaml` records a digest of each input row list (for `status` in group E);
+  - the threshold table lists fixed fractions and uses the filter's own rule.
+- `steps/fake_score/` scores by a hash of the text and records every `compute` call in
+  `compute_calls.tsv` in the work folder.
+- [x] `test_filter.py`: each condition; the relative ones against a hand-computed quantile; a
       cross-step column; a missing value stops the filter and `missing: drop` drops the row; the
       resolved values are in `filter.yaml`; rerunning a filter gives the same row list.
-- [ ] `test_report.py` on a small made-up table: the statistics and the threshold table against
+- [x] `test_report.py` on a small made-up table: the statistics and the threshold table against
       hand-computed numbers; the near-threshold samples are the rows nearest the threshold; every
       chart file exists and is embedded in `report.html`; sample rows off at 0 leaves no text in
       any output file.
-- [ ] The developer opens the `fake_score` report once and confirms it is readable.
+- [ ] The developer opens the `fake_score` report once and confirms it is readable:
+      `data/preprocess_work/made_up_report_demo/steps/fake_score/filters/upper_70_percent/report/report.html`
+      (1,700 made-up rows in three made-up corpora; Claude checked its numbers and looked at two of
+      its charts).
 
 ## E. Runner, worker, launch scripts, status (§5, §6, R11)
 

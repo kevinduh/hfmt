@@ -1,0 +1,53 @@
+# The preprocessing pipeline for the WMT25 Japanese-Chinese training parts (features/17_dataset_preprocessing).
+# Run with: bash dataset_preprocessing/launch.sh <command> dataset_preprocessing/conf/wmt25_jpn-zho.yaml
+
+name: wmt25_jpn-zho
+raw_dir: ${env:HFMT_PREPROCESS_RAW_DIR}
+work_dir: ${env:HFMT_PREPROCESS_WORK_DIR}
+source_language: jpn
+target_language: zho
+
+shard_size: 250000
+# Used with SAMPLE=1: the pipeline is then called wmt25_jpn-zho_sample and has its own work folder.
+sample: {fraction: 0.001, minimum_rows_per_corpus: 200, seed: 1, shard_size: 5000}
+
+report:
+  sample_rows: 20                             # sample rows per group in a report; 0 writes no text
+  length_bands: [10, 20, 40, 80, 160, 320]    # characters; band edges of the quality steps' reports
+
+# Resources of ingest, filter, report and subset (one job each).
+single_job_slurm: {partition: cpu, time: "4:00:00", mem_gb: 32, cpus: 4}
+
+# One line-aligned file pair per corpus. A row id is (file_id, line), so a file_id is never changed
+# or reused; a new corpus gets a new number. The order is the order of the rows, and with it the
+# copy that survives de-duplication when nothing else decides: the first one.
+files:
+  - {file_id: 1,  corpus: Statmt-news_commentary-18.1, source: Statmt-news_commentary-18.1-jpn-zho.jpn,    target: Statmt-news_commentary-18.1-jpn-zho.zho}
+  - {file_id: 2,  corpus: OPUS-ted2020-v1,             source: OPUS-ted2020-v1-jpn-zho.jpn,                target: OPUS-ted2020-v1-jpn-zho.zho}
+  - {file_id: 3,  corpus: OPUS-qed-v2.0a,              source: OPUS-qed-v2.0a-jpn-zho.jpn,                 target: OPUS-qed-v2.0a-jpn-zho.zho}
+  - {file_id: 4,  corpus: KECL-paracrawl-2wmt24,       source: KECL-paracrawl-2wmt24-zho-jpn.jpn,          target: KECL-paracrawl-2wmt24-zho-jpn.zho}
+  - {file_id: 5,  corpus: KECL-paracrawl-2,            source: KECL-paracrawl-2-zho-jpn.jpn,               target: KECL-paracrawl-2-zho-jpn.zho}
+  - {file_id: 6,  corpus: Facebook-wikimatrix-1,       source: Facebook-wikimatrix-1-jpn-zho.jpn,          target: Facebook-wikimatrix-1-jpn-zho.zho}
+  - {file_id: 7,  corpus: OPUS-ccmatrix-v1,            source: OPUS-ccmatrix-v1-jpn-zho.jpn,               target: OPUS-ccmatrix-v1-jpn-zho.zho}
+  - {file_id: 8,  corpus: OPUS-multiccaligned-v1,      source: OPUS-multiccaligned-v1-jpn-zho_CN.jpn,      target: OPUS-multiccaligned-v1-jpn-zho_CN.zho_CN}
+  - {file_id: 9,  corpus: OPUS-opensubtitles-v2024,    source: OPUS-opensubtitles-v2024-jpn-zho_CN.jpn,    target: OPUS-opensubtitles-v2024-jpn-zho_CN.zho_CN}
+  - {file_id: 10, corpus: OPUS-wikimedia-v20210402,    source: OPUS-wikimedia-v20210402-jpn-zho.jpn,       target: OPUS-wikimedia-v20210402-jpn-zho.zho}
+  - {file_id: 11, corpus: OPUS-bible_uedin-v1,         source: OPUS-bible_uedin-v1-jpn-zho.jpn,            target: OPUS-bible_uedin-v1-jpn-zho.zho}
+  - {file_id: 12, corpus: OPUS-tanzil-v1,              source: OPUS-tanzil-v1-jpn-zho.jpn,                 target: OPUS-tanzil-v1-jpn-zho.zho}
+  - {file_id: 13, corpus: OPUS-kde4-v2,                source: OPUS-kde4-v2-jpn-zho_CN.jpn,                target: OPUS-kde4-v2-jpn-zho_CN.zho_CN}
+  - {file_id: 14, corpus: OPUS-openoffice-v3,          source: OPUS-openoffice-v3-jpn-zho_CN.jpn,          target: OPUS-openoffice-v3-jpn-zho_CN.zho_CN}
+  - {file_id: 15, corpus: OPUS-php-v1,                 source: OPUS-php-v1-jpn-zho.jpn,                    target: OPUS-php-v1-jpn-zho.zho}
+  - {file_id: 16, corpus: OPUS-gnome-v1,               source: OPUS-gnome-v1-jpn-zho_CN.jpn,               target: OPUS-gnome-v1-jpn-zho_CN.zho_CN}
+  - {file_id: 17, corpus: OPUS-ubuntu-v14.10-zho,      source: OPUS-ubuntu-v14.10-jpn-zho.jpn,             target: OPUS-ubuntu-v14.10-jpn-zho.zho}
+  - {file_id: 18, corpus: OPUS-ubuntu-v14.10-zho_CN,   source: OPUS-ubuntu-v14.10-jpn-zho_CN.jpn,          target: OPUS-ubuntu-v14.10-jpn-zho_CN.zho_CN}
+  - {file_id: 19, corpus: LinguaTools-wikititles-2014, source: LinguaTools-wikititles-2014-jpn-zho.jpn,    target: LinguaTools-wikititles-2014-jpn-zho.zho}
+  - {file_id: 20, corpus: OPUS-xlent-v1.1,             source: OPUS-xlent-v1.1-jpn-zho.jpn,                target: OPUS-xlent-v1.1-jpn-zho.zho}
+  - {file_id: 21, corpus: Neulab-tedtalks_train-1,     source: Neulab-tedtalks_train-1-jpn-zho.jpn,        target: Neulab-tedtalks_train-1-jpn-zho.zho}   # no lines
+
+# Files in the raw folder that are not corpus text: mtdata's markers and metadata.
+ignore:
+  - ".valid.*"
+  - "*.meta.jsonl.gz"
+
+# Steps are added here as they are built (todo groups F to O).
+steps: []

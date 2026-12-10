@@ -198,6 +198,22 @@ class WorkFolder:
             raise StoreError(f"Shard {shard} was not ingested (no {path}).")
         return rows_module.keys_of_table(pq.read_table(path, columns=list(ROW_ID_COLUMNS)))
 
+    def read_shard_text(self, shard: int, language: str) -> List[str]:
+        """One side of a shard as a list of lines, one per row, without the line breaks.
+
+        Lines are split on the line feed only, as ingest wrote them: a carriage return or another
+        Unicode line separator inside a sentence stays inside it. (``str.splitlines`` would split
+        there and shift every later row.)
+        """
+        path = self.shard_text(shard, language)
+        if not os.path.isfile(path):
+            raise StoreError(f"Shard {shard} has no text for '{language}' (no {path}).")
+        with open(path, encoding="utf-8", newline="\n") as handle:
+            lines = handle.read().split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()  # every line ends with a line feed, so the split leaves one empty string at the end
+        return lines
+
     def all_row_keys(self) -> np.ndarray:
         """Every ingested row: the row list ``all`` (sorted row keys)."""
         shards = self.shard_indices()

@@ -70,7 +70,7 @@ bytes).
 | Facebook-wikimatrix-1 | 1,325,674 | 4.8 % | 195 |
 | OPUS-opensubtitles-v2024 | 1,267,153 | 4.6 % | 70 |
 | 13 small corpora (bible, kde4, paracrawl-2, openoffice, wikimedia, qed, ted2020, tanzil, php, news_commentary, ubuntu ×2, gnome) | 479,195 | 1.7 % | |
-| Neulab-tedtalks_train-1 | 0 (only a `.meta.jsonl.gz`) | | |
+| Neulab-tedtalks_train-1 | 0 (two empty files and a `.meta.jsonl.gz`) | | |
 | **Total** | **27,415,580** | | 4.5 GB in all |
 
 Measured on the files: the two sides of every corpus have the same number of lines, and no line
@@ -372,13 +372,18 @@ subsets/<subset>/                               # training files, kept.parquet, 
 
 - **The pipeline yaml lists the corpus files with their `file_id`**, so the same file has the same id on
   every machine and in the sample and the full pipeline. A row id from the sandbox is therefore valid
-  on the cluster. A file pair in `$HFMT_PREPROCESS_RAW_DIR` that is not listed (or listed under
-  `ignore:`) stops the ingest, as do unequal line counts. A zero-line file is skipped and reported.
+  on the cluster. A file in `$HFMT_PREPROCESS_RAW_DIR` that is neither listed nor matched by a
+  pattern under `ignore:` stops the ingest, as do unequal line counts. A zero-line file is skipped
+  and reported. The raw folder also holds mtdata's `.valid.*` markers and one `.meta.jsonl.gz`;
+  both are ignored by pattern.
 - The order of the list is the order of the rows, and the default tie-break of de-duplication: the
-  first copy survives. The order: news_commentary, ted2020, qed, paracrawl-2wmt24, paracrawl-2,
-  wikimatrix, ccmatrix, multiccaligned, opensubtitles, then the rest.
-- Files are read with `newline="\n"` so a stray carriage return inside a line cannot shift the
-  alignment. Text is copied unchanged.
+  first copy survives. The order (file ids 1 to 21): news_commentary, ted2020, qed,
+  paracrawl-2wmt24, paracrawl-2, wikimatrix, ccmatrix, multiccaligned, opensubtitles; then
+  wikimedia, bible_uedin, tanzil, kde4, openoffice, php, gnome, the two ubuntu files, and last the
+  two title corpora (wikititles, xlent) and the empty tedtalks.
+- Only the line feed ends a line, so a stray carriage return inside a line cannot shift the
+  alignment. Text is copied unchanged, byte for byte. A line that is not valid UTF-8 stops the
+  ingest with its file and line number; all 42 raw files were checked and are valid.
 - **Sampling is one setting.** The pipeline yaml has a block
   `sample: {fraction: 0.001, minimum_rows_per_corpus: 200, seed: 1, shard_size: 5000}`, ignored unless
   a command is run with `SAMPLE=1`. With it, the pipeline name gets `_sample` appended (so the sample
@@ -386,7 +391,8 @@ subsets/<subset>/                               # training files, kept.parquet, 
   sides, in file order, and the small shard size exercises resume and the shard split. Not the first
   N lines, since some corpora are sorted by a score. 0.001 gives about 30,000 rows. A sampled row
   keeps its real `(file_id, line)`.
-- Refuses to run over an existing manifest. A changed raw file (size or mtime) is reported by `status`.
+- Refuses to run over an existing manifest, and over shards left by an ingest that did not finish.
+  A changed raw file (size or mtime) is reported by `status`.
 - `shard_size` (default 250,000) is fixed at ingest. The full pipeline is a few thousand files (220
   text files, then one Parquet file and one marker per step and shard). Ingest warns above 2,000
   shards, where the file count would pass 40,000.

@@ -130,7 +130,7 @@ Result (2026-12-09, sandbox, CPU environment): 24 tests pass (`test_config.py` 9
 
 ## C. Ingest and sampling (§3, R9, R12)
 
-- [ ] `core/ingest.py`, called by `launch.sh ingest <pipeline yaml>` (one CPU job):
+- [x] `core/ingest.py`, called by `launch.sh ingest <pipeline yaml>` (one CPU job):
   - reads each listed file pair with `newline="\n"` and copies the text unchanged into shards of
     `shard_size` rows (`shard-00000.jpn`, `.zho`, and `.parquet` with `file_id`, `line`);
   - writes `shards/files.tsv` and `shards/manifest.json` (per file: size, mtime, line count; the
@@ -138,10 +138,10 @@ Result (2026-12-09, sandbox, CPU environment): 24 tests pass (`test_config.py` 9
   - stops on: a file pair in the raw folder that is neither listed nor under `ignore:`, unequal
     line counts, an existing manifest;
   - skips and reports a zero-line file; warns above 2,000 shards.
-- [ ] Sampling with `SAMPLE=1`: per file a random set of line numbers (`fraction`,
+- [x] Sampling with `SAMPLE=1`: per file a random set of line numbers (`fraction`,
       `minimum_rows_per_corpus`, `seed`), the same on both sides, in file order, with the sample's
       own `shard_size`. A sampled row keeps its real `(file_id, line)`.
-- [ ] `conf/wmt25_jpn-zho.yaml`: the 21 corpora with fixed `file_id`s in the confirmed order
+- [x] `conf/wmt25_jpn-zho.yaml`: the 21 corpora with fixed `file_id`s in the confirmed order
       (news_commentary, ted2020, qed, paracrawl-2wmt24, paracrawl-2, wikimatrix, ccmatrix,
       multiccaligned, opensubtitles, then the rest); the `-jpn-zho`, `-jpn-zho_CN` and `-zho-jpn`
       names and the `.zho` / `.zho_CN` extensions; the tedtalks `.meta.jsonl.gz` under `ignore:`;
@@ -149,12 +149,40 @@ Result (2026-12-09, sandbox, CPU environment): 24 tests pass (`test_config.py` 9
       shard_size: 5000}`.
 
 ### Done when
-- [ ] `test_ingest.py` on made-up files: `zho_CN` and `zho-jpn` names, an unlisted file refused,
+Result (2026-12-10, sandbox, CPU environment): `test_ingest.py` 13 tests pass, and all 37 core tests
+pass as standalone scripts and under pytest. 12 of 12 deliberate faults put into a copy of the code
+made a test fail (lines counted from 0, a row key off by one, the sample taking the first lines,
+the target side taking other lines, the seed ignored, unlisted files accepted, unequal line counts
+accepted, an existing ingest written over, invalid UTF-8 accepted, a carriage return ending a line,
+an empty corpus not reported, a last line without a line feed not counted).
+
+Sample ingest of `data/train-parts` (`SAMPLE=1 python -m dataset_preprocessing.core.ingest
+dataset_preprocessing/conf/wmt25_jpn-zho.yaml`, 10 seconds):
+- 29,225 rows in 6 shards; all 20 non-empty corpora present; tedtalks (no lines) skipped and
+  reported.
+- Every corpus has at least 200 rows except the two that are smaller than that in full: gnome (50
+  lines) and ubuntu `zho` (34 lines), which are taken whole.
+- All 58,450 sampled sides equal the raw line their row id names (compared in memory, nothing
+  printed).
+- The raw line counts recorded at ingest total 27,415,580 and match the plan's table per corpus.
+- All 42 raw files are valid UTF-8, so the full ingest will not stop on that.
+
+Decided while building, and written back into the plan:
+- `ignore:` takes patterns; the raw folder holds 20 `.valid.*` markers besides the one
+  `.meta.jsonl.gz`.
+- tedtalks is listed as a pair like the others (file id 21); its two files are empty.
+- A line that is not valid UTF-8 stops the ingest, and shards left by an unfinished ingest are not
+  written over.
+- The order of "the rest" (file ids 10 to 21) puts the two title corpora last.
+- `steps:` is empty in `conf/wmt25_jpn-zho.yaml` until groups F to O add them; `heldout_dir` is
+  added with `deduplicate` (G), since the sandbox has no held-out files.
+- `single_job_slurm` (4 hours, 32 GB, 4 CPUs on `cpu`) is a first guess, to be set in group J.
+- [x] `test_ingest.py` on made-up files: `zho_CN` and `zho-jpn` names, an unlisted file refused,
       unequal line counts refused, an existing manifest refused, an empty file skipped, a carriage
       return inside a line keeps the alignment, sampling picks the same lines on both sides and the
       same lines for the same seed, the same row ids in a sample and in a full ingest, and every
       shard line equals the raw line its row id names.
-- [ ] Sandbox: the sample ingest of `data/train-parts`, run through the ingest module directly
+- [x] Sandbox: the sample ingest of `data/train-parts`, run through the ingest module directly
       (`launch.sh` comes in E), gives about 30,000 rows with every non-empty corpus present and at
       least 200 rows per corpus. Counts only are looked at.
 

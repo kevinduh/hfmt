@@ -44,6 +44,16 @@ def atomic_write_text(path: str, text: str) -> None:
     atomic_write(path, write)
 
 
+def atomic_write_bytes(path: str, content: bytes) -> None:
+    """Write a binary file atomically."""
+
+    def write(temporary_path: str) -> None:
+        with open(temporary_path, "wb") as handle:
+            handle.write(content)
+
+    atomic_write(path, write)
+
+
 def atomic_write_json(path: str, content: Any) -> None:
     """Write a JSON file atomically (indented, keys in the order given)."""
     atomic_write_text(path, json.dumps(content, indent=2, ensure_ascii=False) + "\n")

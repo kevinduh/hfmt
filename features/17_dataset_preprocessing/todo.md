@@ -25,8 +25,8 @@ Ground rules for every group:
 - **Every run on the data is on the cluster and is the developer's**: one step at a time, by name.
   After each step the developer reads the report and decides what runs next and on which rows.
   Items marked **(cluster)** are those runs; Claude supplies the commands.
-- **Code is written and tested in the sandbox** (no GPU): the tests, the `fake_score` step, and
-  the CPU steps on the sample with `LOCAL=1 SAMPLE=1`. Nothing produced there is a result.
+- **Code is written and tested in the sandbox** (no GPU): the tests and the `fake_score` step.
+  Nothing produced there is a result.
 - **Suspected until shown** (CLAUDE.md): what the plan read from code or metadata without running it
   is confirmed by a run in its group (LASER's Python limit, how COMET cuts long input, half
   precision, quality scores on untranslated copies).
@@ -391,39 +391,43 @@ Result (2026-12-10, sandbox):
 - [x] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `basic` filter run; the report opens. Both
       reports hold all 11 columns and 12 charts each; Claude read their structure and aggregate
       numbers, not the sample rows.
-- [ ] The developer opens the sample's report once (J1.6, on the cluster's copy of the sample).
 - [x] Not verifiable in the sandbox, checked in J1 (J1.11): the step on all 27.4M rows on the
       cluster, where the identical pairs must come to 254,527 (measured ahead on the raw files).
       Shown 2026-12-14 from the pulled output: exactly 254,527.
 
 ## G. `deduplicate` (§4, R5, evidence 3.2 and A5)
 
-- [ ] Pass 1: nine 64-bit hashes per row (pair, source, target × `exact`, `normalised`, `loose`),
-      with a hash that is the same on every machine (`hashlib.blake2b`, 8 bytes; not Python's
-      `hash`). The pair is the source, a line break, the target.
+Rebuilt on 2026-12-15 (the first version, commit `ca3b5c1`, had its own grouping filter and report
+tables): every comparison is a column, so the report page has a control for it.
+
+- [x] Nine 64-bit hashes per row (pair, source, target × `exact`, `normalised`, `loose`), with a
+      hash that is the same on every machine (`hashlib.blake2b`, 8 bytes; not Python's `hash`).
+      The pair is the source, a line break, the target. Stored, kept out of the report.
   - `normalised`: NFKC, whitespace collapsed, case folded.
   - `loose`: normalised, then every digit replaced by 0 and punctuation, symbols, control
     characters and whitespace removed.
-- [ ] Pass 2, its own `filter`: groups the input rows by one hash and keeps rows of each group.
-  - `match` (`pair` | `source` | `target`), `text` (`exact` | `normalised` | `loose`), `keep_per_group` (N),
-    `rank_by` (none: file order; or a column such as `cometkiwi22.score`), `missing: drop`.
-  - `exclude_heldout`: file pairs under `$HFMT_PREPROCESS_HELDOUT_DIR`; drops rows whose source or
-    target equals a held-out line.
-- [ ] Pipeline yaml entry with the default filter `exact_pair`: `match: pair, text: exact, keep_per_group: 1`
-      and `exclude_heldout` listing WMT24++ (`wmt24pp/wmt24pp.ja`, `.zh`) and the WMT24 test set
-      (`wmt_devsets/txt/wmttest2024.ja-zh.ja`, `.zh`).
-- [ ] Report additions: group-size distribution, duplicate share per corpus, a corpus-by-corpus
-      table of shared pairs, how many more rows `normalised` and `loose` would remove, held-out
-      matches per corpus, and sample groups (the largest `loose` groups first).
-- [ ] `README.md`: the parameters, one-sided de-duplication by score as an example, and that
-      `exclude_heldout` finds whole-segment copies only.
+- [x] Nine columns `<match>_<text>_earlier_copies`: the rows before a row with the same text, in
+      the order of the data, counted among all ingested rows. Pass 1 is one task that reads every
+      shard.
+- [x] Three flags `equals_heldout_<text>`, from the step's `heldout_files` (file pairs under
+      `heldout_dir`); the files are checked before the compute is submitted (`Step.check_compute`).
+- [x] Pipeline yaml entry: `heldout_files` listing WMT24++ and the WMT24 test set, and the filter
+      `exact_pair` as conditions (`pair_exact_earlier_copies` at most 0, `equals_heldout_exact` false).
+- [x] Report addition: the exact pairs that datasets share.
+- [x] `README.md`: the columns, the filter, the limits (counts are among all rows; no choice by score).
+- [x] Removed with the first version: the own filter and its settings, `FilterOutcome.details`,
+      `Step.check_filter`, and the page for a step without a column to chart.
 
 ### Done when
 - [ ] `test_step.py`: the three text levels on made-up lines; the hashes of fixed made-up lines
-      equal values written in the test (so they are the same on every machine); `match`, `text`,
-      `keep_per_group`; `rank_by` keeps the best-scored rows; a missing score stops the filter and
-      `missing: drop` drops the row; held-out matches on either side.
-- [ ] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `exact_pair` filter run.
+      equal values written in the test (so they are the same on every machine); the counts of
+      made-up rows spread over several shards, for every comparison, against values worked out by
+      hand; held-out matches on either side and at each level; a missing held-out file stops the
+      launch; `exact_pair` keeps the hand-picked rows.
+- [ ] The existing tests still pass (`core/test_*.py`), not run since this group began.
+- [ ] Not verifiable in the sandbox, checked in J2: on all rows `pair_exact_earlier_copies` is above
+      0 for 687,539 rows (the first version's filter, sandbox, 2026-12-15; the plan's earlier
+      687,540 is one more, unexplained), and the held-out flags against the real files.
 
 ## H. `language_id` (§4, R4, R17, evidence 3.3 and A2 to A4)
 
@@ -453,7 +457,6 @@ Result (2026-12-10, sandbox):
 - [ ] `test_step.py`: character counts; `target_script` on made-up Simplified, Traditional, mixed
       and shared-character lines; `include_traditional` on and off.
 - [ ] Control with the model: made-up Japanese and Chinese lines get `jpn_Jpan` and `cmn_Hani`.
-- [ ] Sandbox: `LOCAL=1 SAMPLE=1` compute, report and `jpn_cmn` filter run; lines per second noted.
 
 ## I. Subsets (§8, R8, R10, R18)
 
@@ -472,8 +475,6 @@ Result (2026-12-10, sandbox):
 ### Done when
 - [ ] `test_subset.py`: intersection of row lists, sort, pool, `top` and `random`, the same seed
       gives the same rows, the output files are line-aligned.
-- [ ] Sandbox: the three CPU steps, their filters and a subset run end to end with
-      `LOCAL=1 SAMPLE=1`.
 
 ## J. The CPU steps on the cluster (build item 6)
 
@@ -510,19 +511,6 @@ Setup
       `$python -m pip install fastapi==0.115.14 uvicorn==0.34.3`. Its tests that run the page
       need `node`; without it they say they were skipped and still count as passed.
 
-The sample (the same 29,225 rows as in the sandbox: the seed is fixed)
-- [ ] **J1.3 (cluster)** `SAMPLE=1 DRYRUN=1 $launch ingest $pipeline` prints one `sbatch --chdir=<repo>
-      --partition=cpu ...` line and writes nothing.
-- [ ] **J1.4 (cluster)** `SAMPLE=1 $launch ingest $pipeline`, then, when the job has ended,
-      `SAMPLE=1 $launch status $pipeline` and `cut -f2,5 $work/wmt25_jpn-zho_sample/shards/files.tsv`.
-- [ ] **J1.5 (cluster)** `SAMPLE=1 $launch compute $pipeline length_statistics` (an array of 6 tasks),
-      then `SAMPLE=1 $launch status $pipeline`.
-- [ ] **J1.6 (cluster)** `SAMPLE=1 $launch filter $pipeline length_statistics basic` and
-      `SAMPLE=1 $launch report $pipeline`, then status. Open
-      `$work/wmt25_jpn-zho_sample/report/report.html` once.
-- [ ] **J1.7 (cluster)** `sacct -j <job ids> --format=JobID,JobName,State,Elapsed,MaxRSS,ExitCode` for
-      the four launches above.
-
 The full data
 - [x] **J1.8 (cluster)** `$launch ingest $pipeline`; when it has ended, `$launch status $pipeline`,
       `cut -f2,5 $work/wmt25_jpn-zho/shards/files.tsv`, `du -sh $work/wmt25_jpn-zho/shards`, and the
@@ -544,7 +532,6 @@ The full data
       ```
 - [ ] **J1.12 (cluster)** The developer decides whether `basic` stays as it is or gets a length, ratio or
       junk rule (README of the step), then `$launch filter $pipeline length_statistics basic` and status.
-- [ ] **J1.13 (cluster)** `$python dataset_preprocessing/tools/compare_sample_with_full.py $pipeline length_statistics`
 - [ ] **J1.14 (cluster)** `time $launch status $pipeline` and `time DRYRUN=1 $launch compute $pipeline length_statistics`.
 
 #### Done when (J1)
@@ -552,19 +539,11 @@ The full data
       6.0.4, numpy 2.5.5, pyarrow 26.0.1, matplotlib 3.11.2, fasttext-turbo 0.1.1). Whether
       a compiler was needed is written into the plan.
 - [ ] J1.2: 121 tests pass on the cluster, or 110 with the server's file skipped (x86_64; the sandbox is aarch64).
-- [ ] J1.4: the sample has **29,225 rows in 6 shards**, and `files.tsv` shows these line counts
-      (total 27,415,580), in this order: 1,625; 15,982; 18,098; 4,602,328; 83,892; 1,325,674;
-      12,403,136; 4,280,695; 1,267,153; 23,132; 124,260; 12,472; 118,258; 68,952; 12,214; 50; 34;
-      226; 1,661,283; 1,396,116; 0.
-- [ ] J1.5 to J1.7, Slurm mechanics: the array ran 6 tasks in the CPU environment (no `module load`
-      was needed, or the line is now in `local_setting.sh`), every task `COMPLETED`, one log per task
-      in `steps/length_statistics/logs/`, status shows `6 done, 0 stale, 0 failed, 0 pending`.
-- [ ] J1.6, the same numbers as in the sandbox: `basic` keeps **28,890 of 29,225**; the report page
-      opens on `basic` and shows 28,890 rows kept; 335 identical pairs and 0 empty sides. The
-      developer has opened the page.
 - [x] J1.8: **27,415,580 rows in 110 shards** (status, 2026-12-10; raw files unchanged since the
       ingest).
-- [x] J1.8: the same 21 line counts in `files.tsv` (pulled output, 2026-12-14). The ingest took
+- [x] J1.8: `files.tsv` shows these 21 line counts, in this order: 1,625; 15,982; 18,098; 4,602,328;
+      83,892; 1,325,674; 12,403,136; 4,280,695; 1,267,153; 23,132; 124,260; 12,472; 118,258; 68,952;
+      12,214; 50; 34; 226; 1,661,283; 1,396,116; 0 (pulled output, 2026-12-14). The ingest took
       2 minutes as one job; the shards are 4.4 GB. Its memory was not looked up (`sacct`).
 - [x] J1.9: the full compute ended with `110 done, 0 stale, 0 failed, 0 pending` and
       `27,415,580 of 27,415,580 input rows have a value` (status, 2026-12-10). Speed: **25,477 rows
@@ -583,8 +562,8 @@ The full data
       ingest gives the same row ids in all 110 shards, and the cluster's stored lengths and
       identical-pair flag equal those of the local text, with no row differing.
 - [ ] J1.14: the two times are noted (group E measured seconds on made-up rows only).
-- [ ] F's two open items are ticked with J1.6 and J1.11. E's array-and-environment item is ticked
-      (2026-12-10); requeue waits for J1.10 and the wait for a usable GPU for K.
+- [ ] E's array-and-environment item is ticked (2026-12-10); requeue waits for J1.10 and the wait
+      for a usable GPU for K.
 
 Found while preparing J1.11 (2026-12-10): the report counted rows per corpus by name about a hundred
 times, 8.5 s each on 27.4M rows. It now counts by number (`CorpusIndex` in `core/report.py`). On
@@ -609,14 +588,15 @@ Results so far (2026-12-14, from the output pulled with `dataset_preprocessing_o
 full ingest (2 minutes), the full `length_statistics` compute (8 tasks, 3 minutes wall-clock, no
 failed shard, clean logs) and its report (19.5 minutes, with the code from before the per-corpus
 counting fix) have run at commit `04d7249`. Loading all 11 columns of all rows takes 4 s. Still open:
-the sample on the cluster (J1.3 to J1.7; there is no sample folder there) and with it J1.13, the
-`basic` filter (J1.12), the cancel-and-relaunch test (J1.9), the `sacct` lines (J1.7) and the
-timings of `status` (J1.14).
+the `basic` filter (J1.12), the cancel-and-relaunch test (J1.9) and the timings of `status` (J1.14).
+
+The sample commands were taken out of this todo on 2026-12-15 at the developer's request: J1.3 to
+J1.7 and J1.13 here, the `SAMPLE=1` items of J2, and the sandbox sample runs of F to I. The steps
+are run on the full data directly.
 
 ### J2. `deduplicate`, `language_id`, subsets (after G, H and I)
 
 - [ ] **(cluster)** `HFMT_PREPROCESS_HELDOUT_DIR` in `local_setting.sh`.
-- [ ] **(cluster)** `SAMPLE=1`: compute, report and filter of `deduplicate` and of `language_id`.
 - [ ] **(cluster)** `deduplicate`: compute, report. Developer decides `match` and `text` (compare
       with the counts measured ahead in §4) and runs the filter. Note the held-out matches, and the
       filter's time and memory on all rows (estimated, not measured, in the plan).
@@ -630,8 +610,6 @@ timings of `status` (J1.14).
       reader of the languages is available.
 
 #### Done when (J2)
-- [ ] Row identity again, with hashes: `compare_sample_with_full.py $pipeline deduplicate language_id`
-      prints `SAME`.
 - [ ] The reports' counts against those measured ahead on the raw files (plan §4, evidence A3). A
       difference is explained before going on:
   - repeated exact pairs: 687,540 rows removed (before held-out matches); `normalised` about

@@ -81,7 +81,6 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
 <div id="control-list"></div>
 </div>
 <div id="results">
-<div id="explorer">
 <div class="bar-line"><b>Datasets</b><button id="datasets-all" type="button">all</button><button id="datasets-none" type="button">none</button>
 <span id="datasets-note" class="note"></span></div>
 <div id="datasets" class="chips"></div>
@@ -110,7 +109,6 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
 <div id="pager-top" class="pager"></div>
 <div id="rows-holder"></div>
 <div id="pager" class="pager"></div>
-</div>
 <div id="sections"></div>
 </div>
 </div>
@@ -278,10 +276,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     mine.then(function () { if (running === mine) running = null; });
     return mine;
   }
-  function changed() {
-    if (!info.columns.length) return;
-    page = 0; showControls(); if (latest) drawCharts(); schedule();
-  }
+  function changed() { page = 0; showControls(); if (latest) drawCharts(); schedule(); }
   function reload(rows, withStep) {
     const parameters = new URLSearchParams();
     if (rows) parameters.set("rows", rows);
@@ -810,10 +805,6 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     info = answer;
     build();
     usePreset();
-    if (!info.columns.length) {   // a step without a column to chart: its filters are named and what it added is shown
-      get("explorer").style.display = "none";
-      return null;
-    }
     showControls();
     return run();
   }).catch(function (error) { get("summary").textContent = ""; fail(error); });

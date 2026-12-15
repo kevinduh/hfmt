@@ -4,7 +4,7 @@
 name: wmt25_jpn-zho
 raw_dir: ${env:HFMT_PREPROCESS_RAW_DIR}
 work_dir: ${env:HFMT_PREPROCESS_WORK_DIR}
-heldout_dir: ${env:HFMT_PREPROCESS_HELDOUT_DIR}    # the folder that holds wmt24pp/ and wmt_devsets/ (deduplicate's exclude_heldout)
+heldout_dir: ${env:HFMT_PREPROCESS_HELDOUT_DIR}    # the folder that holds wmt24pp/ and wmt_devsets/ (deduplicate's heldout_files)
 source_language: jpn
 target_language: zho
 
@@ -73,20 +73,20 @@ steps:
           - {column: has_empty_side, equals: false}
           - {column: source_equals_target, equals: false}
 
-  # Hashes of the pair, the source and the target, as exact, normalised and loose text. CPU, no model.
+  # Per row: how many earlier rows have the same pair, source or target (as exact, normalised and
+  # loose text), and whether a side equals a held-out line. CPU, no model; one task reads all rows.
   - name: deduplicate
     type: deduplicate
     input: all
-    slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
-    array_tasks: 8
+    slurm: {partition: cpu, time: "1:00:00", mem_gb: 16, cpus: 1}
+    heldout_files:    # [source file, target file] under heldout_dir
+      - [wmt24pp/wmt24pp.ja, wmt24pp/wmt24pp.zh]                                       # dev: WMT24++
+      - [wmt_devsets/txt/wmttest2024.ja-zh.ja, wmt_devsets/txt/wmttest2024.ja-zh.zh]   # test: WMT24
     filters:
       # One row of every exact pair, and no row whose source or target is a line of the dev or the
-      # test set. Other comparisons (README.md of the step) are further filters.
+      # test set. Other comparisons (README.md of the step) are tried on the step's report page.
       exact_pair:
         input: all
-        match: pair
-        text: exact
-        keep_per_group: 1
-        exclude_heldout:    # file pairs under heldout_dir
-          - [wmt24pp/wmt24pp.ja, wmt24pp/wmt24pp.zh]                                       # dev: WMT24++
-          - [wmt_devsets/txt/wmttest2024.ja-zh.ja, wmt_devsets/txt/wmttest2024.ja-zh.zh]   # test: WMT24
+        keep:
+          - {column: pair_exact_earlier_copies, at_most: 0}
+          - {column: equals_heldout_exact, equals: false}

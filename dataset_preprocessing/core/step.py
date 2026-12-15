@@ -90,6 +90,9 @@ class Step:
 
     # -- pass 1 --------------------------------------------------------------------------------
 
+    def check_compute(self) -> None:
+        """Fail (``StepError``) on settings the step cannot compute with, before its jobs are submitted. The default: no check."""
+
     def compute(self, rows: ShardRows) -> Dict[str, Sequence]:
         """The step's columns for the given rows: one value per row, in the rows' order."""
         raise NotImplementedError(f"Step type '{self.config.type}' has no compute().")
@@ -121,12 +124,6 @@ class Step:
     def filter_columns(self, filter_config: FilterConfig) -> List[str]:
         """The columns (full names) a filter of this step reads. The default: those its conditions name."""
         return list(dict.fromkeys(self.column_name(condition.column) for condition in filter_config.conditions))
-
-    def check_filter(self, filter_config: FilterConfig) -> None:
-        """Fail (``FilterError``) on a filter the step cannot run, before its job is submitted. The default: no check.
-
-        The pipeline yaml's own checks cover the conditions; a step with its own filter checks its settings here.
-        """
 
     def filter(self, table: "Table", filter_config: FilterConfig) -> "FilterOutcome":
         """Which rows of the table are kept. The default applies the filter's conditions to columns."""

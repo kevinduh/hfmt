@@ -213,7 +213,7 @@ Every step type implements the same three methods; the core supplies defaults fo
   - A column of another step is written `<step>.<column>`; the step must be in the pipeline.
 - **The report page of a step** (section 7) needs no step-specific code: per column its numbers,
   a chart, and controls to try conditions on it. A step overrides `filter` or adds report
-  sections only for what is specific to it (`deduplicate` does both; the quality steps add length
+  sections only for what is specific to it (`deduplicate` adds a table; the quality steps add length
   statistics to the report).
 - **A step declares its columns** with their types. A column can be kept out of reports (a hash has
   no distribution worth showing).
@@ -424,7 +424,7 @@ subsets/<subset>/                               # training files, kept.parquet
 | Step directory | Pass 1 columns | Pass 2 filter |
 |---|---|---|
 | `length_statistics` | source and target length in characters, length ratio, `source_equals_target`, `has_empty_side`; junk-rule columns (below) | default (conditions) |
-| `deduplicate` | hashes of the pair, the source and the target | its own: one row per group of equal texts |
+| `deduplicate` | per comparison, the earlier rows with the same pair, source or target; whether a side equals a held-out line; the hashes | default (conditions) |
 | `language_id` | per side: GlotLID label and its probability, kana and Han character counts; target: script (Simplified, Traditional or undetermined) and the two counts behind it | default (conditions) plus the `include_traditional` setting |
 | `laser_similarity` | `cosine` | default (conditions) |
 | `labse_similarity` | `cosine`, `input_truncated` | default (conditions) |
@@ -459,44 +459,45 @@ subsets/<subset>/                               # training files, kept.parquet
   partition (2026-12-10), so about 18 minutes of task time, a little over 2 minutes with the yaml's
   8 tasks of one CPU. The sandbox gave about 70,000 on the 0.1 % sample.
 
-**`deduplicate`**
-- **Pass 1** hashes each row's texts (64 bits each): the pair as the source, a line break, and the
-  target, and each side alone, at three levels of text. All nine hashes are always stored; hashing
-  all 27.4M rows at five of them took 68 seconds of wall-clock time on 12 processes in the
-  sandbox. At 27M rows a false collision has a
-  probability of about 2 in 100,000. It runs per shard, in parallel.
+**`deduplicate`** (changed on 2026-12-15, after the first report was read: every comparison is a
+column with a control on the report page, as for `length_statistics`, instead of a line in a table)
+- **Columns.** Per comparison, how many rows before a row have the same text:
+  `<match>_<text>_earlier_copies`, 0 for the first row of a group. `<match>` is `pair`, `source` or
+  `target`; `<text>` is one of three levels, so nine columns:
   - `exact`: the strings as they are.
   - `normalised`: Unicode NFKC, whitespace collapsed, case folded.
   - `loose`: normalised, then every digit replaced by 0 and punctuation, symbols, control characters
     and whitespace removed. This is the cc_net normalisation that text-dedup ships
     (`utils/preprocess.py`), plus whitespace removal because neither language uses spaces.
-- **Pass 2** groups the input rows by a hash and keeps some rows of each group. It needs all input rows
-  at once: sorting 27M hashes is minutes of CPU and a few GB of memory (estimated, not measured).
-
-  | Parameter | Values | Meaning |
-  |---|---|---|
-  | `match` | `pair` (default), `source`, `target` | which text must be equal |
-  | `text` | `exact` (default), `normalised`, `loose` | which hash is compared |
-  | `keep_per_group` | 1 (default), N | rows kept per group |
-  | `rank_by` | none (default: file order), a column such as `cometkiwi22.score` | which rows of a group are kept: the top `keep_per_group` by this column |
-  | `exclude_heldout` | list of dev/test file pairs | also drops rows whose source or target equals a held-out line |
-
-  - The default filter is `match: pair, text: exact, keep_per_group: 1`: one copy of every exact pair. It
-    also excludes the dev and test sets the experiments use (`egs/wmt25/jpn-zho`'s dataset yaml):
-    ```yaml
-    exclude_heldout:        # under HFMT_PREPROCESS_HELDOUT_DIR, the folder holding wmt24pp/ and wmt_devsets/
-      - [wmt24pp/wmt24pp.ja, wmt24pp/wmt24pp.zh]                                       # dev: WMT24++
-      - [wmt_devsets/txt/wmttest2024.ja-zh.ja, wmt_devsets/txt/wmttest2024.ja-zh.zh]   # test: WMT24
-    ```
-  - One-sided de-duplication by quality is `match: source, keep_per_group: 3, rank_by: cometkiwi22.score`: at
-    most the three best-scored translations of each source sentence. It needs the score on the input
-    rows; a row without one stops the filter unless `missing: drop` is set.
-- `exclude_heldout` finds exact copies of whole segments only. A training sentence that appears inside
-  a longer dev paragraph is not found; that would need the held-out text split into sentences first,
-  and is left out unless the report shows matches.
-- **Report additions**: group-size distribution, duplicate share per corpus, a corpus-by-corpus table
-  of shared pairs, how many more rows the normalised and loose comparisons would remove, and sample
-  groups (the largest `loose` groups first, since that level can merge rows that are not copies).
+- **Held-out lines.** Three flags, `equals_heldout_<text>`: the source equals a line of a held-out
+  source file or the target a line of a held-out target file. The files are the step's
+  `heldout_files`, under `heldout_dir` (`$HFMT_PREPROCESS_HELDOUT_DIR`, the folder holding
+  `wmt24pp/` and `wmt_devsets/`): WMT24++ (dev) and the WMT24 test set, as `egs/wmt25/jpn-zho` uses
+  them. Whole lines only: a training sentence inside a longer dev paragraph is not found.
+- **The nine hashes** (64 bits, the pair as the source, a line break, the target) are stored too
+  and kept out of the report. At 27M rows a false collision has a probability of about 2 in 100,000.
+- **Pass 1 is one task that reads every shard**, since a row's count depends on all rows before
+  it ("before" is the order of `files:`). Copies are counted among all ingested rows, whatever
+  rows the step is asked for. Hashing all rows took 290 s in one process in the sandbox; the
+  cluster hashed about 55,000 rows per second per task (2026-12-15), so about 8 minutes.
+- **Pass 2 is the default filter.** One row of every group is `at_most: 0` on a count, N rows
+  `at_most: N-1`. The pipeline's filter:
+  ```yaml
+  exact_pair:
+    input: all
+    keep:
+      - {column: pair_exact_earlier_copies, at_most: 0}
+      - {column: equals_heldout_exact, equals: false}
+  ```
+- **What this gave up.** The first version (commit `ca3b5c1`) had its own filter that grouped its
+  input rows (`match`, `text`, `keep_per_group`, `rank_by`, `exclude_heldout`). It is removed, so:
+  - a count says an earlier copy exists in the data, not in a filter's input. If another filter
+    drops that copy, both are gone. Filters on the text alone treat exact copies alike, so
+    `exact_pair` is not affected; one-sided and `loose` conditions are;
+  - the best copy by a score is not chosen. One-sided de-duplication by quality would be a further
+    count column, ranked by the score, once the scores exist.
+- **Report additions**: one table, the exact pairs that datasets share. Everything else is on the
+  page: each condition's counts in total and per dataset, and the rows it cuts.
 
 *Measured in the sandbox* (all 27,415,580 rows, hashes only; "removed" keeps one row
 per group):
@@ -776,7 +777,7 @@ into `<work folder>/report/`:
   by the filter's own rule);
 - `sections.json`: what each step adds through `report_sections`, as HTML with its charts inside
   (and the charts as files under `figures/`). This is where a step's own statistics go: the
-  duplicate groups of `deduplicate`, the length statistics of the quality steps (section 4). They
+  pairs that datasets share of `deduplicate`, the length statistics of the quality steps (section 4). They
   may take minutes and do not change with the filters that are tried, so the job makes them once.
 
 **The report server**, where the reports are looked at: `launch.sh serve <pipeline yaml>` starts a
@@ -805,7 +806,7 @@ steps and **one page per step**, `/step/<step>`.
 - **It opens with the step's configured filters set.** All of them together by default; a list
   lets one filter, or no condition, be chosen. A relative condition is shown as the threshold it
   resolves to on the page's rows, by the filter's own rule. What the page cannot show of a filter
-  (a step that filters in its own way, as `deduplicate` will) is named next to the list.
+  (a step that filters in its own way) is named next to the list.
 - **Datasets can be selected**: one tick box per corpus, all ticked on opening, with buttons for
   all and none. Everything on the page is then about the selected datasets.
 - **The conditions act on each other.** A column's chart shows the rows that the conditions on the
@@ -985,8 +986,7 @@ before the next step is launched.
    input: only the new rows are computed).
 2. Ingest with file ids and sampling; `length_statistics` with its junk-rule columns: compute,
    report, filter.
-3. `deduplicate`: pass 1 hashes, the grouping filter with its options and the held-out files, its
-   report.
+3. `deduplicate`: the earlier-copies columns, the held-out flags, its filter and its report table.
 4. `language_id` with GlotLID and the character columns.
 5. `subset`. The three CPU steps now run end to end on a sample.
 6. On the cluster: the CPU environment is installed; each CPU step runs on the sample, then on all

@@ -58,6 +58,7 @@ rsync -avzhP --exclude='*.tmp-*' \
 # dataset_preprocessing/local_setting.sh on your machine
 export HFMT_PREPROCESS_WORK_DIR=<local work dir>      # holds wmt25_jpn-zho/ (shards/, steps/, report/, ...)
 export HFMT_PREPROCESS_RAW_DIR=/unused                # must be set; serve does not read the raw files
+export HFMT_PREPROCESS_HELDOUT_DIR=/unused            # must be set; serve does not read the held-out files
 ```
 
 - **What to copy.** Copy all of the work folder, including the shard text (`shards/shard-*.jpn|zho`, 4.4 GB), which the pages need to show rows. Without the text, the pages still show every number.

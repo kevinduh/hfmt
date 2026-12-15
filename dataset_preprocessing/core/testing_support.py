@@ -6,6 +6,7 @@ Tests never read dataset content: every sentence, file and score in them is made
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from typing import Any, Callable, Dict, Mapping
 
@@ -176,6 +177,7 @@ def load_step_module(step_type: str):
         f"{step_type}_for_tests", os.path.join(DEFAULT_STEPS_DIR, step_type, "step.py")
     )
     module = importlib.util.module_from_spec(specification)
+    sys.modules[specification.name] = module  # a dataclass in the step file looks its module up there
     specification.loader.exec_module(module)
     return module
 

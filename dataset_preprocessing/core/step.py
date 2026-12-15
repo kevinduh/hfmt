@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, List, Mapping, Sequence
 
@@ -121,6 +122,12 @@ class Step:
         """The columns (full names) a filter of this step reads. The default: those its conditions name."""
         return list(dict.fromkeys(self.column_name(condition.column) for condition in filter_config.conditions))
 
+    def check_filter(self, filter_config: FilterConfig) -> None:
+        """Fail (``FilterError``) on a filter the step cannot run, before its job is submitted. The default: no check.
+
+        The pipeline yaml's own checks cover the conditions; a step with its own filter checks its settings here.
+        """
+
     def filter(self, table: "Table", filter_config: FilterConfig) -> "FilterOutcome":
         """Which rows of the table are kept. The default applies the filter's conditions to columns."""
         from dataset_preprocessing.core import filtering
@@ -155,6 +162,7 @@ def load_step(step_config: StepConfig, pipeline: PipelineConfig, steps_dir: str 
     module_name = f"dataset_preprocessing_step_{step_config.type}"
     specification = importlib.util.spec_from_file_location(module_name, step_file)
     module = importlib.util.module_from_spec(specification)
+    sys.modules[module_name] = module  # a dataclass in the step file looks its module up there
     specification.loader.exec_module(module)
     classes = [
         value

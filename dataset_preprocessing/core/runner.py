@@ -62,6 +62,7 @@ from dataset_preprocessing.core.config import (
     save_resolved,
 )
 from dataset_preprocessing.core.report import parse_row_list_names
+from dataset_preprocessing.core.step import StepError, load_step
 from dataset_preprocessing.core.store import (
     DONE,
     STALE,
@@ -525,6 +526,7 @@ def launch_filter(pipeline: PipelineConfig, step_name: str, filter_name: str, fl
     filter_config = pipeline.filter(step_name, filter_name)
     work_folder = require_ingest(pipeline)
     check_row_lists_exist(filter_config.input, work_folder, f"filter {step_name}/{filter_name}")
+    load_step(pipeline.step(step_name), pipeline, steps_dir).check_filter(filter_config)
     say(f"filter '{step_name}/{filter_name}' of pipeline '{pipeline.name}' on the rows: {', '.join(filter_config.input)}")
     return _single_job(
         pipeline, work_folder.logs_dir(step_name), f"filter-{filter_name}", "filtering", [step_name, filter_name], flags, steps_dir
@@ -812,7 +814,7 @@ def main(arguments: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STE
             launch = launch_report(pipeline, flags, rows, steps_dir)
         else:
             raise RunnerError("subset is not built yet (features/17_dataset_preprocessing/todo.md, group I).")
-    except (ConfigError, RunnerError, StoreError, ingest.IngestError, rows_module.RowListError) as error:
+    except (ConfigError, RunnerError, StoreError, StepError, filtering.FilterError, ingest.IngestError, rows_module.RowListError) as error:
         say(f"{options.command}: {error}")
         return 1
     print(launch.as_bash())

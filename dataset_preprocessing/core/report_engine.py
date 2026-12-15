@@ -406,7 +406,8 @@ class StepPage:
         if len(table) == 0:
             raise EngineError(f"Nothing has been ingested into {pipeline.work_folder}.")
         with_values = [name for name in wanted if table.present[name].any()]
-        if not any(name.startswith(step_name + ".") for name in with_values):
+        own = self.step.report_columns()  # none: every column of the step is kept out of reports, and its page shows what it added
+        if own and not any(name in with_values for name in own):
             raise EngineError(f"Step '{step_name}' of pipeline '{pipeline.name}' has no values yet. Run its compute first.")
 
         corpus_index = CorpusIndex.of_table(table)

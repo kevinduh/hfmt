@@ -4,7 +4,8 @@ A filter reads columns for a row list and writes the list of rows it keeps:
 
     steps/<step>/filters/<filter name>/kept.parquet    the row list (file_id, line)
     steps/<step>/filters/<filter name>/filter.yaml     input, parameters, resolved thresholds, counts,
-                                                       the fingerprints of the steps whose columns it read
+                                                       the fingerprints of the steps whose columns it read,
+                                                       the counts a step's own filter adds (details)
 
 What a filter does to the data is looked at in the report page of its step, which opens with the
 conditions of the step's configured filters already set (``core/report_server.py``).
@@ -86,6 +87,7 @@ class FilterOutcome:
     kept: np.ndarray
     resolved: List[ResolvedCondition]
     rows_without_value: int = 0
+    details: Optional[Dict[str, Any]] = None  # counts a step's own filter adds to filter.yaml (numbers only)
 
     @property
     def rows_kept(self) -> int:
@@ -102,6 +104,7 @@ class FilterSummary:
     rows_without_value: int
     rows_kept: int
     row_list_path: str
+    details: Optional[Dict[str, Any]] = None
 
 
 # ----------------------------------------------------------------------------------------------
@@ -274,8 +277,10 @@ def run_filter(
         },
         "kept_digest": row_list_digest(kept_keys),
     }
+    if outcome.details:
+        record["details"] = outcome.details
     atomic_write_text(work_folder.filter_yaml(step_name, filter_name), yaml.safe_dump(record, sort_keys=False, allow_unicode=True))
-    return FilterSummary(step_name, filter_name, len(table), outcome.rows_without_value, outcome.rows_kept, row_list_path)
+    return FilterSummary(step_name, filter_name, len(table), outcome.rows_without_value, outcome.rows_kept, row_list_path, outcome.details)
 
 
 def read_filter_record(work_folder: WorkFolder, step_name: str, filter_name: str) -> Optional[dict]:
@@ -306,6 +311,8 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
     save_resolved(pipeline)
     print(f"Filter '{summary.step}/{summary.filter}' of pipeline '{pipeline.name}'")
     print(f"  input rows: {summary.rows_in:,}    without a value: {summary.rows_without_value:,}    kept: {summary.rows_kept:,}")
+    for name, value in (summary.details or {}).items():
+        print(f"  {name.replace('_', ' ')}: {value:,}")
     print(f"  row list: {summary.row_list_path}")
     return 0
 

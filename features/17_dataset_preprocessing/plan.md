@@ -194,7 +194,7 @@ Every step type implements the same three methods; the core supplies defaults fo
 |---|---|---|---|---|
 | `compute(rows)` | 1 | the text of the rows of one shard that have no value yet | the step's columns for those rows | may be slow; once per row |
 | `filter(table, parameters)` | 2 | the step's columns (and any other step's) for a row list, plus parameters | which rows are kept | seconds to minutes; repeatable |
-| `report_sections(context)` | after either pass | the same table, and the kept rows if a filter ran | what the step adds to the default report (statistics, charts, tables) | seconds to minutes |
+| `report_sections(context)` | when the report job runs | the columns of every step for the report's rows | what the step adds to its report page (tables, charts as pictures, numbers for `statistics.json`) | seconds to minutes |
 
 - **Input is always a row list**: `all`, the output of any filter (`<step>/<filter name>`), a subset
   (`subsets/<name>`), or several of these, meaning the rows that are in every one of them.
@@ -211,10 +211,10 @@ Every step type implements the same three methods; the core supplies defaults fo
     is rounded down.
   - A value that is not a number fails every numeric condition and is left out of the ranking.
   - A column of another step is written `<step>.<column>`; the step must be in the pipeline.
-- **The default report** covers any step: per column a histogram (numbers) or bar chart (labels) with
-  the filter's thresholds marked, quantiles, coverage, a per-corpus table, and sample rows. A step
-  overrides `filter` or adds report sections only for what is specific to it (`deduplicate` does
-  both; the quality steps add length statistics to the report).
+- **The report page of a step** (section 7) needs no step-specific code: per column its numbers,
+  a chart, and controls to try conditions on it. A step overrides `filter` or adds report
+  sections only for what is specific to it (`deduplicate` does both; the quality steps add length
+  statistics to the report).
 - **A step declares its columns** with their types. A column can be kept out of reports (a hash has
   no distribution worth showing).
 
@@ -269,7 +269,7 @@ order the work starts in, cheapest first; it may change with what the reports sh
 ```
 dataset_preprocessing/                 # own top-level folder; nothing under egs/, hfmt/ or conf/ changes
 ├── README.md
-├── launch.sh                          # launch.sh <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]
+├── launch.sh                          # launch.sh <ingest|compute|filter|report|serve|subset|status> <pipeline yaml> [...]
 ├── job.sh                             # one job: the step's env first on PATH, then a worker or a single job
 ├── install.sh                         # install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
 ├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR: the only settings
@@ -280,7 +280,10 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── rows.py                        # row ids and row lists
 │   ├── step.py                        # the step interface: columns, compute, filter, report sections
 │   ├── filtering.py                   # the default filter (conditions), filter.yaml
-│   ├── report.py                      # the default report
+│   ├── report.py                      # the report job: statistics.json, chart pictures, the steps' sections
+│   ├── report_engine.py               # what a step's page is answered with: conditions applied to all rows
+│   ├── report_server.py               # launch.sh serve: the index, a page per step, and what the pages ask
+│   ├── report_page.html               #   the page of a step (controls, charts, rows to read); it asks the server
 │   ├── runner.py                      # plans a launch (pending work units, sbatch options), status
 │   ├── worker.py                      # one array task: computes its share of the pending shards
 │   ├── ingest.py  subset.py
@@ -360,13 +363,12 @@ steps/<step>/columns/shard-00000.parquet        # pass 1: that step's columns fo
 steps/<step>/columns/shard-00000.done.json      #   rows with a value, seconds, host, job id, fingerprint
 steps/<step>/columns/shard-00000.failed.json    #   the error of the shard's last attempt, if it failed
 steps/<step>/logs/compute-<launch>.json         # the plan of one launch: the shards of each task, its input
-steps/<step>/logs/compute-<launch>-task<n>.log  #   and one log per task; filter-<name>-<launch>.log, report-<launch>.log
-logs/ingest-<launch>.log
-steps/<step>/report/                            # report on the columns, without a filter
+steps/<step>/logs/compute-<launch>-task<n>.log  #   and one log per task; filter-<name>-<launch>.log
+logs/ingest-<launch>.log  report-<launch>.log
 steps/<step>/filters/<filter name>/kept.parquet # pass 2: the row list (file_id, line)
 steps/<step>/filters/<filter name>/filter.yaml  #   input, parameters, resolved thresholds, counts
-steps/<step>/filters/<filter name>/report/      #   report.html, statistics.json, figures/, samples.tsv
-subsets/<subset>/                               # training files, kept.parquet, report/
+report/statistics.json  sections.json  figures/ # the report job: numbers, and what the steps add to their pages (section 7)
+subsets/<subset>/                               # training files, kept.parquet
 ```
 
 - **Columns are Parquet**, written and read with `pyarrow` (typed columns, compressed, readable with
@@ -453,8 +455,9 @@ subsets/<subset>/                               # training files, kept.parquet, 
     of a number only between digits, and a decimal point is one (`3.5` and `35` give the same
     digits); brackets are compared by their total number, whatever their kind; a repeated run may
     be of any character, whitespace included.
-- **Speed**: about 70,000 rows per second per task on the real 0.1 % sample in the sandbox, so
-  roughly 7 minutes of one task for all rows. The yaml gives it 8 tasks of one CPU.
+- **Speed**: 25,477 rows per second per task on all 27,415,580 rows on the cluster's `cpu`
+  partition (2026-12-10), so about 18 minutes of task time, a little over 2 minutes with the yaml's
+  8 tasks of one CPU. The sandbox gave about 70,000 on the 0.1 % sample.
 
 **`deduplicate`**
 - **Pass 1** hashes each row's texts (64 bits each): the pair as the source, a line break, and the
@@ -669,14 +672,15 @@ A condition may name another step's column as `<step>.<column>`.
 |---|---|
 | `ingest <yaml>` | section 3 |
 | `compute <yaml> <step> [--rows <row list>] [--gres <type>]` | pass 1 of that step for the rows of its input that have no value; e.g. `compute <yaml> language_id`, `compute <yaml> xcomet_xxl --rows subsets/top300k` |
-| `report <yaml> <step> [--rows <row list>]` | the step's report on its columns, without a filter: what to look at before choosing parameters |
-| `filter <yaml> <step> <filter name>` | pass 2: writes the row list and its report |
+| `report <yaml> [--rows <row list>]` | section 7: writes `report/statistics.json` and what each step adds to its page (`sections.json`) |
+| `serve <yaml> [--host <address>] [--port <number>]` | section 7: the report pages, one per step, served on the machine it is run on until it is stopped; not a job |
+| `filter <yaml> <step> <filter name>` | pass 2: writes the row list of a configured filter |
 | `subset <yaml> <subset yaml>` | section 8 |
 | `status <yaml>` | per step: shards done / stale / failed / pending, rows computed, rows per second, projected hours left; per filter: rows kept, up to date or not |
 
 - All are `bash dataset_preprocessing/launch.sh <command> ...`. `compute` submits one sbatch array per
   step: each task takes its share of the pending shards and works through them, writing a marker per
-  shard. `ingest`, `filter`, `report` and `subset` are single CPU jobs; `status` runs on the login node.
+  shard. `ingest`, `filter`, `report` and `subset` are single CPU jobs; `status` runs on the login node, and `serve` where the reports are looked at.
 - **A launch is checked before anything is submitted** (`core/runner.py`, in the CPU environment):
   the step, filter and row lists exist, the pipeline is ingested, the step's environment is
   installed, no shard is stale. It then writes a **plan file**,
@@ -747,7 +751,7 @@ A condition may name another step's column as `<step>.<column>`.
 pipeline=dataset_preprocessing/conf/wmt25_jpn-zho.yaml
 SAMPLE=1 bash dataset_preprocessing/launch.sh ingest  $pipeline
 SAMPLE=1 bash dataset_preprocessing/launch.sh compute $pipeline length_statistics
-SAMPLE=1 bash dataset_preprocessing/launch.sh report  $pipeline length_statistics
+SAMPLE=1 bash dataset_preprocessing/launch.sh report  $pipeline
 bash dataset_preprocessing/launch.sh ingest  $pipeline                                # then the full data
 LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute $pipeline cometkiwi22     # a GPU pilot
 ```
@@ -758,29 +762,135 @@ LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute $pipeline cometkiwi2
 - `data/` goes into `.gitignore` first (the raw data lives under it in the repo folder), and so do
   the `env/` folders under `dataset_preprocessing/`.
 
-### 7. Reports
+### 7. The report: a page per step, served from all rows
 
-**Per step** (`report`, and automatically with every `filter`), written as one `report.html` with the
-charts embedded, plus `statistics.json`, `figures/*.png` and `samples.tsv`:
+The report has two parts (decided with the developer on 2026-12-15, after a page with a sample of
+the rows inside it had been built and used: it could only estimate what several conditions keep,
+and showed rows only from its sample).
 
-- **Statistics**: rows in, rows with a value (coverage), rows kept and dropped, in total and per corpus;
-  quantiles of each numeric column; label counts.
-- **Charts**: a histogram per numeric column and a bar chart per label column, with the filter's
-  thresholds marked; rows kept per corpus.
-- **Sample rows** (source, target, row id, the step's values; the number is a setting, 0 turns them
-  off): random kept rows, random dropped rows, and the rows nearest each threshold on both sides, which
-  is where a threshold is judged.
-- **Threshold table** per numeric column: for the fractions 0.01, 0.05, 0.10, 0.25, 0.50, 0.75 and
-  0.90, the threshold that `drop_bottom_fraction` and `drop_top_fraction` would resolve to and how
-  many rows each keeps, in total and per corpus. It uses the filter's own rule, so the table and a
-  filter always agree.
-- A histogram shows the central 99.8 % of the values and says how many rows fall outside. A label
-  column lists its 30 most frequent values. The sample rows are random but the same on every run.
-- `filter.yaml` also records a digest of each input row list and the fingerprint of every step
-  whose columns the filter read, which is how `status` tells that an input changed after the filter
-  ran or that a column was recomputed with another checkpoint.
-- **Step-specific additions** are listed with each step in section 4: `deduplicate`, `language_id`,
-  and the length statistics of the quality steps.
+**The report job**, on the cluster: `launch.sh report <pipeline yaml> [--rows <row list>]` writes
+into `<work folder>/report/`:
+- `statistics.json`, numbers only: rows per corpus, and per column its quantiles and mean or its
+  value counts, with a threshold table per numeric column (for the fractions 0.01 to 0.90, what
+  `drop_bottom_fraction` and `drop_top_fraction` would resolve to and keep, in total and per corpus,
+  by the filter's own rule);
+- `sections.json`: what each step adds through `report_sections`, as HTML with its charts inside
+  (and the charts as files under `figures/`). This is where a step's own statistics go: the
+  duplicate groups of `deduplicate`, the length statistics of the quality steps (section 4). They
+  may take minutes and do not change with the filters that are tried, so the job makes them once.
+
+**The report server**, where the reports are looked at: `launch.sh serve <pipeline yaml>` starts a
+small FastAPI server on this machine (http://127.0.0.1:8000/ unless `--host` or `--port` say
+otherwise) on the work folder that is there: the cluster's, pulled with `sync.sh`, which now
+brings the shard text too. It is not a job and never runs on the cluster. It serves an index of the
+steps and **one page per step**, `/step/<step>`.
+
+- **A step's page** holds the step's columns, the columns of other steps that its configured
+  filters use, and, when asked for ("with the columns of"), all columns of one other step. So a
+  new step, or a new column of a step, gets its controls and charts without any page code, and
+  the cost of a change grows with the columns of one page, not of the pipeline.
+- **The rows a page is about** are those of a row list: `all`, or the input of the step's filters
+  when they all have the same one and it exists. A list on the page switches to any row list
+  that exists. This is how the page of a later step shows only the rows the earlier filters kept.
+- **Every number is counted on all of those rows.** The step's columns are read into memory when
+  its page is first opened and stay there. Nothing is sampled and nothing is estimated.
+- **Controls.** One per column: two sliders (at least, at most) for a number, a choice for a flag,
+  tick boxes for a label. A number's sliders run over the range its chart shows, not to its
+  largest value, so an outlier does not take up the slider: every whole number of the range, or
+  round values (steps of 1, 2 or 5 times a power of ten) about as fine as the chart's fine bins.
+  The thresholds that are set are stops too, also beyond the range. Each slider has one more
+  position at its end, "any": no condition. The number in view has the same two sliders again,
+  wide, under its chart and lined up with its bars (2026-12-15, the developer's review: more
+  room for fine settings).
+- **It opens with the step's configured filters set.** All of them together by default; a list
+  lets one filter, or no condition, be chosen. A relative condition is shown as the threshold it
+  resolves to on the page's rows, by the filter's own rule. What the page cannot show of a filter
+  (a step that filters in its own way, as `deduplicate` will) is named next to the list.
+- **Datasets can be selected**: one tick box per corpus, all ticked on opening, with buttons for
+  all and none. Everything on the page is then about the selected datasets.
+- **The conditions act on each other.** A column's chart shows the rows that the conditions on the
+  *other* columns keep. Every column's box holds a small chart of this kind, redrawn on every
+  change, and says what its condition keeps alone and what it cuts of the rows the others keep.
+- **The large chart** is of the column that was clicked or whose control was moved last. Each bar
+  is drawn three times: as tall as all its rows (pale), as tall as the rows the other conditions
+  keep (grey: the column's own condition cuts this part), and as tall as the rows all conditions
+  keep (blue). All three counts are exact. The thresholds are drawn and the height can be made
+  logarithmic. With the pointer on a bar, a box shows its range, its counts and four rows of the
+  bar (the same four every time). Above the chart: the column's quantiles among the rows the other
+  conditions keep (smallest, 1 %, ..., median, ..., largest, mean), or the count of every value.
+  Drawn by the page's own code.
+- **Outliers do not squeeze a chart, and it zooms as the rows shrink** (the developer's review of
+  the first served page, 2026-12-15: length and ratio charts were "seriously warped by extreme
+  outliers"). A number's chart covers the central 98 % of the rows the conditions on the other
+  columns keep, in up to 60 bars of the same width; a bar at each end holds everything below and
+  above, labelled with where it starts (`< 2.5`, `> 247.5`) and its count. When other conditions
+  leave a narrower range, the chart covers that range. A bar at an end that is taller than the
+  tallest bar of the range is cut at that height and carries its count. The range follows the
+  other conditions, not the column's own, so dragging a column's slider does not move its chart.
+  How: every row is put once into one of about 4,000 fine bins of equal width (whole numbers: the
+  same count of values each), covering all but the 0.01 % most extreme values at each end, plus a
+  bin below and one above; the bars of a state are made of whole fine bins.
+- **Rows.** A table of the rows that are cut, each with the conditions that cut it; or the rows
+  that only the column of the chart cuts; or the rows that are kept. It is a standard table: a
+  click on a heading sorts by that column (a second click turns the order round; "row" is the
+  rows' own order), and a pager on both sides goes through all of them, 25 to 200 a page, to any
+  page by its number. It starts sorted by the column of the chart, and a change of a condition, a
+  dataset or the column of the chart goes back to its first page. It shows the column of the
+  chart, the sorted one and those with a condition, or all.
+- **Settings.** The conditions as `keep:` lines, to paste into a filter of the pipeline yaml.
+- **What the step added** (`sections.json` of the report job) is shown at the end of its page.
+
+**How it answers** (`core/report_engine.py`).
+- Conditions are applied with `filtering.passes_condition`, the function the pipeline's filter
+  uses; a row without a value in a column that has a condition is dropped (as `missing: drop`), a
+  value that is not a number fails. Tests compare the rows the engine keeps with those the
+  pipeline's filter writes, and feed the page's `keep:` lines back into a real filter.
+- What does not depend on the conditions is counted once per row list: the rows of every fine bin
+  of every column, per corpus. A change of a condition then only looks at the rows that are cut:
+  what the others keep of a column's fine bins is all their rows minus the cut rows that another
+  column cuts; what all keep, minus every cut row. The bars are then made from the fine bins.
+- A page of rows near the start (up to row 20,000) is found without sorting all rows; a page
+  further in sorts them all once, and the order is kept for the next pages of the same state.
+- The last few states are kept, so the rows, a bar's rows and the quantiles of a state the page
+  just asked about need no second pass.
+- The text of a row is read from the shard files by position: the start of every line of a shard
+  file is found when a row of that shard is first asked for. A work folder pulled without the
+  shard text still gives every number; the page says that rows are listed without text.
+
+**Measured on all 27,415,580 rows of `length_statistics`** (sandbox, 14 cores, 2026-12-15):
+- reading the 11 columns when the page is first opened: 6 s; about 3 GB of memory while the page
+  is loaded, 7 GB at the peak of loading;
+- one change of a control, counted on all rows: 0.02 s with the `basic` filter, 0.06 s with three
+  conditions that cut 7 % of the rows, 0.11 s with six conditions and half the datasets;
+  with the fine bins and three counts per bar: 0.01 s with `basic`, 0.35 s when a condition cuts
+  half the rows (a source of at most 20 characters);
+- a page of 50 cut rows with their text: 0.03 to 0.1 s; a page 20 million rows into the 27 million
+  kept rows: 1.9 s the first time (all are sorted), 0.01 s for the next page; four rows of a bar:
+  0.2 s; quantiles of 26 million values: 0.5 s;
+- the charts on all rows with `basic`: source length 2.5 to 247.5 in 49 bars of 5 characters, with
+  203,613 rows below and 270,271 above; length ratio 0.33 to 3.83 in 58 bars, 270,921 below and
+  266,089 above. With a source of at most 20 characters, the target length zooms to 1.5 to 32.5
+  in 31 bars of one character;
+- the counts equal those made with numpy on all rows: `basic` keeps 27,161,053; with a ratio of at
+  most 3 and at least 5 source characters, 25,511,052 (the sampled page had estimated 25,534,691);
+- the report job: 16 s.
+
+**Checked without a browser**: the engine against hand-computed values and the pipeline's filter;
+the server over HTTP; the page's script run with node against a running server, with stand-ins for
+the browser's elements (controls moved, datasets ticked, a column clicked, the pointer on a bar).
+Its appearance has not been seen by Claude.
+
+**Limits.**
+- Relative conditions are not set by the sliders; each box shows what share of the rows its
+  condition cuts at each end, which is the fraction to write.
+- A page holds one step's columns, plus one other step's when asked. More than two steps at once
+  need `load_table` in a notebook (below) or a change here.
+- The columns of two pages are kept in memory; a third page drops the one not used for longest.
+- The server has no login. It answers this machine only by default; `--host` exists for a
+  container whose port is published to its host, and says so when it is used.
+- `filter.yaml` records a digest of each input row list and the fingerprint of every step whose
+  columns the filter read, which is how `status` tells that an input changed after the filter ran
+  or that a column was recomputed with another checkpoint.
 
 **For analysis outside the pipeline:**
 - `core.store.load_table(pipeline, columns=[...], rows=...)` returns one table with the named columns
@@ -855,10 +965,13 @@ numbers.
 
 ### 10. Confidentiality
 
-No W&B anywhere in this directory. Reports contain sample rows, so they are data-bearing files like
-prediction dumps: they are written only inside the work folder, which is outside version control
-(`data/` is ignored), and are never uploaded anywhere. `statistics.json` and `status` hold
-counts and distributions only. Logs print no rows. Tests use made-up sentences.
+No W&B anywhere in this directory. The report pages show rows of the data, any of them. They are
+served, not written: the server answers the machine it runs on only (unless `--host` is given),
+loads nothing from outside and writes no row to its output. The work folder it reads, and its copy
+pulled from the cluster (`dataset_preprocessing_output/`, now with the shard text), stay outside
+version control and are never uploaded anywhere. `statistics.json` and `status` hold counts and
+distributions only; `sections.json` may hold sample rows that a step put into its section
+(`report.sample_rows` per group; 0 for none). Logs print no rows. Tests use made-up sentences.
 
 ## Build order
 
@@ -892,10 +1005,19 @@ before the next step is launched.
     de-duplication by score becomes usable once a quality score exists.
 13. README; `decisions.md` entry once the design has held up on the full data.
 
+The report of section 7 (a page per step with sliders, charts and the configured filters already
+set, served from all rows) replaced the written per-step reports after item 2, on 2026-12-15, so
+that every later step gets its page from its first run.
+
 ## Left for later
 
 Not in the first build. Each can be added without changing what is already computed.
 
+- A filter condition on the dataset (todo W): `{column: corpus, in | not_in: [...]}`, which the
+  page's dataset tick boxes would print as a `keep:` line. Thresholds per dataset only if needed.
+- On the report pages: relative conditions set by a control (the server could resolve them on
+  all rows), more than one other step's columns on a page, and typing a threshold that is not a
+  slider stop.
 - A cross-step report: the funnel of rows through a list of filters, rank agreement between score
   columns, and composition against the full data. Useful once two quality scores exist.
 - An `export` command writing every step's columns to one Parquet file; `load_table` covers it.
@@ -1005,9 +1127,9 @@ columns. The others:
   limit on a different row list, and on the sample against the full data. The resolved value is stored
   with the filter's output and shown in its report, and a filter is marked out of date when its input
   changes.
-- **R15. Reports hold text.** Sample rows make reports data-bearing. They stay in the work folder and
-  out of version control; if a proprietary dataset is ever processed, the same holds, and the number
-  of sample rows can be set to 0.
+- **R15. The report pages show text.** Any row can be read through the server, which has no
+  login. It answers the machine it runs on only by default; with `--host` it answers whoever can
+  reach that address, and says so. It is run where the reports are looked at, not on a shared node.
 - **R16. Environments inside the repo folder.** They are large (the CPU one is 545 MB; each GPU
   one several GB, estimated) and must be ignored by git. There is no setting to move them; under a
   home quota an `env/` folder can be a symbolic link.
@@ -1047,7 +1169,8 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
   stale step refused and then recomputed, a failed shard marked while the others go on, and
   `status` (shard counts, rows, speed, filters out of date, a touched raw file);
 - default filter: each condition, and the relative ones against a hand-computed quantile;
-- default report: statistics on a small made-up table, the files it writes, sample rows off at 0;
+- report statistics and chart pictures: quantiles, value counts and threshold tables against
+  hand-computed numbers; named axes and written-out numbers;
 - length statistics of the quality steps: bands, per-band statistics and Spearman against
   hand-computed values on a made-up table (`fake_score`), kept share per band, and the section left
   out when the lengths are missing;
@@ -1063,6 +1186,14 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
   rerun computes only the missing shards; the sample has its own work folder; no log holds text;
 - computed once: a second run with a larger input computes only rows without a value (the fake step
   counts its calls), and a changed checkpoint is reported as stale;
+- the report: the job's numbers and sections; the engine against hand-computed values on the
+  made-up rows (what a page holds, the configured filters as conditions, datasets, what the other
+  columns show under a condition, rows sorted either way, the rows of a bar, quantiles, rows
+  without a value, text read by position) and against the pipeline's own filter (the kept rows,
+  and the `keep:` lines fed back into a real filter); the server over HTTP (its answers equal the
+  engine's, what it refuses, `launch.sh serve`); the page's script run with node against a
+  running server, with stand-ins for the browser's elements; text is escaped; nothing is loaded
+  from outside;
 - the check against published annotations: the prepare script on a made-up annotation file (weights,
   markers removed, one line per translation), and pairwise accuracy against a hand-computed value.
 

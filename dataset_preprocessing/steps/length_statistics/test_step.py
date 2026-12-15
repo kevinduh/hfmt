@@ -185,8 +185,6 @@ def test_basic_filter_drops_empty_and_identical_rows():
     kept = rows.split_row_keys(rows.read_row_list(summary.row_list_path))[1].tolist()
     # Of the 18 lines, 11 and 12 have an empty side and 13 is the same string twice.
     assert kept == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15, 16, 17, 18] and summary.rows_kept == 15 and summary.rows_in == 18
-    report = os.path.join(store.WorkFolder(pipeline.work_folder).filter_report_dir("length_statistics", "basic"), "report.html")
-    assert os.path.isfile(report)
 
     # A relative rule for outliers, as in the README: drop the 20 % longest sources of the rows 'basic' keeps.
     # Their source lengths are 7 15 5 8 3 5 13 8 3 10 10 2 3 2 1; 20 % of 15 rows is 3 rows, so the threshold
@@ -200,7 +198,7 @@ def test_basic_filter_drops_empty_and_identical_rows():
     from dataset_preprocessing.core.testing_support import reload_with
 
     with_rule = reload_with(pipeline, add_filter)
-    summary = filtering.run_filter(with_rule, "length_statistics", "not_longest", write_report=False)
+    summary = filtering.run_filter(with_rule, "length_statistics", "not_longest")
     kept = rows.split_row_keys(rows.read_row_list(summary.row_list_path))[1].tolist()
     assert kept == [1, 3, 4, 5, 6, 8, 9, 10, 14, 15, 16, 17, 18]
     record = filtering.read_filter_record(store.WorkFolder(with_rule.work_folder), "length_statistics", "not_longest")
@@ -214,7 +212,7 @@ def test_a_ratio_filter_drops_rows_without_a_ratio_only_when_told():
     entry["filters"]["ratio"] = {"input": "all", "keep": [{"column": "length_ratio", "at_least": 0.5}, {"column": "length_ratio", "at_most": 3}]}
     pipeline = made_up_pipeline_from_pairs(pairs, [entry])
     compute_step(pipeline, "length_statistics")
-    summary = filtering.run_filter(pipeline, "length_statistics", "ratio", write_report=False)
+    summary = filtering.run_filter(pipeline, "length_statistics", "ratio")
     assert rows.split_row_keys(rows.read_row_list(summary.row_list_path))[1].tolist() == [1]
 
 

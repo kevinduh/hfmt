@@ -39,8 +39,9 @@ basic:
     - {column: source_equals_target, equals: false}
 ```
 
-Length, ratio and junk-rule limits are added as further filters once the report shows the
-distributions. A relative rule for outliers, measured on the rows `basic` keeps:
+Length, ratio and junk-rule limits are added as further filters once the report page shows the
+distributions (`launch.sh report`: it opens on `basic`, and its sliders show what any threshold
+would cut, with the rows). A relative rule for outliers, measured on the rows `basic` keeps:
 
 ```yaml
 not_longest:
@@ -51,9 +52,10 @@ not_longest:
     - {column: length_ratio, drop_bottom_fraction: 0.005}     # on both ends
 ```
 
-Each relative condition is resolved on the filter's input rows; the report's threshold table shows
-what each fraction would resolve to before you choose one. A row without a ratio fails any condition
-on `length_ratio`.
+Each relative condition is resolved on the filter's input rows. In the report page, each slider
+shows what share of the rows it cuts at each end, which is the fraction to write; `statistics.json`
+lists what the usual fractions resolve to. A row without a ratio fails any condition on
+`length_ratio`.
 
 ## Limits
 

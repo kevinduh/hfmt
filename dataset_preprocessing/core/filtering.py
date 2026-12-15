@@ -5,7 +5,9 @@ A filter reads columns for a row list and writes the list of rows it keeps:
     steps/<step>/filters/<filter name>/kept.parquet    the row list (file_id, line)
     steps/<step>/filters/<filter name>/filter.yaml     input, parameters, resolved thresholds, counts,
                                                        the fingerprints of the steps whose columns it read
-    steps/<step>/filters/<filter name>/report/         the step's report, with the filter marked
+
+What a filter does to the data is looked at in the report page of its step, which opens with the
+conditions of the step's configured filters already set (``core/report_server.py``).
 
 The default filter applies conditions to columns; all of them must hold for a row to be kept:
 
@@ -150,8 +152,8 @@ def resolve_relative(operator: str, value: Any, values: np.ndarray) -> Tuple[str
     raise FilterError(f"'{operator}' is not a relative condition.")
 
 
-def _passes(operator: str, value: Any, values: np.ndarray, column: str) -> np.ndarray:
-    """Which values satisfy a fixed condition."""
+def passes_condition(operator: str, value: Any, values: np.ndarray, column: str) -> np.ndarray:
+    """Which values satisfy a fixed condition. The report server applies conditions with this function too."""
     is_number = values.dtype.kind in "iuf"
     if operator == "equals":
         return values == value
@@ -190,7 +192,7 @@ def apply_conditions(table: Table, step: "Step", filter_config: FilterConfig) ->
             if values.dtype.kind not in "iuf":
                 raise FilterError(f"Column '{column}' is not numeric, so '{operator}' cannot be applied to it.")
             operator, value = resolve_relative(condition.operator, condition.value, values[has_value])
-        passes = np.zeros(len(table), dtype=bool) if value is None else _passes(operator, value, values, column)
+        passes = np.zeros(len(table), dtype=bool) if value is None else passes_condition(operator, value, values, column)
         passes &= has_value
         kept &= passes
         resolved.append(ResolvedCondition(column, condition.operator, condition.value, operator, value, int(passes.sum())))
@@ -235,10 +237,8 @@ def run_filter(
     step_name: str,
     filter_name: str,
     steps_dir: str = DEFAULT_STEPS_DIR,
-    write_report: bool = True,
 ) -> FilterSummary:
-    """Run one configured filter: write its row list, its ``filter.yaml`` and its report."""
-    from dataset_preprocessing.core import report as report_module
+    """Run one configured filter: write its row list and its ``filter.yaml``."""
     from dataset_preprocessing.core.step import load_step
 
     step_config = pipeline.step(step_name)
@@ -250,8 +250,7 @@ def run_filter(
     for name in filter_config.input:
         keys = rows_module.resolve_row_list(name, work_folder)
         inputs.append({"name": name, "rows": int(keys.size), "digest": row_list_digest(keys)})
-    columns = list(dict.fromkeys(step.filter_columns(filter_config) + (step.report_columns() if write_report else [])))
-    table = load_table(pipeline, columns, rows=list(filter_config.input))
+    table = load_table(pipeline, step.filter_columns(filter_config), rows=list(filter_config.input))
     outcome = step.filter(table, filter_config)
     if outcome.kept.shape != (len(table),) or outcome.kept.dtype != bool:
         raise FilterError(f"Step '{step_name}': filter() must return one true/false value per row of the table.")
@@ -276,10 +275,6 @@ def run_filter(
         "kept_digest": row_list_digest(kept_keys),
     }
     atomic_write_text(work_folder.filter_yaml(step_name, filter_name), yaml.safe_dump(record, sort_keys=False, allow_unicode=True))
-    if write_report:
-        report_module.write_report(
-            pipeline, step, table, work_folder.filter_report_dir(step_name, filter_name), filter_config=filter_config, outcome=outcome
-        )
     return FilterSummary(step_name, filter_name, len(table), outcome.rows_without_value, outcome.rows_kept, row_list_path)
 
 
@@ -312,7 +307,6 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
     print(f"Filter '{summary.step}/{summary.filter}' of pipeline '{pipeline.name}'")
     print(f"  input rows: {summary.rows_in:,}    without a value: {summary.rows_without_value:,}    kept: {summary.rows_kept:,}")
     print(f"  row list: {summary.row_list_path}")
-    print(f"  report:   {os.path.join(WorkFolder(pipeline.work_folder).filter_report_dir(summary.step, summary.filter), 'report.html')}")
     return 0
 
 

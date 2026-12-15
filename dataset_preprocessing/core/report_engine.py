@@ -1,0 +1,853 @@
+"""Exact filtering on all rows, for the pages of the report server (features/17_dataset_preprocessing, plan §7).
+
+A step's page shows the step's columns, lets conditions be set on them and datasets (corpora) be
+selected, and shows what is kept and cut. This module answers the page's questions on all rows of
+the pipeline, held in memory; nothing is sampled and nothing is estimated:
+
+    describe    the columns of the page, the stops of their sliders, the datasets, the row lists that
+                can be looked at, the step's configured filters as conditions, and what the step's own
+                report sections hold
+    evaluate    rows kept and cut, in all and per dataset; per column the bars of its chart, each with
+                all its rows, those the conditions on the OTHER columns keep, and those all conditions
+                keep; what each condition does alone
+    rows        one page of the rows that are cut, kept, or cut by one column only, sorted by a column,
+                with text
+    bar         a few rows of one bar of a chart
+    quantiles   the quantiles of a column among the rows that the conditions on other columns keep
+
+Conditions are applied with the pipeline's own function (``filtering.passes_condition``), and a row
+without a value in a column that has a condition is dropped, as a filter with ``missing: drop``
+does. ``test_report_engine.py`` checks the kept rows against the pipeline's filter.
+
+The rows a page is about are those of a row list (``all`` by default); the columns of the step are
+loaded once for all rows, and a row list is a mask on them.
+
+The chart of a number follows the rows it shows. Every row is put once into one of about 4,000 fine
+bins of equal width (whole numbers: of the same count of values) that cover all but the 0.01 % most
+extreme values at each end, plus one bin below and one above. For each state the chart covers the
+central 98 % of the rows that the conditions on the other columns keep, in up to 60 bars made of
+whole fine bins, and two bars at the ends hold everything below and above it. So an outlier never
+squeezes the chart, and when other conditions leave a narrower range, the chart zooms to it.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+from dataset_preprocessing.core import filtering
+from dataset_preprocessing.core import rows as rows_module
+from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, PipelineConfig
+from dataset_preprocessing.core.report import (
+    LABELS_SHOWN,
+    OTHER_VALUES,
+    CorpusIndex,
+    number_statistics,
+    quantile_table,
+)
+from dataset_preprocessing.core.step import FLAG, LABEL, NUMBER, Step, load_step
+from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
+
+ALL_ROWS = "all"
+ALL_VALUES_UP_TO = 2000  # a numeric column with at most this many distinct values offers every one of them as a threshold
+GRID_POINTS = 200  # otherwise: evenly spaced candidate thresholds, before the extra ones in the tails
+TAIL_SHARES = (1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3)  # extra candidates this far from each end
+ROWS_LISTED = 200  # the most rows one request lists (one page of the table)
+SORTED_IN_PART_UP_TO = 20_000  # a page this far into the rows is found without sorting them all; further pages sort all once
+FINE_BINS = 4000  # the fine bins of a number, which the bars of its chart are made of
+FINE_TAIL = 1e-4  # the fine bins leave out this share of the values at each end (they go to the bins below and above)
+SHOWN_TAIL = 0.01  # a chart covers the rows that the other conditions keep but this share at each end
+CHART_BARS = 60  # at most this many bars between the two at the ends
+EXAMPLES_OF_A_BAR = 4
+SEED = 0
+EVALUATIONS_KEPT = 4  # the last few evaluated states are kept, so that the rows and bars of a state need no second pass
+WORKERS = min(8, os.cpu_count() or 1)
+SECTIONS_FILE = "sections.json"
+
+
+class EngineError(Exception):
+    """A request the engine cannot answer: an unknown step, column, dataset or row list, or a step without values."""
+
+
+# ----------------------------------------------------------------------------------------------
+# Slider stops
+# ----------------------------------------------------------------------------------------------
+
+
+def candidate_thresholds(sorted_numbers: np.ndarray, also: Sequence[Any] = ()) -> np.ndarray:
+    """The thresholds a slider can stop at.
+
+    ``sorted_numbers`` are the column's values, sorted, without NaN. A column with up to
+    ``ALL_VALUES_UP_TO`` distinct values (a length, a run) offers all of them; otherwise the
+    candidates sit at evenly spaced ranks, with extra ones close to each end, where outlier cuts
+    are made. ``also`` adds thresholds that must be among them (those of the configured filters).
+    """
+    count = sorted_numbers.size
+    if count == 0:
+        grid = sorted_numbers
+    else:
+        first_of_each = np.concatenate(([True], sorted_numbers[1:] != sorted_numbers[:-1]))
+        if int(first_of_each.sum()) <= ALL_VALUES_UP_TO:
+            grid = sorted_numbers[first_of_each]
+        else:
+            shares = np.concatenate((np.linspace(0.0, 1.0, GRID_POINTS + 1), TAIL_SHARES, 1.0 - np.asarray(TAIL_SHARES)))
+            grid = np.unique(sorted_numbers[np.round(shares * (count - 1)).astype(np.int64)])
+    if len(also):
+        grid = np.unique(np.concatenate((grid, np.asarray(also, dtype=sorted_numbers.dtype))))
+    return grid
+
+
+def plain(value: Any) -> Any:
+    """A value as JSON holds it. A float32 is written with the fewest digits that give it back exactly; NaN is None."""
+    if isinstance(value, np.floating):
+        return None if np.isnan(value) else float(str(value))
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    return value
+
+
+def plain_list(values: np.ndarray) -> List[Any]:
+    if values.dtype.kind == "f":
+        return [float(text) for text in values.astype(str)]
+    return values.tolist()
+
+
+# ----------------------------------------------------------------------------------------------
+# The text of rows, by their position among all rows
+# ----------------------------------------------------------------------------------------------
+
+
+class TextIndex:
+    """Reads single lines of the shard text files without reading the files whole.
+
+    A row's position among all rows (ingest order) gives its shard and its line there. The start of
+    every line of a shard file is found once, when a row of that shard is first asked for.
+    """
+
+    def __init__(self, pipeline: PipelineConfig) -> None:
+        self.work_folder = WorkFolder(pipeline.work_folder)
+        self.languages = (pipeline.source_language, pipeline.target_language)
+        self.shards = self.work_folder.shard_indices()
+        sizes = [pq.read_metadata(self.work_folder.shard_rows(shard)).num_rows for shard in self.shards]
+        self.first_row = np.concatenate(([0], np.cumsum(sizes))).astype(np.int64)
+        self._line_starts: Dict[Tuple[int, str], np.ndarray] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def available(self) -> bool:
+        """Whether the shard text is on this machine (a folder pulled without it has the row ids only)."""
+        return bool(self.shards) and all(os.path.isfile(self.work_folder.shard_text(self.shards[0], language)) for language in self.languages)
+
+    def _starts(self, shard_position: int, language: str) -> np.ndarray:
+        key = (shard_position, language)
+        with self._lock:
+            found = self._line_starts.get(key)
+        if found is None:
+            path = self.work_folder.shard_text(self.shards[shard_position], language)
+            if not os.path.isfile(path):
+                raise StoreError(f"Shard {self.shards[shard_position]} has no text for '{language}' (no {path}).")
+            line_feeds = np.flatnonzero(np.fromfile(path, dtype=np.uint8) == 10)  # lines end with a line feed only, as ingest wrote them
+            rows = int(self.first_row[shard_position + 1] - self.first_row[shard_position])
+            if line_feeds.size != rows:
+                raise StoreError(f"{path} has {line_feeds.size:,} lines for {rows:,} rows.")
+            found = np.concatenate(([0], line_feeds + 1)).astype(np.int64)
+            with self._lock:
+                self._line_starts[key] = found
+        return found
+
+    def text_of(self, positions: Sequence[int]) -> List[Tuple[str, str]]:
+        """``(source, target)`` of the rows at the given positions among all rows."""
+        texts = []
+        for position in positions:
+            shard_position = int(np.searchsorted(self.first_row, position, side="right")) - 1
+            line = int(position - self.first_row[shard_position])
+            sides = []
+            for language in self.languages:
+                starts = self._starts(shard_position, language)
+                with open(self.work_folder.shard_text(self.shards[shard_position], language), "rb") as handle:
+                    handle.seek(int(starts[line]))
+                    sides.append(handle.read(int(starts[line + 1] - starts[line] - 1)).decode("utf-8"))
+            texts.append((sides[0], sides[1]))
+        return texts
+
+
+# ----------------------------------------------------------------------------------------------
+# The columns of a page
+# ----------------------------------------------------------------------------------------------
+
+
+@dataclass
+class ColumnData:
+    """One column of a page, for all rows of the pipeline.
+
+    Every row is in one slot of the column, or in none (-1: no value, or a value that is not a
+    number). A number's slots are its fine bins: 0 below the first edge, 1 to ``slots - 2`` between
+    the edges, ``slots - 1`` above the last. A flag has the slots false and true, a label one per
+    entry of ``labels``. The bars of a chart are made of whole slots.
+    """
+
+    name: str  # <step>.<column>
+    step: str
+    short: str
+    description: str
+    kind: str
+    values: np.ndarray  # a number or a flag as stored; a label as its position in ``labels`` (-1: no value)
+    present: np.ndarray
+    usable: np.ndarray  # has a value, and for a number: one that is a number
+    labels: List[str] = field(default_factory=list)
+    named_labels: int = 0  # the labels that are values of the column; a last entry may stand for all other values
+    grid: Optional[np.ndarray] = None  # the slider stops of a number
+    fine_edges: Optional[np.ndarray] = None  # the edges of a number's fine bins
+    minimum: Any = None  # a number's smallest and largest value
+    maximum: Any = None
+    slots: int = 0
+    slot_of_row: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int16))
+
+
+def fine_edges(sorted_numbers: np.ndarray) -> np.ndarray:
+    """The edges of the fine bins of a number (``sorted_numbers``: its values, sorted, without NaN; not empty).
+
+    They cover all but the ``FINE_TAIL`` most extreme values at each end, in ``FINE_BINS`` bins of
+    equal width. Whole numbers get edges halfway between them, and every bin the same count of values.
+    """
+    count = sorted_numbers.size
+    low = float(sorted_numbers[int(round(FINE_TAIL * (count - 1)))])
+    high = float(sorted_numbers[int(round((1 - FINE_TAIL) * (count - 1)))])
+    if low == high:
+        low, high = float(sorted_numbers[0]), float(sorted_numbers[-1])
+    if sorted_numbers.dtype.kind in "iu":
+        low, high = math.floor(low), math.ceil(high)
+        width = max(1, math.ceil((high - low + 1) / FINE_BINS))
+        return np.arange(low - 0.5, high + 0.5 + width, width, dtype=np.float64)
+    if low == high:
+        low, high = low - 0.5, high + 0.5
+    return np.linspace(low, high, FINE_BINS + 1)
+
+
+def _number_column(column: ColumnData) -> None:
+    values = column.values
+    column.usable = column.present & ~np.isnan(values) if values.dtype.kind == "f" else column.present
+    numbers = np.sort(values[column.usable])
+    column.grid = candidate_thresholds(numbers)
+    if numbers.size == 0:
+        column.fine_edges, column.slots = np.zeros(1), 2
+        column.slot_of_row = np.full(values.size, -1, dtype=np.int16)
+        return
+    edges = fine_edges(numbers)
+    column.fine_edges, column.slots = edges, edges.size + 1
+    column.minimum, column.maximum = plain(numbers[0]), plain(numbers[-1])
+    # As numpy's histogram counts: a value on an edge belongs to the bin that starts there, the last edge to the last bin.
+    slot = np.searchsorted(edges, values, side="right")
+    slot[values == edges[-1]] = edges.size - 1
+    slot[~column.usable] = -1
+    column.slot_of_row = slot.astype(np.int16)
+
+
+def _flag_column(column: ColumnData) -> None:
+    column.values = column.values.astype(bool)
+    column.usable, column.slots = column.present, 2
+    column.slot_of_row = np.where(column.present, column.values.astype(np.int16), np.int16(-1))
+
+
+def _label_column(column: ColumnData) -> None:
+    """Labels become positions: the most frequent values by name, and every other value together as one last entry."""
+    with_value = pc.fill_null(pa.array(column.values[column.present], type=pa.string(), from_pandas=True), "None").dictionary_encode()
+    names = np.array(with_value.dictionary.to_pylist(), dtype=object)
+    codes = with_value.indices.to_numpy(zero_copy_only=False).astype(np.int64)
+    counts = np.bincount(codes, minlength=names.size)
+    order = np.lexsort((names.astype(str), -counts))
+    named = order[:LABELS_SHOWN]
+    column.labels = [str(names[index]) for index in named]
+    column.named_labels = int(named.size)
+    position_of = np.full(names.size, len(column.labels), dtype=np.int32)  # every value that is not named: the last entry
+    position_of[named] = np.arange(named.size)
+    if names.size > named.size:
+        column.labels.append(OTHER_VALUES)
+    positions = np.full(column.present.size, -1, dtype=np.int32)
+    positions[column.present] = position_of[codes]
+    column.values, column.usable, column.slots = positions, column.present, len(column.labels)
+    column.slot_of_row = positions.astype(np.int16)
+
+
+def shown_slots(basis: np.ndarray) -> Tuple[int, int]:
+    """The first and last fine bin a number's chart covers: the central ``1 - 2 * SHOWN_TAIL`` of ``basis``.
+
+    ``basis``: rows per slot (the bin below, the fine bins, the bin above). The two end bins are never
+    covered; they become the bars at the ends.
+    """
+    inside = basis.size - 2
+    total = int(basis.sum())
+    if total == 0:
+        return 1, inside
+    cumulative = np.cumsum(basis)
+    first = max(1, int(np.searchsorted(cumulative, total * SHOWN_TAIL, side="right")))
+    last = min(inside, int(np.searchsorted(cumulative, total * (1 - SHOWN_TAIL), side="left")))
+    if first > last:  # nearly every row lies below or above the fine bins
+        return 1, inside
+    return first, last
+
+
+def chart_bars(column: ColumnData, every: np.ndarray, kept_by_others: np.ndarray, kept: np.ndarray) -> List[Dict[str, Any]]:
+    """The bars of a column's chart, from rows per slot: all rows, those the other conditions keep, those all keep.
+
+    A number gets up to ``CHART_BARS`` bars of the same width over the central rows that the other
+    conditions keep (or of all rows, when they keep none), and a bar at each end for the rest, when it
+    holds any row. A flag or a label gets one bar per value.
+    """
+    def bar(kind: str, first: int, last: int, **described: Any) -> Dict[str, Any]:
+        return {"kind": kind, **described, "slots": [first, last], "all": int(every[first:last + 1].sum()),
+                "kept_by_others": int(kept_by_others[first:last + 1].sum()), "kept": int(kept[first:last + 1].sum())}
+
+    if column.kind == FLAG:
+        return [bar("value", slot, slot, label=label) for slot, label in enumerate(("false", "true"))]
+    if column.kind == LABEL:
+        return [bar("value", slot, slot, label=label) for slot, label in enumerate(column.labels)]
+    if column.minimum is None:
+        return []
+    edges = column.fine_edges
+    first, last = shown_slots(kept_by_others if kept_by_others.sum() else every)
+    inside = edges.size - 1  # the last fine bin
+    group = math.ceil((last - first + 1) / CHART_BARS)  # fine bins per bar: every bar the same width
+    count = math.ceil((last - first + 1) / group)
+    if first + count * group - 1 > inside:  # the bars would run past the fine bins: start them earlier,
+        first = max(1, inside - count * group + 1)
+        count = min(count, (inside - first + 1) // group)  # or leave what does not fill a bar to the bar at the end
+    last = first + count * group - 1
+    bars = []
+    if every[:first].sum():
+        bars.append(bar("below", 0, first - 1, **{"from": column.minimum, "to": float(edges[first - 1])}))
+    for start in range(first, last + 1, group):
+        end = min(start + group - 1, last)
+        bars.append(bar("range", start, end, **{"from": float(edges[start - 1]), "to": float(edges[end])}))
+    if every[last + 1:].sum():
+        bars.append(bar("above", last + 1, column.slots - 1, **{"from": float(edges[last]), "to": column.maximum}))
+    return bars
+
+
+@dataclass
+class Population:
+    """The rows a page is about: those of a row list. Counts that do not depend on the conditions are made once."""
+
+    name: str
+    mask: Optional[np.ndarray]  # None: every row
+    rows_per_corpus: np.ndarray
+    slots_per_corpus: Dict[str, np.ndarray]  # column -> corpora x slots: the rows of every slot
+    with_value_per_corpus: Dict[str, np.ndarray]
+
+
+@dataclass
+class Evaluation:
+    """What the conditions of one state do, kept so that the rows and bars of the same state need no second pass."""
+
+    population: Population
+    selected: np.ndarray  # per corpus
+    base: Optional[np.ndarray]  # the rows of the population in the selected datasets; None: every row
+    rows: int
+    conditions: Dict[str, List[Tuple[str, Any]]]  # column -> its conditions (operator, value)
+    fails: Dict[str, np.ndarray]  # column -> for every row, whether it fails that column's conditions
+    cut_index: np.ndarray  # the positions of the rows of base that fail a condition
+    cut_failures: np.ndarray  # for each of them, how many columns' conditions it fails
+    orders: Dict[Tuple[Any, ...], np.ndarray] = field(default_factory=dict)  # the full sort order of a kind of rows, once it was needed
+
+    def cut_by_others(self, column: str) -> np.ndarray:
+        """Among ``cut_index``: the rows that a condition on another column cuts."""
+        if column not in self.fails:
+            return np.ones(self.cut_index.size, dtype=bool)
+        fails_this = self.fails[column][self.cut_index]
+        return (self.cut_failures >= 2) | ~fails_this
+
+    def only_cut_by(self, column: str) -> np.ndarray:
+        """Among ``cut_index``: the rows that only this column's conditions cut."""
+        if column not in self.fails:
+            return np.zeros(self.cut_index.size, dtype=bool)
+        return (self.cut_failures == 1) & self.fails[column][self.cut_index]
+
+
+class StepPage:
+    """Everything behind the page of one step: its columns for all rows, and the answers to the page's requests."""
+
+    def __init__(self, pipeline: PipelineConfig, step_name: str, extra_steps: Sequence[str] = (), steps_dir: str = DEFAULT_STEPS_DIR) -> None:
+        self.pipeline = pipeline
+        self.work_folder = WorkFolder(pipeline.work_folder)
+        names = [step.name for step in pipeline.steps]
+        for name in (step_name, *extra_steps):
+            if name not in names:
+                raise EngineError(f"Pipeline '{pipeline.name}' has no step '{name}'. Its steps: {', '.join(names)}.")
+        self.steps: Dict[str, Step] = {config.name: load_step(config, pipeline, steps_dir) for config in pipeline.steps}
+        self.step = self.steps[step_name]
+        self.extra_steps = [name for name in dict.fromkeys(extra_steps) if name != step_name]
+
+        # The page's columns: the step's own, those of other steps that its filters use, and those of the steps added to the page.
+        wanted = list(self.step.report_columns())
+        for filter_config in self.step.config.filters.values():
+            if type(self.step).filter is Step.filter:
+                wanted += [self.step.column_name(condition.column) for condition in filter_config.conditions]
+        for name in self.extra_steps:
+            wanted += self.steps[name].report_columns()
+        wanted = list(dict.fromkeys(wanted))
+        for name in wanted:
+            owner, _, short = name.partition(".")
+            if owner not in self.steps or short not in self.steps[owner].columns:
+                raise EngineError(f"A filter of step '{step_name}' names the column '{name}', which no step has.")
+        table: Table = load_table(pipeline, wanted)
+        if len(table) == 0:
+            raise EngineError(f"Nothing has been ingested into {pipeline.work_folder}.")
+        with_values = [name for name in wanted if table.present[name].any()]
+        if not any(name.startswith(step_name + ".") for name in with_values):
+            raise EngineError(f"Step '{step_name}' of pipeline '{pipeline.name}' has no values yet. Run its compute first.")
+
+        corpus_index = CorpusIndex.of_table(table)
+        self.corpora: List[str] = corpus_index.names
+        self.codes = corpus_index.codes.astype(np.int32)
+        self.keys, self.file_id, self.line = table.keys, table.file_id, table.line
+        self.size = len(table)
+        self.columns: Dict[str, ColumnData] = {}
+        for name in with_values:
+            owner, _, short = name.partition(".")
+            declared = self.steps[owner].columns[short]
+            self.columns[name] = ColumnData(name, owner, short, declared.description, declared.kind, table.columns[name], table.present[name], table.present[name])
+        prepare = {NUMBER: _number_column, FLAG: _flag_column, LABEL: _label_column}
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # sorting and binning 27 million values per column: numpy does it outside the lock
+            list(pool.map(lambda column: prepare[column.kind](column), self.columns.values()))
+        self.left_out_columns = [name for name in wanted if name not in self.columns]
+
+        self.text = TextIndex(pipeline)
+        self._populations: Dict[str, Population] = {}
+        self._evaluations: "OrderedDict[str, Evaluation]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    # -- the rows a page is about ----------------------------------------------------------------
+
+    def row_lists(self) -> List[str]:
+        """The row lists that exist: ``all``, and every configured filter that has been run."""
+        found = [ALL_ROWS]
+        for step in self.pipeline.steps:
+            for filter_name in step.filters:
+                if os.path.isfile(self.work_folder.filter_row_list(step.name, filter_name)):
+                    found.append(f"{step.name}/{filter_name}")
+        return found
+
+    def default_rows(self) -> str:
+        """The row list a page opens on: the input of the step's filters when they all have the same one, else ``all``."""
+        inputs = {tuple(filter_config.input) for filter_config in self.step.config.filters.values()}
+        if len(inputs) == 1:
+            (names,) = inputs
+            if len(names) == 1 and names[0] in self.row_lists():
+                return names[0]
+        return ALL_ROWS
+
+    def population(self, name: Optional[str]) -> Population:
+        name = name or self.default_rows()
+        with self._lock:
+            found = self._populations.get(name)
+        if found is not None:
+            return found
+        if name == ALL_ROWS:
+            mask = None
+        else:
+            try:
+                wanted = rows_module.resolve_row_list(name, self.work_folder)
+            except rows_module.RowListError as error:
+                raise EngineError(str(error)) from error
+            mask = rows_module.contains(wanted, self.keys)
+        corpora = len(self.corpora)
+        codes = self.codes if mask is None else self.codes[mask]
+        slots_per_corpus, with_value_per_corpus = {}, {}
+        for column in self.columns.values():
+            slot = column.slot_of_row if mask is None else column.slot_of_row[mask]
+            width = column.slots + 1  # one more, in front, for the rows that are in no slot
+            counts = np.bincount(codes * width + slot.astype(np.int64) + 1, minlength=corpora * width).reshape(corpora, width)
+            slots_per_corpus[column.name] = counts[:, 1:]
+            present = column.present if mask is None else column.present[mask]
+            with_value_per_corpus[column.name] = np.bincount(codes[present], minlength=corpora)
+        found = Population(name, mask, np.bincount(codes, minlength=corpora), slots_per_corpus, with_value_per_corpus)
+        with self._lock:
+            self._populations[name] = found
+        return found
+
+    # -- the configured filters, as conditions the page can show ----------------------------------
+
+    def presets(self, population: Population) -> List[Dict[str, Any]]:
+        """Every filter of the step as ``{name, conditions, left_out}``.
+
+        A condition is ``{column, at_least | at_most | equals | in}`` on a column of the page. A
+        relative condition is turned into its threshold on the page's rows, by the filter's own
+        rule. What the page cannot show is listed in ``left_out`` with the reason.
+        """
+        presets = []
+        for filter_config in self.step.config.filters.values():
+            preset: Dict[str, Any] = {"name": f"{self.step.name}/{filter_config.name}", "conditions": [], "left_out": []}
+            presets.append(preset)
+            if type(self.step).filter is not Step.filter:
+                preset["left_out"].append("this step decides which rows to keep in its own way")
+                continue
+            for condition in filter_config.conditions:
+                name = self.step.column_name(condition.column)
+                if name not in self.columns:
+                    preset["left_out"].append(f"{name} has no values yet")
+                    continue
+                column, operator, value = self.columns[name], condition.operator, condition.value
+                if operator in filtering.RELATIVE_OPERATORS and column.kind == NUMBER:
+                    has_value = column.present if population.mask is None else column.present & population.mask
+                    operator, value = filtering.resolve_relative(operator, value, column.values[has_value])
+                if column.kind == NUMBER and operator in (filtering.AT_LEAST, filtering.AT_MOST) and value is not None:
+                    preset["conditions"].append({"column": name, operator: _as_column_value(value, operator, column.values.dtype)})
+                elif column.kind == FLAG and operator == "equals" and isinstance(value, bool):
+                    preset["conditions"].append({"column": name, "equals": value})
+                elif column.kind == LABEL and operator in ("equals", "in"):
+                    preset["conditions"].append({"column": name, "in": [str(one) for one in (value if operator == "in" else [value])]})
+                else:
+                    preset["left_out"].append(f"{name} {condition.operator}: the page has no control for it")
+        return presets
+
+    def sections(self) -> List[Dict[str, str]]:
+        """What the step's own ``report_sections`` wrote when ``launch.sh report`` last ran (tables and charts as HTML)."""
+        path = os.path.join(self.work_folder.report_dir, SECTIONS_FILE)
+        if not os.path.isfile(path):
+            return []
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle).get(self.step.name, [])
+
+    def describe(self, rows: Optional[str] = None) -> Dict[str, Any]:
+        """What the page needs before any condition is set."""
+        population = self.population(rows)
+        presets = self.presets(population)
+        thresholds: Dict[str, List[Any]] = {}
+        for preset in presets:
+            for condition in preset["conditions"]:
+                for operator in (filtering.AT_LEAST, filtering.AT_MOST):
+                    if operator in condition:
+                        thresholds.setdefault(condition["column"], []).append(condition[operator])
+        columns = []
+        for column in self.columns.values():
+            described: Dict[str, Any] = {
+                "name": column.name, "step": column.step, "short": column.short, "description": column.description, "kind": column.kind,
+            }
+            if column.kind == NUMBER:
+                also = thresholds.get(column.name, ())
+                grid = np.unique(np.concatenate((column.grid, np.asarray(also, dtype=column.grid.dtype)))) if len(also) else column.grid
+                described["grid"] = plain_list(grid)
+                described["whole_numbers"] = column.values.dtype.kind in "iu"
+            elif column.kind == LABEL:
+                described["labels"], described["named_labels"] = column.labels, column.named_labels
+            columns.append(described)
+        return {
+            "pipeline": self.pipeline.name,
+            "step": self.step.name,
+            "steps": [step.name for step in self.pipeline.steps],
+            "extra_steps": self.extra_steps,
+            "rows": population.name,
+            "row_lists": self.row_lists(),
+            "rows_in": int(population.rows_per_corpus.sum()),
+            "corpora": [{"name": name, "rows": int(rows_of)} for name, rows_of in zip(self.corpora, population.rows_per_corpus)],
+            "columns": columns,
+            "left_out_columns": self.left_out_columns,
+            "presets": presets,
+            "sections": self.sections(),
+            "text": self.text.available,
+        }
+
+    # -- conditions ------------------------------------------------------------------------------
+
+    def _conditions(self, conditions: Sequence[Dict[str, Any]]) -> Dict[str, List[Tuple[str, Any]]]:
+        """The conditions of a request by column, checked: ``{column, at_least | at_most | equals | in}`` each."""
+        by_column: Dict[str, List[Tuple[str, Any]]] = {}
+        for condition in conditions:
+            name = condition.get("column")
+            if name not in self.columns:
+                raise EngineError(f"The page has no column '{name}'.")
+            column = self.columns[name]
+            allowed = {NUMBER: (filtering.AT_LEAST, filtering.AT_MOST), FLAG: ("equals",), LABEL: ("in",)}[column.kind]
+            operators = [key for key in condition if key != "column"]
+            if not operators or any(key not in allowed for key in operators):
+                raise EngineError(f"Column '{name}' is a {column.kind}: its conditions are {', '.join(allowed)}; got {sorted(operators)}.")
+            for operator in operators:
+                value = condition[operator]
+                if column.kind == NUMBER and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                    raise EngineError(f"Column '{name}' {operator}: expected a number, got {value!r}.")
+                if column.kind == FLAG and not isinstance(value, bool):
+                    raise EngineError(f"Column '{name}' equals: expected true or false, got {value!r}.")
+                if column.kind == LABEL:
+                    unknown = [label for label in value if label not in column.labels[: column.named_labels]] if isinstance(value, list) else [value]
+                    if unknown:
+                        raise EngineError(f"Column '{name}' in: {unknown!r} is not among its values.")
+                by_column.setdefault(name, []).append((operator, value))
+        return by_column
+
+    def _fails(self, column: ColumnData, conditions: Sequence[Tuple[str, Any]]) -> np.ndarray:
+        """For every row: whether it fails the column's conditions. A row without a value fails."""
+        passes = column.present.copy()
+        for operator, value in conditions:
+            if column.kind == LABEL:  # held as positions in the list of labels
+                passes &= np.isin(column.values, [column.labels.index(label) for label in value])
+            else:
+                passes &= filtering.passes_condition(operator, value, column.values, column.name)
+        return ~passes
+
+    def _selected(self, datasets: Optional[Sequence[str]]) -> np.ndarray:
+        if datasets is None:
+            return np.ones(len(self.corpora), dtype=bool)
+        unknown = [name for name in datasets if name not in self.corpora]
+        if unknown:
+            raise EngineError(f"The pipeline has no dataset {unknown!r}.")
+        return np.isin(np.arange(len(self.corpora)), [self.corpora.index(name) for name in datasets])
+
+    def evaluation(self, rows: Optional[str], datasets: Optional[Sequence[str]], conditions: Sequence[Dict[str, Any]]) -> Evaluation:
+        """Apply the conditions to the rows of a row list in the selected datasets."""
+        key = json.dumps([rows, None if datasets is None else sorted(datasets), list(conditions)], sort_keys=True)
+        with self._lock:
+            found = self._evaluations.get(key)
+            if found is not None:
+                self._evaluations.move_to_end(key)
+                return found
+        population = self.population(rows)
+        selected = self._selected(datasets)
+        base = population.mask
+        if not selected.all():
+            in_selected = selected[self.codes]
+            base = in_selected if base is None else base & in_selected
+        by_column = self._conditions(conditions)
+        fails = {name: self._fails(self.columns[name], its) for name, its in by_column.items()}
+        if fails:
+            failures = np.zeros(self.size, dtype=np.uint8)
+            for fail in fails.values():
+                failures += fail
+            cut = failures > 0
+            if base is not None:
+                cut &= base
+            cut_index = np.flatnonzero(cut)
+            cut_failures = failures[cut_index]
+        else:
+            cut_index, cut_failures = np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.uint8)
+        found = Evaluation(population, selected, base, int(population.rows_per_corpus[selected].sum()), by_column, fails, cut_index, cut_failures)
+        with self._lock:
+            self._evaluations[key] = found
+            while len(self._evaluations) > EVALUATIONS_KEPT:
+                self._evaluations.popitem(last=False)
+        return found
+
+    # -- what the page shows ---------------------------------------------------------------------
+
+    def evaluate(self, rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None, conditions: Sequence[Dict[str, Any]] = ()) -> Dict[str, Any]:
+        """Rows kept and cut, per dataset and per column. Every number is counted on all rows."""
+        state = self.evaluation(rows, datasets, conditions)
+        population, selected, cut_index = state.population, state.selected, state.cut_index
+        cut_per_corpus = np.bincount(self.codes[cut_index], minlength=len(self.corpora))
+        without_value = np.zeros(cut_index.size, dtype=bool)
+        for name in state.fails:
+            without_value |= ~self.columns[name].present[cut_index]
+
+        def of_column(column: ColumnData) -> Dict[str, Any]:
+            every = population.slots_per_corpus[column.name][selected].sum(axis=0)
+
+            def without(rows_out: np.ndarray) -> np.ndarray:
+                return every - np.bincount(column.slot_of_row[rows_out].astype(np.int64) + 1, minlength=column.slots + 1)[1:]
+
+            kept_by_others = without(cut_index[state.cut_by_others(column.name)])
+            answer: Dict[str, Any] = {
+                "bars": chart_bars(column, every, kept_by_others, without(cut_index)),
+                "with_value": int(population.with_value_per_corpus[column.name][selected].sum()),
+            }
+            if column.name in state.fails:
+                fails_this = state.fails[column.name][cut_index]
+                answer["alone"] = state.rows - int(fails_this.sum())
+                answer["cut_after_others"] = int(state.only_cut_by(column.name).sum())
+                if column.kind == NUMBER:
+                    values, usable = column.values[cut_index], column.usable[cut_index]
+                    low = [value for operator, value in state.conditions[column.name] if operator == filtering.AT_LEAST]
+                    high = [value for operator, value in state.conditions[column.name] if operator == filtering.AT_MOST]
+                    answer["cut_bottom"] = int((usable & (values < max(low))).sum()) if low else 0
+                    answer["cut_top"] = int((usable & (values > min(high))).sum()) if high else 0
+            return answer
+
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            per_column = dict(zip(self.columns, pool.map(of_column, self.columns.values())))
+        return {
+            "rows": state.rows,
+            "kept": state.rows - int(cut_index.size),
+            "cut": int(cut_index.size),
+            "without_value": int(without_value.sum()),
+            "datasets": [
+                {"name": name, "rows": int(rows_of), "selected": bool(chosen), "kept": int(rows_of - cut) if chosen else 0}
+                for name, rows_of, chosen, cut in zip(self.corpora, population.rows_per_corpus, selected, cut_per_corpus)
+            ],
+            "columns": per_column,
+            "yaml": keep_lines(state.conditions, bool(without_value.any())),
+        }
+
+    def kept_keys(self, rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None, conditions: Sequence[Dict[str, Any]] = ()) -> np.ndarray:
+        """The row keys the conditions keep (for comparing with the pipeline's filter)."""
+        state = self.evaluation(rows, datasets, conditions)
+        kept = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
+        kept[state.cut_index] = False
+        return self.keys[kept]
+
+    def _others_keep(self, state: Evaluation, column: str) -> np.ndarray:
+        """For every row: whether it is among the page's rows and no condition on another column cuts it."""
+        keep = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
+        keep[state.cut_index[state.cut_by_others(column)]] = False
+        return keep
+
+    def _row(self, position: int, state: Evaluation) -> Dict[str, Any]:
+        values: Dict[str, Any] = {}
+        for column in self.columns.values():
+            if not column.present[position]:
+                values[column.name] = None
+            elif column.kind == LABEL:
+                values[column.name] = column.labels[int(column.values[position])]
+            else:
+                values[column.name] = plain(column.values[position])
+        failed = [name for name, fail in state.fails.items() if fail[position]]
+        return {"corpus": self.corpora[int(self.codes[position])], "file_id": int(self.file_id[position]), "line": int(self.line[position]),
+                "values": values, "cut_by": failed}
+
+    def _with_text(self, positions: Sequence[int], state: Evaluation) -> List[Dict[str, Any]]:
+        listed = [self._row(int(position), state) for position in positions]
+        if self.text.available:
+            for row, (source, target) in zip(listed, self.text.text_of([int(position) for position in positions])):
+                row["source"], row["target"] = source, target
+        return listed
+
+    def rows(
+        self, rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None, conditions: Sequence[Dict[str, Any]] = (),
+        which: str = "cut", sort: Optional[str] = None, descending: bool = False, only: Optional[str] = None,
+        offset: int = 0, limit: int = ROWS_LISTED,
+    ) -> Dict[str, Any]:
+        """One page of the rows of a kind, sorted by a column; rows without a value in it come last, ties keep the rows' order.
+        Without a column the rows are in their order, or from the last with ``descending``.
+
+        ``which``: ``cut``, ``kept``, or ``only`` (the rows that only the column ``only`` cuts).
+        ``offset``: how many rows of that order come before the page; ``limit``: its rows (at most ``ROWS_LISTED``).
+        """
+        state = self.evaluation(rows, datasets, conditions)
+        if which == "cut":
+            positions = state.cut_index
+        elif which == "only":
+            if only not in self.columns:
+                raise EngineError(f"The page has no column '{only}'.")
+            positions = state.cut_index[state.only_cut_by(only)]
+        elif which == "kept":
+            kept = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
+            kept[state.cut_index] = False
+            positions = np.flatnonzero(kept)
+        else:
+            raise EngineError(f"which: expected cut, kept or only, got {which!r}.")
+        offset, limit = max(0, int(offset)), max(0, min(int(limit), ROWS_LISTED))
+        if sort is None:
+            chosen = (positions[::-1] if descending else positions)[offset:offset + limit]
+        else:
+            if sort not in self.columns:
+                raise EngineError(f"The page has no column '{sort}'.")
+            column = self.columns[sort]
+            needed = offset + limit
+            if needed <= SORTED_IN_PART_UP_TO:
+                chosen = positions[first_sorted(self._ranks(column, positions), needed, descending)[offset:]]
+            elif offset >= positions.size:
+                chosen = positions[:0]
+            else:  # a page far into the rows: sort them all once, and keep the order for the next pages
+                key = (which, only, sort, bool(descending))
+                order = state.orders.get(key)
+                if order is None:
+                    order = first_sorted(self._ranks(column, positions), positions.size, descending)
+                    with self._lock:
+                        state.orders.clear()  # one order per state: the 27 million positions of another would only take memory
+                        state.orders[key] = order
+                chosen = positions[order[offset:needed]]
+        return {"matching": int(positions.size), "offset": offset, "rows": self._with_text(chosen, state)}
+
+    @staticmethod
+    def _ranks(column: ColumnData, positions: np.ndarray) -> np.ndarray:
+        ranks = column.values[positions].astype(np.float64)
+        ranks[~column.usable[positions]] = np.nan
+        return ranks
+
+    def bar(
+        self, column: str, slots: Sequence[int], rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None,
+        conditions: Sequence[Dict[str, Any]] = (), limit: int = EXAMPLES_OF_A_BAR,
+    ) -> Dict[str, Any]:
+        """A few rows of one bar of a column's chart (its ``slots``, first and last): in the bar and kept by the conditions
+        on other columns. The same ones every time."""
+        if column not in self.columns:
+            raise EngineError(f"The page has no column '{column}'.")
+        data = self.columns[column]
+        if len(slots) != 2 or not 0 <= slots[0] <= slots[1] < data.slots:
+            raise EngineError(f"Column '{column}' has no bar of the slots {list(slots)}.")
+        state = self.evaluation(rows, datasets, conditions)
+        in_bar = (data.slot_of_row >= slots[0]) & (data.slot_of_row <= slots[1])
+        positions = np.flatnonzero(in_bar & self._others_keep(state, column))
+        chosen = np.sort(np.random.default_rng(SEED).choice(positions, size=min(limit, positions.size), replace=False))
+        return {"rows_in_bar": int(positions.size), "rows": self._with_text(chosen, state)}
+
+    def quantiles(self, column: str, rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None, conditions: Sequence[Dict[str, Any]] = ()) -> Dict[str, Any]:
+        """The quantiles and the mean of a number among the rows that the conditions on other columns keep."""
+        if column not in self.columns or self.columns[column].kind != NUMBER:
+            raise EngineError(f"The page has no number column '{column}'.")
+        data = self.columns[column]
+        state = self.evaluation(rows, datasets, conditions)
+        numbers = data.values[self._others_keep(state, column) & data.usable]
+        if numbers.size == 0:
+            return {"rows": 0, "headings": [], "values": []}
+        headings, values = quantile_table(number_statistics(numbers))
+        return {"rows": int(numbers.size), "headings": headings, "values": [plain(value) for value in values]}
+
+
+# ----------------------------------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------------------------------
+
+
+def _as_column_value(value: Any, operator: str, dtype: np.dtype) -> Any:
+    """A threshold as a value of the column's type. For whole numbers, 20.5 as "at least" is 21 and as "at most" 20."""
+    if dtype.kind in "iu":
+        return int(math.ceil(value) if operator == filtering.AT_LEAST else math.floor(value))
+    return plain_list(np.asarray([value], dtype=dtype))[0]
+
+
+def first_sorted(ranks: np.ndarray, limit: int, descending: bool) -> np.ndarray:
+    """The positions of the ``limit`` first values in sorted order. NaN comes last; equal values keep their order."""
+    valid = np.flatnonzero(~np.isnan(ranks))
+    numbers = -ranks[valid] if descending else ranks[valid]
+    if numbers.size > limit > 0:
+        threshold = np.partition(numbers, limit - 1)[limit - 1]
+        before = np.flatnonzero(numbers < threshold)
+        candidates = np.sort(np.concatenate((before, np.flatnonzero(numbers == threshold)[: limit - before.size])))
+    else:
+        candidates = np.arange(numbers.size)
+    chosen = valid[candidates[np.argsort(numbers[candidates], kind="stable")]][:limit]
+    if chosen.size < limit:
+        chosen = np.concatenate((chosen, np.flatnonzero(np.isnan(ranks))[: limit - chosen.size]))
+    return chosen
+
+
+def _yaml_number(value: Any) -> str:
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def keep_lines(conditions: Dict[str, List[Tuple[str, Any]]], rows_without_value: bool) -> str:
+    """Conditions as the ``keep:`` lines of a filter in the pipeline yaml."""
+    lines = []
+    for name, its in conditions.items():
+        for operator, value in its:
+            if operator == "in":
+                written = "[" + ", ".join(json.dumps(label, ensure_ascii=False) for label in value) + "]"
+            elif operator == "equals":
+                written = "true" if value else "false"
+            else:
+                written = _yaml_number(value)
+            lines.append(f"  - {{column: {name}, {operator}: {written}}}")
+    if not lines:
+        return "keep: []"
+    return "keep:\n" + "\n".join(lines) + ("\nmissing: drop" if rows_without_value else "")

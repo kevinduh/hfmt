@@ -1,0 +1,828 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__REPORT_TITLE__</title>
+<style>
+body { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; margin: 0; color: #1a1a1a; line-height: 1.4;
+       display: flex; flex-direction: column; height: 100vh; }
+header { flex: none; padding: 0.6em 1em; border-bottom: 1px solid #ccc; background: #f6f6f6; }
+header h1 { font-size: 1.2em; margin: 0; } header p { margin: 0.2em 0 0; color: #555; font-size: 0.85em; }
+#layout { display: flex; flex: auto; min-height: 0; }
+#controls { width: 25em; flex: none; padding: 0.6em 1em; border-right: 1px solid #ccc; overflow-y: auto; box-sizing: border-box; font-size: 0.85em; }
+#results { flex: auto; min-width: 0; padding: 0.6em 1em; overflow-y: auto; box-sizing: border-box; }
+h2 { font-size: 1em; margin: 1.2em 0 0.4em; border-bottom: 1px solid #ddd; }
+h3 { font-size: 0.95em; margin: 1em 0 0.3em; }
+.step { font-weight: 600; margin: 1em 0 0.3em; color: #1a4d8f; }
+.control { border: 1px solid #ddd; border-radius: 4px; padding: 0.4em 0.6em; margin: 0.4em 0; cursor: pointer; }
+.control.active { border-color: #d62728; background: #fff6f5; }
+.control.focus { box-shadow: 0 0 0 2px #1a4d8f; }
+.control .name { font-weight: 600; } .control .what { color: #666; font-size: 0.9em; }
+.control .spark { margin-top: 0.3em; } .control .spark svg { width: 100%; height: 34px; display: block; }
+.control .line { display: flex; align-items: center; gap: 0.4em; margin-top: 0.25em; }
+.control .line span.side { width: 4.6em; flex: none; } .control .line input[type=range] { flex: auto; min-width: 0; }
+.control .line .value { width: 6.5em; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.control .alone { color: #444; margin-top: 0.25em; font-size: 0.92em; }
+button, select { font-size: 0.9em; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.2em 0.9em; font-size: 0.85em; margin: 0.2em 0 0.6em; }
+.chip { white-space: nowrap; cursor: pointer; } .chip.off { color: #999; }
+table { border-collapse: collapse; font-size: 0.85em; margin: 0.3em 0 0.8em; }
+th, td { border: 1px solid #d0d0d0; padding: 0.2em 0.5em; text-align: right; vertical-align: top; }
+th { background: #f0f0f0; } td.text, th.text { text-align: left; }
+#summary { font-size: 1.05em; } #summary b { font-variant-numeric: tabular-nums; }
+#chart { max-width: 900px; position: relative; }
+#chart-sliders { max-width: 900px; box-sizing: border-box; font-size: 0.85em; }
+#chart-sliders .line { display: flex; align-items: center; gap: 0.5em; margin: 0.15em 0; }
+#chart-sliders input[type=range] { flex: auto; min-width: 0; margin: 0; }
+#chart-sliders .side { width: 4.6em; flex: none; margin-left: -5.1em; text-align: right; color: #444; }
+#chart-sliders .value { width: 5.5em; flex: none; margin-right: -6em; font-variant-numeric: tabular-nums; }
+#chart svg { width: 100%; height: auto; display: block; }
+#chart rect.bar { cursor: crosshair; } #chart rect.bar:hover { stroke: #000; stroke-width: 1.5; }
+#chart rect.part { pointer-events: none; }
+#error { color: #b00020; padding: 0 1em; font-size: 0.9em; } #error:empty { display: none; }
+header a { margin-right: 0.8em; } header b.here { margin-right: 0.8em; }
+.key { white-space: nowrap; } .swatch { display: inline-block; width: 0.9em; height: 0.9em; margin-right: 0.3em; vertical-align: -0.1em; }
+#tip { position: fixed; z-index: 10; display: none; max-width: 46em; background: #fff; border: 1px solid #888; border-radius: 4px;
+       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); padding: 0.5em 0.7em; font-size: 0.85em; pointer-events: none; }
+#tip .example { border-top: 1px solid #e0e0e0; margin-top: 0.35em; padding-top: 0.35em; }
+#tip .where { color: #777; font-size: 0.85em; }
+#yaml { width: 100%; max-width: 900px; height: 6em; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85em; }
+#rows { table-layout: fixed; width: 100%; }
+#rows th, #rows td { overflow-wrap: anywhere; } #rows th { text-align: left; font-size: 0.9em; vertical-align: bottom; }
+#rows th[data-sort] { cursor: pointer; user-select: none; } #rows th[data-sort]:hover { background: #e4e4e4; }
+#rows th.sorted { background: #dde6f2; }
+#rows tbody tr:nth-child(even) { background: #fafafa; }
+.pager { display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; margin: 0.4em 0; font-size: 0.9em; }
+.pager button { min-width: 2.2em; } .pager input { width: 6em; }
+#rows td.rowid, #rows td.why { text-align: left; color: #444; } #rows td.sentence { text-align: left; font-size: 1.1em; }
+.bar-line { display: flex; flex-wrap: wrap; gap: 0.8em; align-items: center; margin: 0.3em 0; font-size: 0.9em; }
+details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-size: 0.95em; }
+.note { color: #555; font-size: 0.85em; } img { max-width: 100%; }
+</style>
+</head>
+<body>
+<header>
+<h1>__REPORT_TITLE__</h1>
+<p id="about"></p>
+<div class="bar-line">
+<span id="steps"></span>
+<label>rows <select id="rows-list"></select></label>
+<label>with the columns of <select id="extra-step"></select></label>
+<span id="left-out" class="note"></span>
+</div>
+</header>
+<div id="error"></div>
+<div id="layout">
+<div id="controls">
+<div class="bar-line">
+<label>start from <select id="preset"></select></label>
+</div>
+<div id="preset-note" class="note"></div>
+<div id="control-list"></div>
+</div>
+<div id="results">
+<div class="bar-line"><b>Datasets</b><button id="datasets-all" type="button">all</button><button id="datasets-none" type="button">none</button>
+<span id="datasets-note" class="note"></span></div>
+<div id="datasets" class="chips"></div>
+<div id="summary"></div>
+<h2>Conditions as filter settings</h2>
+<textarea id="yaml" readonly></textarea>
+<h2 id="column-title">Column</h2>
+<div id="column-note" class="note"></div>
+<div id="column-numbers"></div>
+<div class="bar-line">
+<span class="key"><span class="swatch" style="background: #4c78a8"></span>kept</span>
+<span class="key"><span class="swatch" style="background: #a6a6a6"></span>cut by this column's condition</span>
+<span class="key"><span class="swatch" style="background: #dbe4f0"></span>cut by the conditions on other columns</span>
+<label><input type="checkbox" id="log-scale"> logarithmic height</label>
+<span class="note">move over a bar to see rows from it</span>
+</div>
+<div id="chart"></div>
+<div id="chart-sliders"></div>
+<details><summary>Rows per dataset</summary><div id="per-corpus"></div></details>
+<h2>Rows</h2>
+<div class="bar-line">
+<label>show <select id="which"><option value="cut">rows that are cut</option><option value="only">rows that only the column of the chart cuts</option><option value="kept">rows that are kept</option></select></label>
+<label><input type="checkbox" id="all-columns"> show every column</label>
+<span id="rows-note" class="note"></span>
+</div>
+<div id="pager-top" class="pager"></div>
+<div id="rows-holder"></div>
+<div id="pager" class="pager"></div>
+<div id="sections"></div>
+</div>
+</div>
+<div id="tip"></div>
+
+<script id="report-page">
+"use strict";
+// The page of one step. It holds no data of its own: it asks the report server (core/report_server.py)
+// which columns the step has, and after every change of a control what the conditions keep and cut.
+// Every number comes from the server, which counts on all rows; the page draws.
+(function () {
+  const ALL_FILTERS = "(all)", NO_CONDITIONS = "(none)", ROW_ORDER = "row", PAGE_SIZES = [25, 50, 100, 200];
+  const EXAMPLE_LENGTH = 160, DELAY = 60;   // milliseconds between the last move of a control and the question to the server
+  const KEPT = "#4c78a8", CUT_HERE = "#a6a6a6", CUT_ELSEWHERE = "#dbe4f0", THRESHOLD = "#d62728";
+  const get = function (id) { return document.getElementById(id); };
+  const stepName = decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop() || "");
+  const query = new URLSearchParams(window.location.search);
+  const extra = (query.get("with") || "").split(",").filter(Boolean);
+
+  let info = null;               // what the server says the page holds (columns, datasets, filters)
+  let conditions = [];           // per column: {atLeast, atMost} as threshold values (null: none), {equals}, or {isIn: [label positions]}
+  const wide = {};               // the two wide sliders under the chart, for the number in view
+  let selected = [];             // per dataset: 1 when it is selected
+  const controls = [], datasets = [];
+  let focus = 0, bars = [], latest = null;   // the column of the large chart, its bars, the server's last answer
+  let sequence = 0, timer = null, running = null, hovering = null, hovered = -1;
+  // The rows table: sorted by the column of the chart until a heading is clicked (then by that column, or
+  // in the rows' order for "row"); one page of it at a time.
+  let sortBy = null, sortDescending = false, page = 0, pageSize = 50, listed = null, rowsAsked = 0;
+
+  const number = function (value) { return Math.round(value).toLocaleString("en-US"); };
+  const share = function (part, whole) { return whole ? (100 * part / whole).toFixed(2) + " %" : ""; };
+  const shown = function (value) {
+    if (value === null || value === undefined) return "";
+    if (value === true) return "true";
+    if (value === false) return "false";
+    if (typeof value !== "number") return String(value);
+    return Number.isInteger(value) ? value.toLocaleString("en-US") : String(Number(value.toPrecision(4)));
+  };
+  const escapeHtml = function (text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  };
+  const shortened = function (text) { return text.length > EXAMPLE_LENGTH ? text.slice(0, EXAMPLE_LENGTH) + "…" : text; };
+  const wrapping = function (name) { return escapeHtml(name).replace(/_/g, "_<wbr>"); };
+  const element = function (tag, className, text) {
+    const made = document.createElement(tag);
+    if (className) made.className = className;
+    if (text !== undefined) made.textContent = text;
+    return made;
+  };
+  const addOption = function (select, value, text) { const made = element("option", "", text); made.value = value; select.appendChild(made); };
+  const fail = function (error) { get("error").textContent = error && error.message ? error.message : String(error); };
+
+  async function ask(what, body) {
+    const response = await fetch("/api/" + what, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const answer = await response.json();
+    if (!response.ok) throw new Error(typeof answer.detail === "string" ? answer.detail : "The server refused the request (" + response.status + ").");
+    return answer;
+  }
+
+  // ---- conditions -----------------------------------------------------------------------------
+  function conditionIsActive(column, condition) {
+    if (column.kind === "number") return condition.atLeast !== null || condition.atMost !== null;
+    if (column.kind === "flag") return condition.equals === true || condition.equals === false;
+    return condition.isIn.length > 0;
+  }
+  function emptyConditions() {
+    return info.columns.map(function (column) {
+      return column.kind === "number" ? {atLeast: null, atMost: null} : column.kind === "flag" ? {equals: null} : {isIn: []};
+    });
+  }
+  // The conditions of filters configured in the pipeline yaml. Several filters together: a row must
+  // pass all of them, so the tighter threshold wins.
+  function conditionsOfPresets(names) {
+    const made = emptyConditions();
+    for (const preset of info.presets) {
+      if (names.indexOf(preset.name) < 0) continue;
+      for (const one of preset.conditions) {
+        const k = info.columns.findIndex(function (column) { return column.name === one.column; });
+        if (k < 0) continue;
+        const column = info.columns[k], condition = made[k];
+        if (column.kind === "number") {
+          if ("at_least" in one) condition.atLeast = condition.atLeast === null ? one.at_least : Math.max(condition.atLeast, one.at_least);
+          if ("at_most" in one) condition.atMost = condition.atMost === null ? one.at_most : Math.min(condition.atMost, one.at_most);
+        } else if (column.kind === "flag") {
+          if ("equals" in one) condition.equals = one.equals;
+        } else if ("in" in one) {
+          const wanted = one.in.map(function (label) { return column.labels.indexOf(label); }).filter(function (index) { return index >= 0; });
+          condition.isIn = condition.isIn.length ? condition.isIn.filter(function (index) { return wanted.indexOf(index) >= 0; }) : wanted;
+        }
+      }
+    }
+    return made;
+  }
+  // What the server is asked: the row list, the selected datasets, and the conditions with their threshold values.
+  function stateOf() {
+    const list = [];
+    info.columns.forEach(function (column, k) {
+      const condition = conditions[k];
+      if (!conditionIsActive(column, condition)) return;
+      const one = {column: column.name};
+      if (column.kind === "number") {
+        if (condition.atLeast !== null) one.at_least = condition.atLeast;
+        if (condition.atMost !== null) one.at_most = condition.atMost;
+      } else if (column.kind === "flag") one.equals = condition.equals;
+      else one.in = condition.isIn.map(function (index) { return column.labels[index]; });
+      list.push(one);
+    });
+    const every = selected.every(function (one) { return one === 1; });
+    return {step: stepName, extra: extra, rows: info.rows,
+            datasets: every ? null : info.corpora.filter(function (corpus, index) { return selected[index]; }).map(function (corpus) { return corpus.name; }),
+            conditions: list};
+  }
+
+  // ---- asking the server ----------------------------------------------------------------------
+  // After a change the server is asked once the controls have been still for a moment. An answer to an
+  // older question is dropped.
+  function schedule() {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(function () { timer = null; run(); }, DELAY);
+  }
+  function run() {
+    const mine = refresh();
+    running = mine;
+    mine.then(function () { if (running === mine) running = null; });
+    return mine;
+  }
+  async function refresh() {
+    const mine = ++sequence, state = stateOf();
+    try {
+      const answer = await ask("evaluate", state);
+      if (mine !== sequence) return;
+      latest = answer;
+      get("error").textContent = "";
+      drawCounts();
+      drawCharts();
+      placeSliders();
+      const column = info.columns[focus];
+      const [rowsAnswer, quantiles] = await Promise.all([
+        askRows(state),
+        column.kind === "number" ? ask("quantiles", Object.assign({}, state, {column: column.name})) : Promise.resolve(null),
+      ]);
+      if (mine !== sequence) return;
+      if (rowsAnswer) drawRows(rowsAnswer);
+      if (quantiles) drawQuantiles(quantiles);
+    } catch (error) {
+      if (mine === sequence) fail(error);
+    }
+  }
+  // The column the rows are sorted by: a position, or null for the rows' order.
+  function sortColumn() { return sortBy === ROW_ORDER ? null : sortBy === null ? focus : sortBy; }
+  // Ask for the page of rows that the controls of the table say. Returns null when a newer question was asked meanwhile.
+  async function askRows(state) {
+    const mine = ++rowsAsked, sorted = sortColumn();
+    const answer = await ask("rows", Object.assign({}, state, {
+      which: get("which").value, sort: sorted === null ? null : info.columns[sorted].name, descending: sortDescending,
+      only: info.columns[focus].name, offset: page * pageSize, limit: pageSize}));
+    answer.which = get("which").value;
+    return mine === rowsAsked ? answer : null;
+  }
+  // Another page, sort or kind of rows: only the table is asked for again.
+  function refreshRows() {
+    const mine = askRows(stateOf()).then(function (answer) { if (answer) drawRows(answer); }).catch(fail);
+    running = mine;
+    mine.then(function () { if (running === mine) running = null; });
+    return mine;
+  }
+  function changed() { page = 0; showControls(); if (latest) drawCharts(); schedule(); }
+  function reload(rows, withStep) {
+    const parameters = new URLSearchParams();
+    if (rows) parameters.set("rows", rows);
+    if (withStep) parameters.set("with", withStep);
+    const text = parameters.toString();
+    window.location.assign("/step/" + encodeURIComponent(stepName) + (text ? "?" + text : ""));
+  }
+
+  // ---- building the page from what the server says it holds -----------------------------------
+  function build() {
+    const datasetsWord = info.corpora.length === 1 ? " dataset" : " datasets";
+    get("about").textContent = "Pipeline " + info.pipeline + ", step " + info.step + ". Rows: " + info.rows + " (" + number(info.rows_in) + " in " +
+      number(info.corpora.filter(function (corpus) { return corpus.rows > 0; }).length) + datasetsWord +
+      "). Every number here is counted on all of these rows. The page shows rows of the data: keep it off shared screens and services." +
+      (info.text ? "" : " The text of the shards is not on this machine, so rows are listed without it.");
+    info.steps.forEach(function (name) {
+      if (name === info.step) { get("steps").appendChild(element("b", "here", name)); return; }
+      const link = element("a", "", name);
+      link.href = "/step/" + encodeURIComponent(name);
+      get("steps").appendChild(link);
+    });
+    info.row_lists.forEach(function (name) { addOption(get("rows-list"), name, name); });
+    get("rows-list").value = info.rows;
+    get("rows-list").addEventListener("change", function () { reload(get("rows-list").value, get("extra-step").value); });
+    addOption(get("extra-step"), "", "no other step");
+    info.steps.forEach(function (name) { if (name !== info.step) addOption(get("extra-step"), name, name); });
+    get("extra-step").value = info.extra_steps.length ? info.extra_steps[0] : "";
+    get("extra-step").addEventListener("change", function () { reload(info.rows, get("extra-step").value); });
+    get("left-out").textContent = info.left_out_columns.length ? "No values yet: " + info.left_out_columns.join(", ") : "";
+
+    selected = info.corpora.map(function () { return 1; });
+    info.corpora.forEach(function (corpus, index) {
+      const chip = element("label", "chip");
+      const tick = element("input"); tick.type = "checkbox"; tick.checked = true;
+      tick.addEventListener("change", function () { selected[index] = tick.checked ? 1 : 0; changed(); });
+      chip.appendChild(tick);
+      chip.appendChild(element("span", "", " " + corpus.name + " (" + number(corpus.rows) + ")"));
+      get("datasets").appendChild(chip);
+      datasets.push({chip: chip, tick: tick});
+    });
+    const selectEvery = function (value) {
+      datasets.forEach(function (entry, index) { entry.tick.checked = value; selected[index] = value ? 1 : 0; });
+      changed();
+    };
+    get("datasets-all").addEventListener("click", function () { selectEvery(true); });
+    get("datasets-none").addEventListener("click", function () { selectEvery(false); });
+
+    let lastStep = null;
+    info.columns.forEach(function (column, k) {
+      if (column.step !== lastStep) { get("control-list").appendChild(element("div", "step", column.step)); lastStep = column.step; }
+      const box = element("div", "control");
+      box.addEventListener("click", function () { focus = k; changed(); });   // a click anywhere on a column shows its chart
+      box.appendChild(element("div", "name", column.short));
+      box.appendChild(element("div", "what", column.description));
+      const entry = {box: box, spark: element("div", "spark"), alone: element("div", "alone"), after: element("div", "alone")};
+      box.appendChild(entry.spark);
+      if (column.kind === "number") {
+        ["atLeast", "atMost"].forEach(function (side) {
+          const line = element("div", "line");
+          line.appendChild(element("span", "side", side === "atLeast" ? "at least" : "at most"));
+          const slider = element("input");
+          slider.type = "range"; slider.min = 0; slider.step = 1;
+          const value = element("span", "value", "");
+          slider.addEventListener("input", function () { moveSlider(k, side, slider); });
+          line.appendChild(slider); line.appendChild(value); box.appendChild(line);
+          entry[side] = {slider: slider, value: value};
+        });
+      } else if (column.kind === "flag") {
+        const line = element("div", "line");
+        const choice = element("select");
+        ["either", "true", "false"].forEach(function (option) { addOption(choice, option, option); });
+        choice.addEventListener("change", function () {
+          conditions[k].equals = choice.value === "true" ? true : choice.value === "false" ? false : null;
+          focus = k;
+          changed();
+        });
+        line.appendChild(element("span", "side", "keep")); line.appendChild(choice); box.appendChild(line);
+        entry.choice = choice;
+      } else {
+        entry.ticks = [];
+        column.labels.slice(0, column.named_labels).forEach(function (label, index) {   // the entry for all other values cannot be a condition
+          const line = element("label", "line");
+          const tick = element("input"); tick.type = "checkbox";
+          tick.addEventListener("change", function () {
+            const chosen = conditions[k].isIn.filter(function (other) { return other !== index; });
+            if (tick.checked) chosen.push(index);
+            conditions[k].isIn = chosen;
+            focus = k;
+            changed();
+          });
+          line.appendChild(tick);
+          line.appendChild(element("span", "", label));
+          box.appendChild(line);
+          entry.ticks.push(tick);
+        });
+      }
+      box.appendChild(entry.alone);
+      box.appendChild(entry.after);
+      get("control-list").appendChild(box);
+      controls.push(entry);
+    });
+
+    // The wide sliders under the chart: the same two conditions as the box of the number in view, with more room.
+    ["atLeast", "atMost"].forEach(function (side) {
+      const line = element("div", "line");
+      line.appendChild(element("span", "side", side === "atLeast" ? "at least" : "at most"));
+      const slider = element("input");
+      slider.type = "range"; slider.min = 0; slider.step = 1;
+      const value = element("span", "value", "");
+      slider.addEventListener("input", function () { moveSlider(focus, side, slider); });
+      line.appendChild(slider); line.appendChild(value); get("chart-sliders").appendChild(line);
+      wide[side] = {slider: slider, value: value};
+    });
+
+    const preset = get("preset");
+    if (info.presets.length) addOption(preset, ALL_FILTERS, info.presets.length > 1 ? "all filters of the step" : "the filter " + info.presets[0].name);
+    if (info.presets.length > 1) info.presets.forEach(function (one) { addOption(preset, one.name, "the filter " + one.name); });
+    addOption(preset, NO_CONDITIONS, "no conditions");
+    preset.value = info.presets.length ? ALL_FILTERS : NO_CONDITIONS;
+    preset.addEventListener("change", function () { usePreset(); changed(); });
+
+    get("which").addEventListener("change", function () { page = 0; refreshRows(); });
+    get("all-columns").addEventListener("change", function () { if (listed) drawRows(listed); });
+    // A click on a heading sorts by its column; a second click turns the order round.
+    get("rows-holder").addEventListener("click", function (event) {
+      const heading = event.target && event.target.closest ? event.target.closest("[data-sort]") : null;
+      if (!heading) return;
+      const chosen = heading.getAttribute("data-sort"), column = chosen === ROW_ORDER ? ROW_ORDER : Number(chosen);
+      const current = sortColumn();
+      if ((column === ROW_ORDER && current === null) || column === current) sortDescending = !sortDescending;
+      else { sortBy = column; sortDescending = false; }
+      page = 0;
+      refreshRows();
+    });
+    ["pager-top", "pager"].forEach(function (id) {
+      get(id).addEventListener("click", function (event) {
+        const button = event.target && event.target.closest ? event.target.closest("[data-page]") : null;
+        if (!button || button.disabled) return;
+        page = Number(button.getAttribute("data-page"));
+        refreshRows();
+      });
+      get(id).addEventListener("change", function (event) {
+        const target = event.target;
+        if (!target) return;
+        if (target.getAttribute("data-control") === "page") {
+          const pages = Math.max(1, Math.ceil(listed.matching / pageSize));
+          const wanted = Math.round(Number(target.value));
+          page = Math.min(Math.max(Number.isFinite(wanted) ? wanted : 1, 1), pages) - 1;
+        } else if (target.getAttribute("data-control") === "size") {
+          const first = page * pageSize;
+          pageSize = Number(target.value);
+          page = Math.floor(first / pageSize);   // the first row shown stays on the page
+        } else return;
+        refreshRows();
+      });
+    });
+    get("log-scale").addEventListener("change", function () { if (latest) drawCharts(); });
+
+    let sections = "";
+    info.sections.forEach(function (section) { sections += "<h2>" + escapeHtml(section.title) + "</h2>" + section.html; });
+    get("sections").innerHTML = sections;
+  }
+
+  // Set the conditions of the chosen configured filters, and put every control where its condition is.
+  function usePreset() {
+    const preset = get("preset");
+    const names = preset.value === NO_CONDITIONS ? [] : preset.value === ALL_FILTERS ? info.presets.map(function (one) { return one.name; }) : [preset.value];
+    conditions = conditionsOfPresets(names);
+    const leftOut = [];
+    info.presets.forEach(function (one) {
+      if (names.indexOf(one.name) >= 0) one.left_out.forEach(function (reason) { leftOut.push(one.name + ": " + reason); });
+    });
+    get("preset-note").textContent = leftOut.length ? "Not shown here: " + leftOut.join("; ") : "";
+    info.columns.forEach(function (column, k) {
+      const entry = controls[k], condition = conditions[k];
+      if (column.kind === "number") return;   // placeSliders puts them
+      if (column.kind === "flag") {
+        entry.choice.value = condition.equals === true ? "true" : condition.equals === false ? "false" : "either";
+      } else {
+        entry.ticks.forEach(function (tick, index) { tick.checked = condition.isIn.indexOf(index) >= 0; });
+      }
+    });
+  }
+
+  // What needs no answer from the server: which boxes are active or in view, the values next to the sliders.
+  function showControls() {
+    info.columns.forEach(function (column, k) {
+      const entry = controls[k], condition = conditions[k];
+      entry.box.className = "control" + (conditionIsActive(column, condition) ? " active" : "") + (k === focus ? " focus" : "");
+    });
+    placeSliders();
+    datasets.forEach(function (entry, index) { entry.chip.className = "chip" + (selected[index] ? "" : " off"); });
+  }
+
+  // ---- sliders -----------------------------------------------------------------------------------
+  // The stops of a number's sliders run over the range its chart shows, not to its largest value, so that
+  // an outlier does not take up the slider: every whole number of the range, or for other numbers round
+  // values (steps of 1, 2 or 5 times a power of ten) about as fine as the chart's fine bins. The thresholds
+  // that are set are stops too, also when they lie beyond the range. Each slider has one more position at
+  // its end: "any", no condition.
+  function stopsOf(k) {
+    const column = info.columns[k], condition = conditions[k];
+    const range = latest ? latest.columns[column.name].bars.filter(function (bar) { return bar.kind === "range"; }) : [];
+    let values = [];
+    if (range.length) {
+      const low = range[0].from, high = range[range.length - 1].to;
+      if (column.whole_numbers) {
+        const first = Math.ceil(low), last = Math.floor(high), step = Math.max(1, Math.ceil((last - first + 1) / 4000));
+        for (let value = first; value <= last; value += step) values.push(value);
+      } else {
+        const fine = range[range.length - 1].slots[1] - range[0].slots[0] + 1, width = (high - low) / fine;
+        const power = Math.pow(10, Math.floor(Math.log10(width)));
+        const step = [1, 2, 5, 10].map(function (times) { return times * power; }).find(function (one) { return one >= width * (1 - 1e-9); });
+        const decimals = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)));
+        for (let index = Math.ceil(low / step - 1e-9); index * step <= high + 1e-12; index++) values.push(Number((index * step).toFixed(decimals)));
+      }
+    } else values = column.grid.slice();
+    [condition.atLeast, condition.atMost].forEach(function (value) { if (value !== null) values.push(value); });
+    values.sort(function (a, b) { return a - b; });
+    return values.filter(function (value, index) { return index === 0 || value !== values[index - 1]; });
+  }
+  const stops = {};   // per number column: its stops, as the sliders were last placed
+  function positionOf(side, value, values) {
+    if (value === null) return side === "atLeast" ? 0 : values.length;
+    const index = values.indexOf(value);
+    return side === "atLeast" ? index + 1 : index;
+  }
+  function setSlider(pair, side, value, values) {
+    pair.slider.max = values.length;
+    pair.slider.value = String(positionOf(side, value, values));
+    pair.value.textContent = value === null ? "any" : shown(value);
+  }
+  // Put every slider where its condition is, over the stops of its column.
+  function placeSliders() {
+    info.columns.forEach(function (column, k) {
+      if (column.kind !== "number") return;
+      stops[k] = stopsOf(k);
+      setSlider(controls[k].atLeast, "atLeast", conditions[k].atLeast, stops[k]);
+      setSlider(controls[k].atMost, "atMost", conditions[k].atMost, stops[k]);
+    });
+    const column = info.columns[focus];
+    get("chart-sliders").style.display = column && column.kind === "number" ? "block" : "none";
+    if (column && column.kind === "number") {
+      setSlider(wide.atLeast, "atLeast", conditions[focus].atLeast, stops[focus]);
+      setSlider(wide.atMost, "atMost", conditions[focus].atMost, stops[focus]);
+    }
+  }
+  function moveSlider(k, side, slider) {
+    const values = stops[k], position = Number(slider.value);
+    conditions[k][side] = side === "atLeast" ? (position === 0 ? null : values[position - 1]) : (position >= values.length ? null : values[position]);
+    focus = k;
+    changed();
+  }
+
+  // ---- the server's answer: counts ------------------------------------------------------------
+  function drawCounts() {
+    const rows = latest.rows, kept = latest.kept;
+    const chosen = selected.reduce(function (sum, one) { return sum + one; }, 0);
+    get("datasets-note").textContent = number(chosen) + " of " + number(info.corpora.length) + " selected, " + number(rows) + " of " + number(info.rows_in) + " rows";
+    let summary = "<b>" + number(kept) + "</b> of " + number(rows) + " rows kept (" + share(kept, rows) + "), <b>" +
+      number(latest.cut) + "</b> cut (" + share(latest.cut, rows) + ").";
+    if (chosen === 0) summary = "No dataset is selected.";
+    else if (latest.without_value > 0) summary += " " + number(latest.without_value) + " of the cut rows have no value in a column with a condition.";
+    get("summary").innerHTML = summary;
+    get("yaml").value = latest.yaml;
+
+    const cutting = info.columns.map(function (column, k) {
+      return conditionIsActive(column, conditions[k]) && latest.columns[column.name].alone !== undefined && latest.columns[column.name].alone < rows;
+    });
+    info.columns.forEach(function (column, k) {
+      const entry = controls[k], counts = latest.columns[column.name];
+      if (!conditionIsActive(column, conditions[k]) || counts.alone === undefined) { entry.alone.textContent = ""; entry.after.textContent = ""; return; }
+      let text = "Alone it keeps " + number(counts.alone) + " rows (" + share(counts.alone, rows) + ").";
+      if (column.kind === "number") text += " Cuts " + share(counts.cut_bottom, rows) + " at the bottom, " + share(counts.cut_top, rows) + " at the top.";
+      entry.alone.textContent = text;
+      const others = cutting.some(function (cuts, other) { return cuts && other !== k; });
+      entry.after.textContent = others && cutting[k] ? "Of the rows the other conditions keep, it cuts " + number(counts.cut_after_others) + "." : "";
+    });
+
+    let table = "<table><tr><th class=\"text\">dataset</th><th>rows</th><th>kept</th><th>kept share</th></tr>";
+    latest.datasets.forEach(function (one) {
+      if (!one.selected) return;
+      table += "<tr><td class=\"text\">" + escapeHtml(one.name) + "</td><td>" + number(one.rows) + "</td><td>" + number(one.kept) + "</td><td>" +
+        share(one.kept, one.rows) + "</td></tr>";
+    });
+    get("per-corpus").innerHTML = table + "</table>";
+  }
+
+  // ---- the server's answer: charts ------------------------------------------------------------
+  // The server gives every column's bars: each with all its rows (in the selected datasets), those the
+  // conditions on the OTHER columns keep, and those all conditions keep. A number's bars cover the
+  // central rows the other conditions keep; a bar at each end ("below", "above") holds the rest.
+  function barsOf(k) { return latest.columns[info.columns[k].name].bars; }
+  const atAnEnd = function (bar) { return bar.kind === "below" || bar.kind === "above"; };
+  // The height of the tallest bar: of all rows for the bars in the range, of the kept rows for the bars at the
+  // ends, so that a long tail never flattens the rest. A bar at an end that is taller is cut at the top.
+  const tallestOf = function (drawn) {
+    return Math.max.apply(null, drawn.map(function (bar) { return atAnEnd(bar) ? bar.kept_by_others : bar.all; }).concat([1]));
+  };
+
+  // Where each bar goes, from left to right, with a gap after the bar below and before the bar above;
+  // and where a value goes (a value beyond the range: into the middle of its bar at the end).
+  function layout(drawn, left, width) {
+    const GAP = 0.6, below = drawn.length && drawn[0].kind === "below", above = drawn.length && drawn[drawn.length - 1].kind === "above";
+    const unit = width / Math.max(1, drawn.length + (below ? GAP : 0) + (above ? GAP : 0));
+    const spans = drawn.map(function (bar, index) {
+      const from = left + (index + (below && index > 0 ? GAP : 0) + (above && index === drawn.length - 1 ? GAP : 0)) * unit;
+      return [from, from + unit];
+    });
+    const inRange = drawn.map(function (bar, index) { return index; }).filter(function (index) { return drawn[index].kind === "range"; });
+    const first = inRange.length ? inRange[0] : -1, last = inRange.length ? inRange[inRange.length - 1] : -1;
+    const low = first >= 0 ? drawn[first].from : 0, high = last >= 0 ? drawn[last].to : 0;
+    const xOf = function (value) {
+      if (first < 0) return left;
+      if (value < low) return below ? (spans[0][0] + spans[0][1]) / 2 : spans[first][0];
+      if (value > high) return above ? (spans[drawn.length - 1][0] + spans[drawn.length - 1][1]) / 2 : spans[last][1];
+      return spans[first][0] + (value - low) / (high - low || 1) * (spans[last][1] - spans[first][0]);
+    };
+    return {spans: spans, xOf: xOf, low: low, high: high, hasRange: first >= 0};
+  }
+  const thresholds = function (column, condition) {
+    if (column.kind !== "number") return [];
+    return [condition.atLeast, condition.atMost].filter(function (value) { return value !== null && value !== undefined; });
+  };
+
+  // Each bar is drawn three times: pale as tall as all its rows, grey as tall as the rows the other
+  // conditions keep (the column's own condition cuts the grey part), blue as tall as the rows all keep.
+  // The small chart of a box:
+  function sparkOf(column, condition, drawn) {
+    const width = 300, height = 34, tallest = tallestOf(drawn), place = layout(drawn, 0, width);
+    const tall = function (count) { return Math.min(count, tallest) / tallest * height; };
+    let svg = "<svg viewBox=\"0 0 " + width + " " + height + "\" preserveAspectRatio=\"none\" role=\"img\">";
+    drawn.forEach(function (bar, index) {
+      const from = place.spans[index][0] + (column.kind === "number" ? 0 : 2), wide = Math.max(1, place.spans[index][1] - from - (column.kind === "number" ? 0.5 : 2));
+      [[bar.all, CUT_ELSEWHERE], [bar.kept_by_others, CUT_HERE], [bar.kept, KEPT]].forEach(function (part) {
+        svg += "<rect x=\"" + from + "\" y=\"" + (height - tall(part[0])) + "\" width=\"" + wide + "\" height=\"" + tall(part[0]) + "\" fill=\"" + part[1] + "\"/>";
+      });
+    });
+    thresholds(column, condition).forEach(function (value) {
+      const at = place.xOf(value);
+      svg += "<line x1=\"" + at + "\" x2=\"" + at + "\" y1=\"0\" y2=\"" + height + "\" stroke=\"" + THRESHOLD + "\" stroke-width=\"1.5\"/>";
+    });
+    return svg + "</svg>";
+  }
+
+  // The large chart of the column in focus.
+  function drawChart(column, condition) {
+    const width = 900, height = 300, left = 84, right = 14, top = 18, bottom = 46;
+    const logarithmic = get("log-scale").checked;
+    const tallest = tallestOf(bars), place = layout(bars, left, width - left - right);
+    const scale = function (count) { return logarithmic ? Math.log10(count + 1) / Math.log10(tallest + 1) : count / tallest; };
+    const y = function (count) { return height - bottom - scale(Math.min(count, tallest)) * (height - bottom - top); };
+    const isNumber = column.kind === "number";
+    let svg = "<svg viewBox=\"0 0 " + width + " " + height + "\" role=\"img\">";
+    const ticks = logarithmic ? [0, tallest] : [0, tallest / 4, tallest / 2, 3 * tallest / 4, tallest];
+    ticks.forEach(function (count) {
+      svg += "<line x1=\"" + left + "\" x2=\"" + (width - right) + "\" y1=\"" + y(count) + "\" y2=\"" + y(count) + "\" stroke=\"#e6e6e6\"/>" +
+        "<text x=\"" + (left - 6) + "\" y=\"" + (y(count) + 4) + "\" text-anchor=\"end\" font-size=\"11\">" + number(count) + "</text>";
+    });
+    bars.forEach(function (bar, index) {
+      const from = place.spans[index][0] + (isNumber ? 0 : 4), to = place.spans[index][1] - (isNumber ? 0 : 4), wide = Math.max(1, to - from - 0.5);
+      [["bar", bar.all, CUT_ELSEWHERE], ["part", bar.kept_by_others, CUT_HERE], ["kept", bar.kept, KEPT]].forEach(function (part) {
+        svg += "<rect class=\"" + part[0] + "\"" + (part[0] === "bar" ? " data-bar=\"" + index + "\"" : "") + " x=\"" + from + "\" y=\"" + y(part[1]) +
+          "\" width=\"" + wide + "\" height=\"" + Math.max(0, height - bottom - y(part[1])) + "\" fill=\"" + part[2] + "\"/>";
+      });
+      const middle = (from + to) / 2;
+      if (!isNumber) svg += "<text x=\"" + middle + "\" y=\"" + (height - bottom + 14) + "\" text-anchor=\"middle\" font-size=\"11\">" + escapeHtml(bar.label) + "</text>";
+      if (atAnEnd(bar)) {   // a bar at an end: what it holds, under it, and its count over it (it may be cut at the top)
+        svg += "<text x=\"" + middle + "\" y=\"" + (height - bottom + 14) + "\" text-anchor=\"middle\" font-size=\"11\">" +
+          escapeHtml(bar.kind === "below" ? "< " + shown(bar.to) : "> " + shown(bar.from)) + "</text>" +
+          "<text x=\"" + middle + "\" y=\"" + (y(bar.all) - 4) + "\" text-anchor=\"middle\" font-size=\"10\">" + number(bar.all) + "</text>";
+      }
+    });
+    if (isNumber && place.hasRange) {
+      // the values at the two ends of the range are said by the labels of the bars at the ends, when there are any
+      const firstTick = bars[0].kind === "below" ? 1 : 0, lastTick = bars[bars.length - 1].kind === "above" ? 5 : 6;
+      for (let tick = firstTick; tick <= lastTick; tick++) {
+        const value = place.low + (place.high - place.low) * tick / 6;
+        svg += "<text x=\"" + place.xOf(value) + "\" y=\"" + (height - bottom + 14) + "\" text-anchor=\"middle\" font-size=\"11\">" + shown(Number(value.toPrecision(3))) + "</text>";
+      }
+    }
+    thresholds(column, condition).forEach(function (value) {
+      const at = place.xOf(value);
+      svg += "<line x1=\"" + at + "\" x2=\"" + at + "\" y1=\"" + top + "\" y2=\"" + (height - bottom) + "\" stroke=\"" + THRESHOLD + "\" stroke-width=\"1.5\" stroke-dasharray=\"5 3\"/>";
+    });
+    svg += "<text x=\"" + (left + width - right) / 2 + "\" y=\"" + (height - 8) + "\" text-anchor=\"middle\" font-size=\"12\">" + escapeHtml(column.short + ": " + column.description) + "</text>" +
+      "<text transform=\"translate(14 " + (top + height - bottom) / 2 + ") rotate(-90)\" text-anchor=\"middle\" font-size=\"12\">number of rows" + (logarithmic ? " (logarithmic)" : "") + "</text></svg>";
+    get("chart").innerHTML = svg;
+    // the wide sliders run under the bars of the range
+    const inRange = bars.map(function (bar, index) { return index; }).filter(function (index) { return bars[index].kind === "range"; });
+    const from = inRange.length ? place.spans[inRange[0]][0] : left, to = inRange.length ? place.spans[inRange[inRange.length - 1]][1] : width - right;
+    get("chart-sliders").style.paddingLeft = (100 * from / width) + "%";
+    get("chart-sliders").style.paddingRight = (100 * (width - to) / width) + "%";
+  }
+
+  function drawCharts() {
+    if (!info.columns.length) return;
+    info.columns.forEach(function (column, k) {
+      const drawn = barsOf(k);
+      if (k === focus) bars = drawn;
+      controls[k].spark.innerHTML = sparkOf(column, conditions[k], drawn);
+    });
+    const column = info.columns[focus], counts = latest.columns[column.name];
+    get("column-title").textContent = column.name;
+    let note = column.description.charAt(0).toUpperCase() + column.description.slice(1) + ". " + number(counts.with_value) + " of " + number(latest.rows) + " rows have a value.";
+    const ends = bars.filter(atAnEnd).map(function (bar) {
+      return bar.kind === "below" ? "below " + shown(bar.to) + " (" + number(bar.all) + ")" : "above " + shown(bar.from) + " (" + number(bar.all) + ")";
+    });
+    if (ends.length) note += " The bars at the ends hold the rows " + ends.join(" and ") + ".";
+    get("column-note").textContent = note;
+    if (column.kind !== "number") {
+      get("column-numbers").innerHTML = "<table><tr><th class=\"text\">value</th><th>rows</th><th>share</th><th>kept by the conditions on other columns</th>" +
+        "<th>kept by all conditions</th></tr>" + bars.slice().sort(function (a, b) { return b.all - a.all; }).map(function (bar) {
+          return "<tr><td class=\"text\">" + escapeHtml(bar.label) + "</td><td>" + number(bar.all) + "</td><td>" + share(bar.all, counts.with_value) + "</td><td>" +
+            number(bar.kept_by_others) + "</td><td>" + number(bar.kept) + "</td></tr>";
+        }).join("") + "</table>";
+    }
+    drawChart(column, conditions[focus]);
+  }
+
+  // The quantiles of the number in focus, among the rows the conditions on other columns keep.
+  function drawQuantiles(quantiles) {
+    get("column-numbers").innerHTML = "<table><tr><th class=\"text\">rows at or below</th>" +
+      quantiles.headings.map(function (heading) { return "<th>" + escapeHtml(heading) + "</th>"; }).join("") +
+      "</tr><tr><td class=\"text\">value, among the " + number(quantiles.rows) + " rows the conditions on other columns keep</td>" +
+      quantiles.values.map(function (value) { return "<td>" + shown(value) + "</td>"; }).join("") + "</tr></table>";
+  }
+
+  // ---- the pointer on a bar: its range, its counts, and a few rows of it from the server -------
+  function tipOfBar(index) {
+    const column = info.columns[focus], bar = bars[index];
+    const range = bar.kind === "below" ? column.short + " below " + shown(bar.to) : bar.kind === "above" ? column.short + " above " + shown(bar.from) :
+      bar.kind === "range" ? column.short + " from " + shown(bar.from) + " to " + shown(bar.to) : column.short + " is " + bar.label;
+    const kept = [];
+    if (bar.kept_by_others !== bar.all) kept.push("the conditions on other columns keep " + number(bar.kept_by_others) + " of them");
+    if (bar.kept !== bar.kept_by_others) kept.push("all conditions keep " + number(bar.kept));
+    return "<b>" + escapeHtml(range) + "</b>: " + number(bar.all) + " rows (" + share(bar.all, latest.rows) + ")" + (kept.length ? "; " + kept.join("; ") : "");
+  }
+  function hoverBar(index, pointer) {
+    const tip = get("tip"), column = info ? info.columns[focus] : null;
+    if (!latest || !bars[index]) { tip.style.display = "none"; hovered = -1; return Promise.resolve(); }
+    if (pointer) {
+      tip.style.left = Math.max(8, Math.min(pointer.clientX + 14, window.innerWidth - 620)) + "px";
+      tip.style.top = (pointer.clientY + 16) + "px";
+    }
+    if (index === hovered) return hovering || Promise.resolve();
+    hovered = index;
+    const head = tipOfBar(index), asked = sequence;
+    tip.innerHTML = head;
+    tip.style.display = "block";
+    hovering = ask("bar", Object.assign({}, stateOf(), {column: column.name, slots: bars[index].slots})).then(function (answer) {
+      if (hovered !== index || asked !== sequence) return;
+      let content = head;
+      if (!answer.rows.length) content += "<div class=\"where\">No row is left in this bar.</div>";
+      else if (!info.text) content += "<div class=\"where\">The text of the shards is not on this machine.</div>";
+      answer.rows.forEach(function (row) {
+        content += "<div class=\"example\">" + (info.text ? "<div>" + escapeHtml(shortened(row.source)) + "</div><div>" + escapeHtml(shortened(row.target)) + "</div>" : "") +
+          "<div class=\"where\">" + escapeHtml(row.corpus) + ", line " + row.line + "; " + escapeHtml(column.short) + " " + escapeHtml(shown(row.values[column.name])) + "</div></div>";
+      });
+      tip.innerHTML = content;
+    }).catch(fail);
+    return hovering;
+  }
+  get("chart").addEventListener("mousemove", function (event) {
+    const index = event.target && event.target.getAttribute ? event.target.getAttribute("data-bar") : null;
+    if (index === null || index === undefined) { get("tip").style.display = "none"; hovered = -1; }
+    else hoverBar(Number(index), event);
+  });
+  get("chart").addEventListener("mouseleave", function () { get("tip").style.display = "none"; hovered = -1; });
+
+  // ---- the server's answer: rows ------------------------------------------------------------
+  function pagerOf(matching) {
+    const pages = Math.max(1, Math.ceil(matching / pageSize)), last = pages - 1;
+    const first = matching ? page * pageSize + 1 : 0, through = Math.min((page + 1) * pageSize, matching);
+    const button = function (target, text, title) {
+      const off = target < 0 || target > last || target === page;
+      return "<button type=\"button\" data-page=\"" + target + "\" title=\"" + title + "\"" + (off ? " disabled" : "") + ">" + text + "</button>";
+    };
+    return button(0, "«", "first page") + button(page - 1, "‹", "previous page") +
+      "<span>rows " + number(first) + "–" + number(through) + " of " + number(matching) + "</span>" +
+      button(page + 1, "›", "next page") + button(last, "»", "last page") +
+      "<label>page <input type=\"number\" data-control=\"page\" min=\"1\" max=\"" + pages + "\" value=\"" + (page + 1) + "\"> of " + number(pages) + "</label>" +
+      "<label><select data-control=\"size\">" + PAGE_SIZES.map(function (size) {
+        return "<option value=\"" + size + "\"" + (size === pageSize ? " selected" : "") + ">" + size + "</option>";
+      }).join("") + "</select> rows a page</label>";
+  }
+
+  function drawRows(answer) {
+    listed = answer;
+    const which = answer.which, sorted = sortColumn();
+    const everyColumn = get("all-columns").checked, columnsShown = [];
+    info.columns.forEach(function (column, k) {
+      if (everyColumn || k === sorted || k === focus || conditionIsActive(column, conditions[k])) columnsShown.push(k);
+    });
+    const showWhy = which === "cut";
+    get("rows-note").textContent = number(answer.matching) + " rows " +
+      (which === "kept" ? "are kept" : which === "only" ? "are cut by " + info.columns[focus].short + " alone" : "are cut") +
+      "; click a heading to sort by it";
+    const arrow = function (k) { return k === sorted ? (sortDescending ? " ▼" : " ▲") : ""; };
+    const heading = function (key, k, text) {
+      return "<th data-sort=\"" + key + "\"" + (k === sorted ? " class=\"sorted\"" : "") + " title=\"sort by " + escapeHtml(text) + "\">" +
+        wrapping(text) + arrow(k) + "</th>";
+    };
+    const shortOf = {};
+    info.columns.forEach(function (column) { shortOf[column.name] = column.short; });
+    let table = "<table id=\"rows\"><colgroup><col style=\"width: 8em\">" + (showWhy ? "<col style=\"width: 7em\">" : "") +
+      columnsShown.map(function () { return "<col style=\"width: 4.5em\">"; }).join("") +
+      (info.text ? "<col><col>" : "") + "</colgroup><thead><tr>" + heading(ROW_ORDER, null, "row") + (showWhy ? "<th>cut by</th>" : "") +
+      columnsShown.map(function (k) { return heading(String(k), k, info.columns[k].short); }).join("") +
+      (info.text ? "<th>source</th><th>target</th>" : "") + "</tr></thead><tbody>";
+    answer.rows.forEach(function (row) {
+      table += "<tr><td class=\"rowid\">" + escapeHtml(row.corpus) + "<br>file " + row.file_id + ", line " + row.line + "</td>" +
+        (showWhy ? "<td class=\"why\">" + row.cut_by.map(function (name) { return wrapping(shortOf[name]); }).join("<br>") + "</td>" : "") +
+        columnsShown.map(function (k) { return "<td>" + escapeHtml(shown(row.values[info.columns[k].name])) + "</td>"; }).join("") +
+        (info.text ? "<td class=\"sentence\">" + escapeHtml(row.source) + "</td><td class=\"sentence\">" + escapeHtml(row.target) + "</td>" : "") + "</tr>";
+    });
+    get("rows-holder").innerHTML = table + "</tbody></table>";
+    const pager = pagerOf(answer.matching);
+    get("pager-top").innerHTML = pager;
+    get("pager").innerHTML = pager;
+  }
+
+  // ---- start ----------------------------------------------------------------------------------
+  get("summary").textContent = "Reading the columns of step " + stepName + " ...";
+  const ready = ask("describe", {step: stepName, extra: extra, rows: query.get("rows")}).then(function (answer) {
+    info = answer;
+    build();
+    usePreset();
+    showControls();
+    return run();
+  }).catch(function (error) { get("summary").textContent = ""; fail(error); });
+
+  // Resolves once the page has asked and drawn everything that is pending (for tests).
+  async function settled() {
+    await ready;
+    while (timer !== null || running !== null) {
+      if (running !== null) await running; else await new Promise(function (resolve) { setTimeout(resolve, 5); });
+    }
+    if (hovering) await hovering;
+  }
+  window.report = {settled: settled, hoverBar: hoverBar, controls: controls, datasets: datasets,
+                   info: function () { return info; }, latest: function () { return latest; }, state: function () { return stateOf(); },
+                   conditions: function () { return conditions; }, selected: function () { return selected; },
+                   stops: function (k) { return stops[k]; },
+                   bars: function () { return bars; }, focus: function () { return focus; }};
+})();
+</script>
+</body>
+</html>

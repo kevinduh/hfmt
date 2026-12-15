@@ -8,9 +8,15 @@
 #                                          pass 1 of one step, for the rows of its input that have
 #                                          no value yet: one sbatch array, one task per share of
 #                                          the pending shards. Resume is the same command.
-#   report  <yaml> <step> [--rows <row list>[,...]]
-#                                          the step's report on its columns, without a filter
-#   filter  <yaml> <step> <filter name>    pass 2: writes the row list and its report
+#   filter  <yaml> <step> <filter name>    pass 2: writes the row list of a configured filter
+#   report  <yaml> [--rows <row list>[,...]]
+#                                          writes report/statistics.json (numbers only) and what each
+#                                          step adds to its report page (report/sections.json)
+#   serve   <yaml> [--host <address>] [--port <number>]
+#                                          the report pages, served on this machine until Ctrl-C: one
+#                                          page per step, with its columns, filters to try on all
+#                                          rows, and the rows they cut. Not a job; run it where the
+#                                          reports are looked at, on the work folder that is there.
 #   subset  <yaml> <subset yaml>           training files from row lists
 #   status  <yaml>                         shards done, stale, failed and pending per step, rows
 #                                          computed, speed, hours left; filters; changed raw files
@@ -33,7 +39,7 @@
 #
 # How it works: core/runner.py checks the request and prints the sbatch options and the arguments of
 # job.sh; this script submits them and returns. compute, filter, report, ingest and subset are
-# jobs; status runs here. Machine-specific settings (HFMT_PREPROCESS_*) come from the untracked
+# jobs; status and serve run here. Machine-specific settings (HFMT_PREPROCESS_*) come from the untracked
 # dataset_preprocessing/local_setting.sh (copy local_setting.sh.example).
 set -eo pipefail
 
@@ -41,7 +47,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export HFMT_ROOT="$(dirname "$here")"
 
 usage() {
-    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     echo "environment flags: SAMPLE=1  DRYRUN=1  LIMIT_SHARDS=<n>  LOCAL=1  LOCAL_WORKERS=<n>" >&2
 }
 switched_on() { [ -n "${1:-}" ] && [ "$1" != 0 ]; }
@@ -49,7 +55,7 @@ switched_on() { [ -n "${1:-}" ] && [ "$1" != 0 ]; }
 # 1. Arguments: the command, then the pipeline yaml (relative to the current folder or the repo root, or absolute).
 command="${1:-}"
 case "$command" in
-    ingest|compute|filter|report|subset|status) ;;
+    ingest|compute|filter|report|serve|subset|status) ;;
     *) usage; exit 2 ;;
 esac
 if [ -z "${2:-}" ]; then usage; exit 2; fi
@@ -78,6 +84,16 @@ cd "$HFMT_ROOT"
 # 4. status runs here and prints.
 if [ "$command" = status ]; then
     exec "$python" -m dataset_preprocessing.core.runner status "$yaml" "$@"
+fi
+
+# 4b. serve runs here too, until it is stopped: the report pages of the pipeline.
+if [ "$command" = serve ]; then
+    if ! "$python" -c "import fastapi, uvicorn" 2>/dev/null; then
+        echo "launch.sh: the report server needs fastapi and uvicorn, which this CPU environment was installed without." >&2
+        echo "Add them (their versions are in core/environment.yaml): $python -m pip install fastapi uvicorn" >&2
+        exit 1
+    fi
+    exec "$python" -m dataset_preprocessing.core.report_server "$yaml" "$@"
 fi
 
 # 5. The runner checks everything, writes the plan of a compute, and prints bash that sets MODE,

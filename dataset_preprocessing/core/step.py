@@ -7,10 +7,10 @@ works in two passes, plus a report:
                                    those rows. May be slow; done once per row.
     filter(table, filter_config)   pass 2: columns for a row list -> which rows are kept. Seconds to
                                    minutes; repeatable.
-    report_sections(context)       what the step adds to the default report.
+    report_sections(context)       what the step adds to the pipeline's report page.
 
-The base class supplies the default filter (conditions on columns) and the default report, so most
-steps only write ``compute``. A step never changes text.
+The base class supplies the default filter (conditions on columns), and the report page shows every
+declared column without step-specific code, so most steps only write ``compute``. A step never changes text.
 
 Besides the class, ``step.py`` holds three module-level constants that the config check reads without
 importing the module (see ``core/config.py``): ``STEP_SETTINGS``, ``FILTER_SETTINGS`` and
@@ -130,7 +130,7 @@ class Step:
     # -- report --------------------------------------------------------------------------------
 
     def report_columns(self) -> List[str]:
-        """The columns (full names) the default report shows: every column not marked ``report=False``."""
+        """The columns (full names) the report page shows: every column not marked ``report=False``."""
         return [self.column_name(name) for name, column in self.columns.items() if column.report]
 
     def column_kind(self, full_name: str, values: np.ndarray) -> str:
@@ -143,7 +143,7 @@ class Step:
         return FLAG if values.dtype == bool else NUMBER
 
     def report_sections(self, context: "ReportContext") -> List["ReportSection"]:
-        """Step-specific additions to the default report. The default: none."""
+        """Step-specific additions to the report page, shown below its own parts. The default: none."""
         return []
 
 

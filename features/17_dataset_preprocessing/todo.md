@@ -8,6 +8,8 @@ Generated from `plan.md` (state of 2026-12-09: design agreed, defaults confirmed
 - J runs the CPU steps on the cluster: J1 (ingest and `length_statistics`) needs A to F, J2 needs G to I;
   K (COMET) needs J's row lists for its full run only;
 - L (the check) needs K's environment; M needs K and L; N and O need E and add to L; P needs M to O;
+- R and S (the report page with its filter controls) need A to F; every later step shows up in it
+  without more work;
 - Q (docs) closes the feature.
 
 Commit once per group, subject `17_dataset_preprocessing-<group>: <summary>`; Claude presents the
@@ -190,6 +192,10 @@ Decided while building, and written back into the plan:
 
 ## D. The step interface, default filter, default report (§"The step interface", §7, R10, R14, R15)
 
+Note (2026-12-15): the static per-step report built in this group was replaced by the one report
+page of group S. The statistics, the chart pictures and `report_sections` remain; the checks below
+describe what was built at the time.
+
 ### D1. Step interface (`core/step.py`)
 - [x] Base class with `compute(rows)`, `filter(table, parameters)`, `report(table, kept,
       parameters)`; `type: <name>` loads `steps/<name>/step.py`.
@@ -339,9 +345,11 @@ Result (2026-12-10, sandbox, made-up data only):
 - [x] `DRYRUN=1 launch.sh ingest` on the real pipeline yaml prints the sbatch command for the full
       ingest and writes nothing; `SAMPLE=1 launch.sh status` on the real sample prints its counts
       (29,225 rows, 6 shards).
-- [ ] Not verifiable in the sandbox, checked in J1 (items J1.5, J1.9, J1.10): the sbatch array
-      itself, the use of the environment in `job.sh` on the cluster (including whether a `module
-      load` is needed, which would go into `local_setting.sh`), and requeue.
+- [x] Not verifiable in the sandbox, checked in J1: the sbatch array itself and the use of the
+      environment in `job.sh` on the cluster. Shown 2026-12-10: the 8-task array on the `cpu`
+      partition gave every one of the 110 shards a value (J1.9). Still to confirm with the
+      developer: that no `module load` line had to be added to `local_setting.sh`.
+- [ ] Not verifiable in the sandbox, checked in J1.10 (optional): requeue.
 - [ ] Not verifiable in the sandbox, checked in K: the wait for a usable GPU.
 
 ## F. `length_statistics` (§4, evidence 3.1)
@@ -384,8 +392,9 @@ Result (2026-12-10, sandbox):
       reports hold all 11 columns and 12 charts each; Claude read their structure and aggregate
       numbers, not the sample rows.
 - [ ] The developer opens the sample's report once (J1.6, on the cluster's copy of the sample).
-- [ ] Not verifiable in the sandbox, checked in J1 (J1.11): the step on all 27.4M rows on the
+- [x] Not verifiable in the sandbox, checked in J1 (J1.11): the step on all 27.4M rows on the
       cluster, where the identical pairs must come to 254,527 (measured ahead on the raw files).
+      Shown 2026-12-14 from the pulled output: exactly 254,527.
 
 ## G. `deduplicate` (§4, R5, evidence 3.2 and A5)
 
@@ -484,7 +493,7 @@ python=dataset_preprocessing/core/env/bin/python      # the CPU environment's Py
 ### J1. Ingest and `length_statistics` (can run now)
 
 Setup
-- [ ] **J1.1 (cluster)** `cp dataset_preprocessing/local_setting.sh.example dataset_preprocessing/local_setting.sh`
+- [x] **J1.1 (cluster)** `cp dataset_preprocessing/local_setting.sh.example dataset_preprocessing/local_setting.sh`
       and set `HFMT_PREPROCESS_RAW_DIR` and `HFMT_PREPROCESS_WORK_DIR` (the held-out folder is not
       needed until G). Then `bash dataset_preprocessing/install.sh cpu`, from a shell in which `conda`
       works (`command -v conda` prints something; `source install/path.sh` makes it so). Note
@@ -494,8 +503,12 @@ Setup
       for test in dataset_preprocessing/core/test_*.py dataset_preprocessing/steps/*/test_step.py \
                   dataset_preprocessing/tools/test_*.py; do $python $test 2>&1 | tail -1; done
       ```
-      Expected, in the loop's order: 9, 7, 10, 13, 8, 6, 18, 11 passed for the eight core files, then
-      4 and 4: 90 in all.
+      Expected, in the loop's order: 9, 7, 10, 13, 8, 20, 11, 6, 18, 11 passed for the ten core files,
+      then 4 and 4: 121 in all. `test_report_server.py` needs fastapi and uvicorn, which an
+      environment installed before 2026-12-15 does not have: it then prints "skipped" (110 in
+      all). The server is only needed where reports are looked at; to add the packages anyway:
+      `$python -m pip install fastapi==0.115.14 uvicorn==0.34.3`. Its tests that run the page
+      need `node`; without it they say they were skipped and still count as passed.
 
 The sample (the same 29,225 rows as in the sandbox: the seed is fixed)
 - [ ] **J1.3 (cluster)** `SAMPLE=1 DRYRUN=1 $launch ingest $pipeline` prints one `sbatch --chdir=<repo>
@@ -504,14 +517,14 @@ The sample (the same 29,225 rows as in the sandbox: the seed is fixed)
       `SAMPLE=1 $launch status $pipeline` and `cut -f2,5 $work/wmt25_jpn-zho_sample/shards/files.tsv`.
 - [ ] **J1.5 (cluster)** `SAMPLE=1 $launch compute $pipeline length_statistics` (an array of 6 tasks),
       then `SAMPLE=1 $launch status $pipeline`.
-- [ ] **J1.6 (cluster)** `SAMPLE=1 $launch report $pipeline length_statistics` and
-      `SAMPLE=1 $launch filter $pipeline length_statistics basic`, then status. Open
-      `$work/wmt25_jpn-zho_sample/steps/length_statistics/filters/basic/report/report.html` once.
+- [ ] **J1.6 (cluster)** `SAMPLE=1 $launch filter $pipeline length_statistics basic` and
+      `SAMPLE=1 $launch report $pipeline`, then status. Open
+      `$work/wmt25_jpn-zho_sample/report/report.html` once.
 - [ ] **J1.7 (cluster)** `sacct -j <job ids> --format=JobID,JobName,State,Elapsed,MaxRSS,ExitCode` for
       the four launches above.
 
 The full data
-- [ ] **J1.8 (cluster)** `$launch ingest $pipeline`; when it has ended, `$launch status $pipeline`,
+- [x] **J1.8 (cluster)** `$launch ingest $pipeline`; when it has ended, `$launch status $pipeline`,
       `cut -f2,5 $work/wmt25_jpn-zho/shards/files.tsv`, `du -sh $work/wmt25_jpn-zho/shards`, and the
       job's `Elapsed` and `MaxRSS` from `sacct`.
 - [ ] **J1.9 (cluster)** `$launch compute $pipeline length_statistics` (8 tasks). While it runs, cancel
@@ -519,11 +532,15 @@ The full data
       same `compute` command again, then status once more.
 - [ ] **J1.10 (cluster)** Optional, during a compute: `scontrol requeue <job id>_<task>`. The task's log
       then shows a second `job.sh:` line with `restart 1`, and the shards it had done are skipped.
-- [ ] **J1.11 (cluster)** `$launch report $pipeline length_statistics`. The developer reads the report.
+- [x] **J1.11 (cluster)** `$launch report $pipeline` (first run on 2026-12-10 with the per-step
+      report of that time: `report $pipeline length_statistics`). The developer reads the report.
+      Since 2026-12-15 the job writes `statistics.json` and `sections.json` only, and the pages
+      are served where the pulled folder is: `bash dataset_preprocessing/launch.sh serve $pipeline`
+      (group U). To be run again on the cluster with the new code.
       The flag counts without opening it:
       ```bash
       $python -c "import json,sys; s=json.load(open(sys.argv[1])); [print(k.split('.')[1], v['counts']) for k,v in s['columns'].items() if v.get('kind')=='flag']" \
-          $work/wmt25_jpn-zho/steps/length_statistics/report/statistics.json
+          $work/wmt25_jpn-zho/report/statistics.json
       ```
 - [ ] **J1.12 (cluster)** The developer decides whether `basic` stays as it is or gets a length, ratio or
       junk rule (README of the step), then `$launch filter $pipeline length_statistics basic` and status.
@@ -534,7 +551,7 @@ The full data
 - [ ] J1.1: the environment installs; `$python -m pip freeze` shows the five pinned versions (PyYAML
       6.0.4, numpy 2.5.5, pyarrow 26.0.1, matplotlib 3.11.2, fasttext-turbo 0.1.1). Whether
       a compiler was needed is written into the plan.
-- [ ] J1.2: 90 tests pass on the cluster (x86_64; the sandbox is aarch64).
+- [ ] J1.2: 121 tests pass on the cluster, or 110 with the server's file skipped (x86_64; the sandbox is aarch64).
 - [ ] J1.4: the sample has **29,225 rows in 6 shards**, and `files.tsv` shows these line counts
       (total 27,415,580), in this order: 1,625; 15,982; 18,098; 4,602,328; 83,892; 1,325,674;
       12,403,136; 4,280,695; 1,267,153; 23,132; 124,260; 12,472; 118,258; 68,952; 12,214; 50; 34;
@@ -542,20 +559,59 @@ The full data
 - [ ] J1.5 to J1.7, Slurm mechanics: the array ran 6 tasks in the CPU environment (no `module load`
       was needed, or the line is now in `local_setting.sh`), every task `COMPLETED`, one log per task
       in `steps/length_statistics/logs/`, status shows `6 done, 0 stale, 0 failed, 0 pending`.
-- [ ] J1.6, the same numbers as in the sandbox: `basic` keeps **28,890 of 29,225**; the report shows
-      335 identical pairs and 0 empty sides. The developer has opened the report.
-- [ ] J1.8: **27,415,580 rows in 110 shards**; the same 21 line counts; the ingest's time, memory
-      and the shards' size are noted.
-- [ ] J1.9, resume: after the `scancel`, status shows pending shards and `0 failed`; the second
-      launch lists only those shards in its plan; afterwards `110 done` and
-      `27,415,580 of 27,415,580 input rows have a value`. The rows per second is noted.
-- [ ] J1.11: `source_equals_target` is true for **254,527** rows (measured ahead on the raw files).
-      The number of rows with an empty side is noted (not measured ahead).
+- [ ] J1.6, the same numbers as in the sandbox: `basic` keeps **28,890 of 29,225**; the report page
+      opens on `basic` and shows 28,890 rows kept; 335 identical pairs and 0 empty sides. The
+      developer has opened the page.
+- [x] J1.8: **27,415,580 rows in 110 shards** (status, 2026-12-10; raw files unchanged since the
+      ingest).
+- [x] J1.8: the same 21 line counts in `files.tsv` (pulled output, 2026-12-14). The ingest took
+      2 minutes as one job; the shards are 4.4 GB. Its memory was not looked up (`sacct`).
+- [x] J1.9: the full compute ended with `110 done, 0 stale, 0 failed, 0 pending` and
+      `27,415,580 of 27,415,580 input rows have a value` (status, 2026-12-10). Speed: **25,477 rows
+      per second per task** on the cluster (the sandbox gave about 70,000 on the sample), so about
+      18 minutes of task time for all rows, a little over 2 minutes with 8 tasks.
+- [ ] J1.9, resume: after a `scancel` of one task, status shows pending shards and `0 failed`, and
+      the second launch lists only those shards in its plan. Not shown yet; it needs a compute that
+      is still running, so it can be done on the next step instead (J2).
+- [x] J1.11: `source_equals_target` is true for **254,527** rows (measured ahead on the raw files).
+      No row has an empty side, so `basic` will keep 27,161,053 rows. Review of the whole output:
+      `analysis/2026-12-14_wmt25_jpn-zho_length_statistics/summary.md`.
 - [ ] J1.12: `basic` exists on the full data, status shows it up to date, its row count is noted.
-- [ ] J1.13, row identity: the tool prints `SAME` for all 29,225 sampled rows and 11 columns.
+- [x] J1.13, row identity: the tool prints `SAME` for all 29,225 sampled rows and 11 columns
+      (2026-12-14: the sample computed in the sandbox, aarch64, against the cluster's values, x86_64).
+      Also, for all 27,415,580 rows: the raw files here have the sizes the cluster recorded, a local
+      ingest gives the same row ids in all 110 shards, and the cluster's stored lengths and
+      identical-pair flag equal those of the local text, with no row differing.
 - [ ] J1.14: the two times are noted (group E measured seconds on made-up rows only).
-- [ ] With J1.5, J1.9 and J1.10 done, E's open item (the sbatch array, the environment in `job.sh`,
-      requeue) and F's two open items are ticked. The wait for a usable GPU stays open until K.
+- [ ] F's two open items are ticked with J1.6 and J1.11. E's array-and-environment item is ticked
+      (2026-12-10); requeue waits for J1.10 and the wait for a usable GPU for K.
+
+Found while preparing J1.11 (2026-12-10): the report counted rows per corpus by name about a hundred
+times, 8.5 s each on 27.4M rows. It now counts by number (`CorpusIndex` in `core/report.py`). On
+27,415,580 made-up rows in the sandbox the report takes 17 s and 3.2 GB (4 million rows: 61 s before,
+3 s after, identical statistics). Not yet timed on the cluster.
+
+Report changed after the developer read the first full report (2026-12-14 and 2026-12-15): charts
+name both axes and write their numbers out with the number on every bar, quantiles are one table
+line with named points, and the sample-row table gives its width to the text. Explanation paragraphs
+under every heading were added on the 14th and removed on the 15th at the developer's request: the
+page holds no help text. The expectations are in `CLAUDE.md`. Tests: 13 in `test_report.py`. Claude
+looked at the charts, but the sandbox has no browser (its download is blocked pending an approval
+for storage.googleapis.com), so the page layout has not been seen rendered.
+
+Local preview (2026-12-14, sandbox, `data/preprocess_work/wmt25_jpn-zho/`): a local ingest (36 s) plus
+the cluster's `length_statistics` values copied next to it. The report in the new layout took 20 s
+end to end and its statistics are identical to the cluster's; `basic` took 21 s and keeps 27,161,053
+rows (254,527 dropped). This is a preview for reading: the cluster's own `basic` (J1.12) is still to
+be run, since the next steps there take it as input.
+
+Results so far (2026-12-14, from the output pulled with `dataset_preprocessing_output/sync.sh`): the
+full ingest (2 minutes), the full `length_statistics` compute (8 tasks, 3 minutes wall-clock, no
+failed shard, clean logs) and its report (19.5 minutes, with the code from before the per-corpus
+counting fix) have run at commit `04d7249`. Loading all 11 columns of all rows takes 4 s. Still open:
+the sample on the cluster (J1.3 to J1.7; there is no sample folder there) and with it J1.13, the
+`basic` filter (J1.12), the cancel-and-relaunch test (J1.9), the `sacct` lines (J1.7) and the
+timings of `status` (J1.14).
 
 ### J2. `deduplicate`, `language_id`, subsets (after G, H and I)
 
@@ -591,7 +647,8 @@ The full data
 ### K1. Length statistics in the quality steps' reports (core, testable without a model)
 - [ ] One function in the core report code, used by `comet_quality`, `laser_similarity` and
       `labse_similarity`; it reads the lengths and the ratio from `length_statistics` for the same
-      rows and leaves the section out with a note when they are missing.
+      rows and leaves the section out with a note when they are missing. Its sections follow
+      `CLAUDE.md` "Dataset preprocessing reports": named axes, numbers written out, no help text.
 - [ ] Score by length band, by source length and by target length: rows, share of rows, mean,
       median, 10th and 90th percentile; a chart of the median with the 10th to 90th range.
       `length_bands` default edges 10, 20, 40, 80, 160, 320.
@@ -762,3 +819,325 @@ as dropped and nothing else changes.
       removed) are written back; risks that were settled are marked.
 - [ ] `CLAUDE.md`: no change unless the developer asks.
 - [ ] All tests pass; `todo.md` ticked; commit message presented.
+
+## R. The filter explorer (first built as its own page; merged into the report page in S; replaced by the server in U)
+
+Added 2026-12-15, built before G so that every later step has it from its first run.
+
+- [x] A page for trying filters by hand: controls per column of every step with values; kept and
+      dropped rows in total and per corpus; one condition alone exact, several together estimated
+      with a margin; the rows cut or kept, sorted by any column; the settings as `keep:` lines.
+- [x] Its data: a sample per corpus with weights, the extreme rows of every numeric column, the
+      candidate thresholds with exact counts, exact histograms and value counts, the rows' text.
+- [x] Its filtering logic kept apart from the code that draws, so it runs without a browser.
+
+Result (2026-12-15, sandbox): 13 tests, 44 deliberate faults all caught. On all 27,415,580 rows of
+`length_statistics`, written locally from the cluster's values (counts only): 31 MB, 15 s; one
+condition alone equal to the true count (two tried); three combinations off by 15,841, 55,709 and
+37,731 rows, each inside its margin. The same day the developer asked for one page, which is S;
+`explorer.py`, `explorer_page.html` and `launch.sh explore` became `report_page.py`,
+`report_page.html` and `launch.sh report`.
+
+## S. One page: the report and the explorer merged (replaced by the server in U)
+
+Asked for on 2026-12-15: one page; a click on a column shows its chart; the chart is interactive,
+with rows of the data on the bar under the pointer; the configured filters are pre-selected.
+
+- [x] `launch.sh report <yaml> [--rows <row list>]` writes `<work folder>/report/report.html` and
+      `statistics.json` for the whole pipeline. `launch.sh explore` and the per-step
+      `report <yaml> <step>` are gone; `filter` writes the row list and `filter.yaml` only.
+- [x] `core/report.py` keeps the statistics, the chart pictures and what a step adds;
+      `core/report_page.py` and `core/report_page.html` are the page.
+- [x] The page opens with the conditions of the filters in the pipeline yaml set: all of them by
+      default, one of them or none from a list. A relative condition is shown as the threshold it
+      resolves to; a filter's thresholds are always stops of the sliders; what the page cannot show
+      of a filter is said.
+- [x] A click on a column, or moving one of its controls, shows that column: what it is, its
+      quantiles or value counts, and its chart.
+- [x] The chart: bars with exact counts, grey outside the column's condition, thresholds drawn,
+      optional logarithmic height. With the pointer on a bar: its range, its count, and four rows of
+      the data from it. Drawn by the page's own code (no chart library).
+- [x] Counts are exact whenever at most one condition cuts rows (so the page opens on `basic` with
+      the exact number), estimated with a margin otherwise.
+- [x] `report.sample_rows` in the pipeline yaml is the size of the page's sample (100,000); 0 writes
+      a page with no row and no text.
+- [x] A step's `report_sections` are shown below the page's own parts, as the step wrote them.
+- [x] `CLAUDE.md` "Dataset preprocessing reports" and the plan's §7 describe the one page.
+
+Result (2026-12-15, sandbox):
+- 108 tests pass, standalone and under pytest: `test_report_page.py` 20, `test_report.py` 6 (the
+  statistics and chart pictures; the tests of the old static page went with it). The tests that run
+  the page need `node` and say so when they are skipped.
+- Mutation checks: 77 deliberate faults in `report_page.py` and in the page's scripts; all make a
+  test fail. Four slipped through at first and got new checks (a step that filters in its own
+  way; two filters on the same threshold; the order of the rows shown for a bar; the logarithmic
+  heights).
+- A real mistake found by a test: asking for zero extreme rows crashed. Fixed.
+- Two of my hand-computed expectations were wrong and were corrected; the code was right each time.
+- On the real data, written locally from the cluster's values (counts only): 32 MB, about 30 s;
+  103,561 sampled rows, 3,956 from the extremes. The page opens on `length_statistics/basic` with
+  the exact count: 27,161,053 rows kept, 254,527 cut. Run outside a browser on the real file:
+  column clicks show 58, 60 and 2 bars; a bar under the pointer shows its exact count and 4 rows.
+- Decided while building: the chart is drawn by the page's own code and not by Plotly, which would
+  put a 4.5 MB library into the repo or the environment; the report is one page per pipeline, not
+  per step; "rows outside the chart" counts rows outside its bars.
+
+### Done when
+- [x] `test_report_page.py`, on made-up rows with hand-computed values: the sample and its weights,
+      the extreme rows, the candidate thresholds and counts, the configured filters as conditions
+      (relative, whole-number rounding, left out), `statistics.json`, a step's sections, no text
+      with `report.sample_rows: 0`, text with `</script>` in it.
+- [x] The page's logic run with node: the kept rows equal those of the pipeline's own filter; the
+      starting conditions keep exactly the rows the configured filters keep (each alone, and all
+      together as the intersection of their row lists); estimates and margin against hand-computed
+      numbers; the bars of a chart and the rows shown for each; the `keep:` lines pasted into a
+      pipeline give the same row list.
+- [x] The whole page run outside a browser against stand-ins for its elements: it opens with the
+      filters set and the sliders in place; a preset is changed; controls are moved; a column is
+      clicked; the pointer is put on a bar and taken off.
+- [x] `test_end_to_end.py` through `launch.sh`: `report` on all rows and on a row list; the page's
+      starting threshold equals the one the real filter resolved to, and written into a filter it
+      keeps the same rows.
+- [x] Sandbox, on the real data (counts only): the numbers in the result above.
+- [ ] Not verifiable in the sandbox until a browser is installed: how the page looks and feels (the
+      layout, the chart, the box at the pointer, a slider with 1,200 stops). The developer opens
+      `data/preprocess_work/wmt25_jpn-zho/report/report.html` and reports what is wrong.
+- [ ] On the cluster: `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
+
+## T. The report page: datasets to select, and conditions that act on each other (kept in U, now counted on all rows)
+
+Asked for on 2026-12-15, after the first look at the merged page: say where the sampled rows come
+from; every filter acts on the others, so that a change to one shows in what the others have left,
+and the cut rows follow; datasets can be selected, all selected on opening.
+
+- [x] The exact counts are held per corpus (`report_page.py`): rows at or below and below every
+      candidate threshold, the histogram and the rows outside it, the counts of a flag's and a
+      label's values, the rows with a value.
+- [x] Datasets: one tick box per corpus, all ticked on opening, buttons for all and none. Counts,
+      charts and rows are about the selected datasets. One condition stays exact for any choice,
+      in total and per dataset.
+- [x] Interplay: a column's chart shows the rows that the conditions on the other columns keep.
+      Each bar is drawn as all its rows (pale) and, over that, the part the others keep (blue, or
+      grey where the column's own condition cuts it). Exact when no other condition cuts rows;
+      otherwise the bar's exact count times the share of its sampled rows that pass, and the chart
+      says so.
+- [x] A small chart of this kind in every column's box, all redrawn on every change; the box also
+      says how many rows its condition cuts of those the others keep.
+- [x] Rows: cut rows say which conditions cut them; a third choice lists the rows that only the
+      column of the chart cuts; the rows are sorted by the column of the chart unless another is
+      chosen. Rows of datasets that are not selected are not listed.
+- [x] The pointer on a bar: its exact count, what the other conditions keep of it, and rows the bar
+      shows (kept by the others, in a selected dataset).
+- [x] The top of the page says where its rows come from: how many drawn at random, the minimum per
+      dataset, how many more from the extremes.
+- [x] The two panes fill the window below the header whatever its height.
+- [x] Plan §7 and "Left for later" (a filter server, asked about and not decided), `CLAUDE.md`.
+
+Result (2026-12-15, sandbox):
+- 111 tests pass, standalone and under pytest; `test_report_page.py` has 23 (three new: datasets,
+  interplay on made-up rows, bars estimated from hand-made sample weights).
+- Mutation checks: 93 deliberate faults in `report_page.py` and in the page's two scripts. 92 make
+  a test fail. One changes nothing: counting values that are not numbers per corpus gives the same
+  counts, because they sort after every threshold. Of the 77 faults of group S, the 61 whose code
+  did not change are still caught; the other 16 are replaced by faults in the new code.
+- One of my hand-computed expectations was wrong (label counts per corpus) and was corrected; the
+  code was right.
+- A slip found on the real page and fixed: a condition that cuts no row was said to cut "about 0"
+  rows of what the others keep. It now says nothing, and a test checks it.
+- On the real data (counts only, against counts made on all 27,415,580 rows with numpy): 32 MB,
+  31 s; 20 datasets have rows. Opens with 27,161,053 kept, exact. One condition without the
+  largest dataset: 14,758,138 kept, equal to the true count; one condition on a dataset of 226
+  rows: 224, equal. Three conditions: 25,534,691 estimated against 25,511,052 true (margin
+  ±38,407). The estimated part of the bars: with `basic` (chart of the source length, 58 bars) and
+  with three conditions (chart of the target length, 59 bars), every bar of 1,000 rows or more is
+  within 1 % of its true count, the median bar within 0.1 %.
+
+### Done when
+- [x] On made-up rows with hand-computed values: the counts per corpus (numbers, flags, labels,
+      rows without a value); they sum to the counts over all rows.
+- [x] With one corpus selected, the page's kept rows equal those the pipeline's own filter keeps in
+      that corpus; one condition is exact per corpus; a condition that cuts nothing in the selected
+      corpus is not counted as cutting; no corpus selected is said and lists no row.
+- [x] Interplay by hand on the ten made-up rows: the bars of a number, a flag and a label under
+      conditions on other columns; the rows shown for a bar; what each condition cuts of the rows
+      the other keeps; which conditions cut a row.
+- [x] The estimate by hand on hand-made sample weights (two corpora, one fully sampled): a bar
+      with sampled rows, a bar without any, one corpus alone, two cutting conditions.
+- [x] The whole page against stand-ins for its elements: datasets ticked and unticked, the buttons
+      all and none, the small charts' heights, the large chart's two heights per bar, the pointer
+      on a bar, the three kinds of row lists, the note on where the rows come from.
+- [x] A control: with no condition, every small chart's kept part is as tall as its bars.
+- [x] Sandbox, on the real data: the numbers in the result above, against counts on all rows.
+- [ ] Not verifiable in the sandbox (no browser): how the page looks and feels, above all the
+      small charts in the boxes, the row of dataset tick boxes, and whether redrawing while a
+      slider is dragged is smooth with 107,517 rows. The developer opens
+      `data/preprocess_work/wmt25_jpn-zho/report/report.html` and reports what is wrong.
+- [ ] On the cluster (J1.11): `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
+
+## U. The report server: a page per step, answered from all rows (§7)
+
+Asked for on 2026-12-15: a small FastAPI backend that filters all rows, with a plain JavaScript
+page in front of it, run where the reports are looked at; room for the statistics later steps
+will add; each step gets its own page. It replaces the page with a sample inside it (R, S, T): its
+controls, charts and row tables stay, its sampling, weights and estimates are gone, and so is the
+copy of the filter rules in JavaScript.
+
+- [x] `core/report_engine.py`: a step's columns for all rows in memory; conditions applied with
+      the pipeline's `filtering.passes_condition`; rows kept and cut in all and per dataset; per
+      column the rows of every bar and those the other columns' conditions keep, what its
+      condition keeps alone, cuts at each end and cuts after the others; the first rows of a kind
+      sorted by a column, with their text; rows of a bar; quantiles among the rows the other
+      conditions keep; the `keep:` lines.
+- [x] A page per step: the step's columns, those of other steps that its filters use, and one
+      other step's columns on request. The rows of a page are those of a row list: `all`, or the
+      input of the step's filters; any row list that exists can be chosen.
+- [x] `core/report_server.py` (FastAPI, uvicorn): the index of the steps, `/step/<step>`, and what
+      the page asks (`describe`, `evaluate`, `rows`, `bar`, `quantiles`). It answers this machine
+      only unless `--host` is given; no interface description is served; no row goes to its output.
+- [x] `core/report_page.html`: the page asks the server after every change (once the controls have
+      been still for a moment; an answer to an older question is dropped) and draws. A moved
+      control shows at once; the numbers follow.
+- [x] `launch.sh serve <pipeline yaml> [--host <address>] [--port <number>]`: not a job. It says
+      what to install when the environment was made before the server's two packages were added.
+- [x] `launch.sh report` (the job) now writes `statistics.json` and `sections.json` (what each step
+      adds through `report_sections`, shown at the end of its page); `core/report_page.py` and
+      its sampled page are removed. `report.sample_rows` is again the sample rows per group of a
+      step's own section (20).
+- [x] `core/environment.yaml`: fastapi 0.115.14 and uvicorn 0.34.3.
+- [x] `dataset_preprocessing_output/sync.sh` pulls the shard text too (4.4 GB): the pages need it
+      to show rows.
+- [x] Plan §7, §5, §10, "Left for later", R15, the tests list; `CLAUDE.md`.
+
+Result (2026-12-15, sandbox):
+- 117 tests pass, standalone and under pytest: `test_report_engine.py` 18, `test_report_server.py`
+  9, `test_report.py` 8 (two new, for the job). The tests that run the page need `node`, and the
+  server's tests its two packages; each says so when it is skipped.
+- Mutation checks: 139 deliberate faults in the engine, the server, the page and the job. All
+  make a test fail (133 by an assertion, 6 by an error the fault raises inside a test). Three
+  slipped through at first and got new checks: a row without a value whose filler would pass (a
+  whole number, a flag), the cut at one end when another condition cuts a row on the threshold,
+  and which bars are grey under "at least".
+- Three of my hand-computed expectations were wrong and were corrected (rows without a quality
+  score in two lists, the number of grey bars); the code was right each time.
+- A slip found by a test: the server printed its address only when its output was a terminal.
+- On the real data (counts and timings only): the numbers in plan §7. Every count equals the one
+  made with numpy on all rows.
+
+### Done when
+- [x] On the ten made-up rows, by hand: what a page holds (columns, slider stops, bars, datasets,
+      row lists), the configured filters as conditions (relative ones on the page's rows, whole
+      numbers rounded, what is left out), what the other columns show under a condition, datasets,
+      a row list as the page's rows, rows sorted either way with their text, the rows of a bar,
+      quantiles, a label with more than 30 values, the bars of a number against numpy's histogram.
+- [x] Against the pipeline: the rows the engine keeps equal those of the pipeline's own filter for
+      each configured filter, and the page's `keep:` lines pasted into a filter give the same
+      rows, also with rows without a value.
+- [x] Controls: with no condition every bar keeps all its rows; a column's own condition does not
+      change its bars or its quantiles; the same state gives the same rows of a bar every time.
+- [x] The server over HTTP: its answers equal the engine's; an unknown step, column or row list
+      is refused with what is wrong (400), a malformed request too (422); `launch.sh serve`
+      starts it, and it prints no row.
+- [x] The page with node against a running server: it opens with the step's filters set and the
+      sliders in place; a preset is changed; sliders, choices and tick boxes are moved; datasets
+      are ticked; a column is clicked; the pointer is put on a bar and taken off; row lists and
+      another step's columns are chosen; a step without values and a work folder without text.
+- [x] Sandbox, on the real data: counts equal those made on all rows; a change takes 0.02 to
+      0.11 s.
+- [ ] Not verifiable in the sandbox (no browser): how the pages look and feel. The server runs in
+      the sandbox on port 8000; the developer publishes the port and reports what is wrong.
+- [ ] On the cluster (J1.11): `$launch report $pipeline` as a job; `sync.sh`; then
+      `launch.sh serve` on the pulled folder.
+
+## V. The report pages: a standard rows table, and charts that outliers do not squeeze (§7)
+
+The developer's review of the served pages (2026-12-15): the table of the rows that are cut had no
+way to see more rows, and should be a standard web table; length, ratio and the like were
+"seriously warped by extreme outliers": bin the outliers or let the chart follow the data as it
+shrinks, whichever is friendlier. Both are done: the outliers go into a bar at each end, and the
+chart covers the rows the other conditions keep.
+
+- [x] The rows table: a click on a heading sorts by that column, a second turns the order round,
+      "row" is the rows' own order; a pager above and below (first, previous, next, last, a page
+      number to type, 25 / 50 / 100 / 200 rows a page) goes through all rows. A change of a
+      condition, a dataset, the kind of rows or the column of the chart goes back to the first
+      page. The page asks the server for one page at a time (`offset`, `limit`).
+- [x] Engine: a page near the start is found without sorting all rows; further pages sort all
+      once and keep the order for the next pages of the same state.
+- [x] Fine bins per number (about 4,000, of equal width, the 0.01 % most extreme values at each end
+      in a bin below and one above); a chart's bars are whole fine bins over the central 98 % of
+      the rows the other conditions keep, with a bar at each end for the rest.
+- [x] Every bar carries three exact counts: all rows, those the other conditions keep, those all
+      keep. The page draws them pale, grey and blue (it no longer guesses which bars a threshold
+      cuts); the box at the pointer says them.
+- [x] The bars at the ends: labelled with where they start, cut at the height of the tallest bar
+      and carrying their count; the note of the column says what they hold.
+- [x] Sliders over the chart's range (the developer's review, 2026-12-15: outliers warped the sliders
+      too): whole numbers of the range, or round steps about as fine as the fine bins; thresholds
+      that are set are stops too; "any" at each end. Conditions are held as values, not positions.
+- [x] The number in view has wide sliders under its chart, lined up with its bars, tied to those
+      of its box.
+- [x] Plan §7, `CLAUDE.md`.
+- [x] The developer's macOS environment is now in `core/env`. The sandbox tests run in a scratch
+      copy with a Linux environment built from the same `core/environment.yaml`.
+
+Result (2026-12-15, sandbox):
+- 121 tests pass, standalone and under pytest: `test_report_engine.py` 20 (new: the fine bins,
+  the bars of a chart, rows page by page), `test_report_server.py` 11 (new: paging through 60
+  rows in the page; the sliders' stops and the wide sliders).
+- The sliders and the wide sliders were built as a prototype (no tests run in between, at the
+  developer's request) and tested at the end. Building their test showed that decimal stops fell
+  on values like 3.0011; they are now round steps. No fault checks were run on this last part.
+- Mutation checks: 74 deliberate faults in the new code; all make a test fail (72 by an
+  assertion). Ten slipped through at first and got new checks (among them: the bars starting
+  earlier at the end of the fine bins, a bar at an end that is not cut at the top, the box at the
+  pointer asking for one fine bin of a wider bar, a change of a condition that kept the page). Of
+  group U's 139 faults, the 115 whose code is unchanged are still all caught.
+- A slip found by a test: the labels of the end bars were written into the chart unescaped (`<`).
+- Five of my hand-computed expectations were wrong and were corrected; the code was right each time.
+- On the real data (counts only): the numbers in plan §7.
+
+### Done when
+- [x] On made-up numbers, by hand: the fine bins (edges, the bin of a value on an edge, values that
+      are not numbers, numpy's histogram on the same edges, whole numbers with a wide range); the
+      bars of a chart (the central 98 %, the bars at the ends and their counts, every row in one
+      bar, the zoom when the others keep fewer rows, no end bar when it would be empty, equal widths
+      at the end of the fine bins).
+- [x] On the ten made-up rows: three counts per bar under conditions on the column and on others;
+      the chart of a row list and of one dataset; the rows of a bar of several fine bins.
+- [x] Pages of rows: every page in order equals the whole list cut in pages, with and without
+      sorting all rows; from the last without a column; never more than a page.
+- [x] The page with node against a server: headings sort and turn the order round, "row", paging
+      by button, by number (past the last: the last), by page size, back to the first page on a
+      heading or a column; the bars' three heights; an end bar cut at the top with its count and
+      label; the axis without labels that collide with those of the end bars.
+- [x] Sandbox, on the real data: the charts' ranges and end bars, a page 100,000 rows in, the
+      timings in plan §7.
+- [ ] Not verifiable in the sandbox (no browser): how the table and the charts look. The developer
+      opens the pages and reports what is wrong.
+
+## W. A filter condition on the dataset (plan "Left for later")
+
+Asked about on 2026-12-15: can the pipeline's filters filter by dataset? Not yet: a filter's `keep:`
+conditions name step columns only, and the page's dataset tick boxes change what is looked at,
+not the `keep:` lines. Option 1 of the answer was chosen for the todo: drop or keep whole datasets.
+
+- [ ] `core/filtering.py`: a condition may name `corpus` (no step prefix) with `in` or `not_in` and
+      a list of corpus names; the default filter reads it from the table's corpus column. A row
+      always has a corpus, so `missing` does not apply to it.
+- [ ] `core/config.py`: a corpus condition is checked at load time: `in` or `not_in` only, and every
+      name is a corpus of the pipeline's `files` (a typo is an error, not an empty filter).
+- [ ] `filter.yaml` records the condition like any other; `status` compares it like any other.
+- [ ] The report page: when some datasets are not ticked, the `keep:` lines gain
+      `{column: corpus, in: [...]}` (or `not_in`, whichever lists fewer names); a configured
+      filter's corpus condition ticks the datasets when the page opens on it.
+- [ ] README of the step and plan §4 ("filters"): the corpus condition, with php and the title
+      corpora as the example.
+
+### Done when
+- [ ] On made-up rows in two corpora: `in` and `not_in` keep exactly the rows of the named corpora,
+      alone and with a condition on a column; an unknown corpus name fails at load time with its
+      name in the message.
+- [ ] The page's `keep:` lines for a selection of datasets, pasted into a filter, keep the rows
+      the page counts; a configured corpus condition opens with the same datasets ticked.
+- [ ] Cluster (J2 or later): a filter that drops php and the title corpora on the real data;
+      its counts per corpus equal those of the report page.

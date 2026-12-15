@@ -103,7 +103,7 @@ def test_pending_units_for_an_input():
     pipeline = made_up_scored_pipeline(rows_with_quality=SHARD_ZERO + [(1, 5), (2, 3)])
     assert units_of(pipeline, "quality", ["all"]) == [(0, DONE, 4, 0), (1, DONE, 4, 3), (2, DONE, 2, 1)]
     # Of the five rows of lengths/short, only (2,1) in shard 1 has no value.
-    filtering.run_filter(pipeline, "lengths", "short", write_report=False)
+    filtering.run_filter(pipeline, "lengths", "short")
     assert units_of(pipeline, "quality", ["lengths/short"]) == [(0, DONE, 2, 0), (1, DONE, 2, 1), (2, DONE, 1, 0)]
     # Several row lists: the rows in every one of them.
     assert units_of(pipeline, "quality", ["all", "lengths/short"]) == units_of(pipeline, "quality", ["lengths/short"])
@@ -211,8 +211,13 @@ def test_dry_run_sbatch_command(environments):
         "--job-name=filter-short",
     ]
     assert launch.job_arguments == [environments, "filtering", cpu_step.path, "lengths", "short"]
-    launch = runner.launch_report(cpu_step, "lengths", Flags(dry_run=True), rows=["all"])
-    assert launch.job_arguments[1:] == ["report", cpu_step.path, "lengths", "--rows", "all"]
+    # The report job of the pipeline: a single job, on all rows or on a row list.
+    launch = runner.launch_report(cpu_step, Flags(dry_run=True))
+    assert launch.mode == runner.SINGLE and launch.job_arguments == [environments, "report", cpu_step.path]
+    assert "--job-name=report" in launch.sbatch_arguments and launch.sbatch_arguments[-1].startswith(f"--output={cpu_step.work_folder}/logs/report-")
+    launch = runner.launch_report(cpu_step, Flags(dry_run=True), rows=["all"])
+    assert launch.job_arguments[1:] == ["report", cpu_step.path, "--rows", "all"]
+    expect_error(RunnerError, lambda: runner.launch_report(cpu_step, Flags(dry_run=True), rows=["lengths/short"]), "does not exist yet")
 
 
 @with_cpu_environment()
@@ -323,7 +328,7 @@ def test_worker_computes_only_rows_without_a_value(_environments):
 @with_cpu_environment()
 def test_larger_input_computes_only_the_new_rows(_environments):
     pipeline = made_up_scored_pipeline(rows_with_quality=[])
-    filtering.run_filter(pipeline, "lengths", "short", write_report=False)
+    filtering.run_filter(pipeline, "lengths", "short")
     step = load_step(pipeline.step("quality"), pipeline)
     short = [(1, 1), (1, 2), (1, 5), (2, 1), (2, 3)]
 
@@ -518,7 +523,7 @@ def test_status_counts_shards_rows_and_speed():
     assert quality.rows_asked is None and "lengths/short" in quality.input_problem and quality.rows_with_value == 5
     assert "the input is not known yet" in runner.format_status(runner.pipeline_status(waiting))
     # Once that filter ran: of its five rows, (1,1) (1,2) (1,5) have a value; (2,1) and (2,3) do not.
-    filtering.run_filter(waiting, "lengths", "short", write_report=False)
+    filtering.run_filter(waiting, "lengths", "short")
     quality = runner.pipeline_status(waiting).steps[1]
     assert (quality.rows_computed, quality.rows_asked, quality.rows_with_value) == (3, 5, 5)
     assert (quality.shards_done, quality.shards_pending) == (1, 2)
@@ -537,8 +542,8 @@ def test_status_of_filters_and_raw_files():
         }
 
     assert filter_states(pipeline) == {"lengths/short": ("not run", None, None), "quality/upper": ("not run", None, None)}
-    filtering.run_filter(pipeline, "lengths", "short", write_report=False)
-    filtering.run_filter(pipeline, "quality", "upper", write_report=False)
+    filtering.run_filter(pipeline, "lengths", "short")
+    filtering.run_filter(pipeline, "quality", "upper")
     # lengths/short keeps the rows with scores 1, 2, 5, 7, 9; of those, 5, 7 and 9 are at least 3.
     assert filter_states(pipeline) == {"lengths/short": ("up to date", 10, 5), "quality/upper": ("up to date", 5, 3)}
 
@@ -548,10 +553,10 @@ def test_status_of_filters_and_raw_files():
     assert states["lengths/short"][0] == "out of date" and states["quality/upper"][0] == "up to date"
     assert "its parameters in the pipeline yaml changed" in runner.format_status(runner.pipeline_status(tighter))
     # ... and once it is, the filter that reads its row list is out of date instead.
-    filtering.run_filter(tighter, "lengths", "short", write_report=False)
+    filtering.run_filter(tighter, "lengths", "short")
     assert filter_states(tighter) == {"lengths/short": ("up to date", 10, 4), "quality/upper": ("out of date", 5, 3)}
     assert "its input 'lengths/short' changed after it ran" in runner.format_status(runner.pipeline_status(tighter))
-    filtering.run_filter(tighter, "quality", "upper", write_report=False)
+    filtering.run_filter(tighter, "quality", "upper")
     assert filter_states(tighter)["quality/upper"] == ("up to date", 4, 3)  # lengths 3, 2, 4, 1 have the scores 2, 5, 7, 9 -> 5, 7 and 9
 
     # The input named in the yaml changes, or the checkpoint of the step whose column the filter read.

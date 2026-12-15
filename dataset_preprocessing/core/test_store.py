@@ -56,10 +56,9 @@ def test_layout_matches_the_plan():
     assert work_folder.columns("quality", 3) == root + "steps/quality/columns/shard-00003.parquet"
     assert work_folder.marker("quality", 3) == root + "steps/quality/columns/shard-00003.done.json"
     assert work_folder.logs_dir("quality") == root + "steps/quality/logs"
-    assert work_folder.report_dir("quality") == root + "steps/quality/report"
+    assert work_folder.report_dir == root + "report"
     assert work_folder.filter_row_list("quality", "upper_half") == root + "steps/quality/filters/upper_half/kept.parquet"
     assert work_folder.filter_yaml("quality", "upper_half") == root + "steps/quality/filters/upper_half/filter.yaml"
-    assert work_folder.filter_report_dir("quality", "upper_half") == root + "steps/quality/filters/upper_half/report"
     assert work_folder.subset_dir("top") == root + "subsets/top"
     assert work_folder.subset_row_list("top") == root + "subsets/top/kept.parquet"
 

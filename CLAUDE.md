@@ -202,6 +202,72 @@ Keep these the same data-confidentiality rules as everywhere else — summaries 
 aggregate metrics and config (hyperparameters, data *paths*, instruction string), never dataset
 content or model hypotheses.
 
+## Dataset preprocessing reports
+
+The report of a pipeline has two parts. `bash dataset_preprocessing/launch.sh report <pipeline yaml>`
+is a job on the cluster: it writes `<work folder>/report/statistics.json` (numbers only) and
+`sections.json` (what each step adds through `report_sections`). `launch.sh serve <pipeline yaml>`
+runs where the reports are looked at, on the pulled work folder: a FastAPI server
+(`core/report_server.py`) with **one page per step** (`core/report_page.html`), answered from all
+rows by `core/report_engine.py`. The pages are read by someone choosing thresholds who has not read
+the code. They, and every section a step adds, meet these expectations:
+
+- **A page per step, to read and to try filters.** Controls for every column of the step (sliders,
+  choices), the numbers and a chart of the column that is clicked, the rows a setting cuts, and the
+  settings as `keep:` lines. A step's page holds its own columns, those its filters use, and one
+  other step's on request; its rows are those of a row list.
+- **A new step or column needs no page code.** The page is built from the columns a step declares
+  (`Column`: type and description). Statistics that are specific to a step go into its
+  `report_sections`, which the report job runs once and the step's page shows. Do not add
+  step-specific code to the page, the engine or the server.
+- **Every number is counted on all rows.** Nothing is sampled or estimated in the pages (a page with
+  a sample inside it was built and replaced on 2026-12-15). The engine applies conditions with the
+  pipeline's own `filtering.passes_condition`; do not write the filter rules a second time.
+- **It opens with the step's configured filters set and every dataset selected**: what the page
+  cannot show of a filter is said next to the list. Datasets (corpora) are tick boxes; counts,
+  charts and rows are about the selected ones.
+- **The conditions act on each other.** A column's chart shows the rows that the conditions on the
+  other columns keep, every column has a small chart of that kind in its box, and all of them and
+  the listed rows are redrawn on every change. A new control or view must follow this: it shows
+  what the other conditions and the selected datasets leave, not the whole data.
+- **Charts are interactive**: a bar under the pointer shows its range, its count, what the other
+  conditions keep of it and a few rows of the data from it. They are drawn by the page's own code:
+  no chart library, nothing loaded from outside.
+- **A change answers fast.** What does not depend on the conditions is counted once per row list;
+  a change only looks at the rows that are cut (0.02 to 0.11 s on 27.4 million rows). Keep it so:
+  measure a new request on the full data before it goes into the page.
+- **No help text in the page.** Tables, charts and rows, with headings and labels that say what
+  they are. No paragraphs that teach how to read a quantile or a histogram (tried and removed on
+  2026-12-15). One sentence says what a column is (its `Column.description`, so every column has
+  one) and how many rows have a value.
+- **Labels carry the meaning instead.** Quantiles are one table line whose headings name each
+  point: smallest, 1 %, ..., median, ..., largest, mean. Never a heading like "quantile 0.9".
+- **Every chart names both axes, with what is counted or measured.** Numbers are written out with
+  thousands separators (4,000,000), never as an offset or in scientific notation. In a chart that
+  is a picture (a step's section), every bar carries its number and a legend never covers a bar.
+- **Outliers never squeeze a slider either.** A number's sliders run over the range its chart shows
+  (whole numbers, or round steps), with "any" at each end; the number in view has wide sliders
+  under its chart, lined up with its bars.
+- **Outliers never squeeze a chart.** A number's chart covers the central 98 % of the rows the
+  other conditions keep, and zooms when they keep a narrower range; a bar at each end holds the
+  rest, says where it starts (`< 2.5`) and its count, and is cut at the height of the tallest bar.
+  Every bar has the same width, and for whole numbers the same count of values, so no bar is
+  taller only because of where its edges fall.
+- **The row tables are standard tables.** A click on a heading sorts, a second turns the order
+  round; a pager goes through all rows. Source and target share all the width that is left;
+  value columns are narrow, with headings that wrap.
+- **Confidentiality.** The pages show any row of the data. The server answers the machine it runs
+  on only (unless `--host` is given), has no login, loads nothing from outside and prints no row.
+  The work folder and its pulled copy (`dataset_preprocessing_output/`) stay out of version control
+  and off W&B.
+- **Tests.** `core/test_report_engine.py` checks the engine against hand-computed values on made-up
+  rows and against the pipeline's filter; `core/test_report_server.py` asks the server over HTTP
+  and runs the page's script with node against it, with stand-ins for the browser's elements
+  (controls moved, datasets ticked, a column clicked, the pointer on a bar). A change to the
+  engine, the server or the page goes through those tests.
+- **Check it.** After changing a chart picture, render it and look at it: a test cannot see a
+  cut-off label. The sandbox has no browser, so say so when the pages themselves were not looked at.
+
 ## Suspected bugs: quick tests before conclusions
 
 A problem found by reading code, configs or model files is **suspected** until a run shows it. Before a

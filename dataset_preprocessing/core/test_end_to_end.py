@@ -16,6 +16,7 @@ environment (it also runs under pytest):
 """
 
 import glob
+import json
 import math
 import os
 import shlex
@@ -24,9 +25,11 @@ import subprocess
 import sys
 import tempfile
 
+import numpy as np
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from dataset_preprocessing.core import config, rows, runner, store  # noqa: E402
+from dataset_preprocessing.core import config, report_engine, rows, runner, store  # noqa: E402
 from dataset_preprocessing.core.step import load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     MADE_UP_CORPORA,
@@ -181,15 +184,51 @@ def test_ingest_compute_report_filter_status():
     assert sorted(shard for share in plan["tasks"] for shard in share) == [0, 1, 2, 3, 4] and len(plan["tasks"]) == 2
     assert len(glob.glob(os.path.join(work_folder.logs_dir("quality"), "compute-*-task?.log"))) == 2
 
-    # report, then the filter with its own report.
-    launch("report", yaml_path, "quality")
-    assert os.path.isfile(os.path.join(work_folder.report_dir("quality"), "report.html"))
+    # filter: the row list of a configured filter, and nothing else.
     printed = launch("filter", yaml_path, "quality", "upper_half").stdout
     kept = rows.read_row_list(work_folder.filter_row_list("quality", "upper_half"))
     file_id, line = rows.split_row_keys(kept)
     assert sorted(zip(file_id.tolist(), line.tolist())) == upper_half(ALL_ROWS)
     assert len(upper_half(ALL_ROWS)) == 12 and "kept: 12" in printed  # 23 rows: the 11 lowest are dropped
-    assert os.path.isfile(os.path.join(work_folder.filter_report_dir("quality", "upper_half"), "report.html"))
+    assert sorted(os.listdir(work_folder.filter_dir("quality", "upper_half"))) == ["filter.yaml", "kept.parquet"]
+
+    # report: the numbers of the pipeline's report, as a single job; on all rows, then on a row list.
+    def statistics_of_the_report():
+        with open(os.path.join(work_folder.report_dir, "statistics.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    command = shlex.split(launch("report", yaml_path, "--rows", "quality/upper_half", DRYRUN=1).stdout)
+    assert command[8] == "--job-name=report" and command[10] == JOB and command[12:] == ["report", yaml_path, "--rows", "quality/upper_half"]
+    assert not os.path.exists(work_folder.report_dir)
+    printed = launch("report", yaml_path).stdout
+    assert "statistics.json and sections.json" in printed and "launch.sh serve" in printed
+    assert sorted(os.listdir(work_folder.report_dir)) == ["sections.json", "statistics.json"]
+    statistics = statistics_of_the_report()
+    assert (statistics["rows"], statistics["input"]) == ({"input": 23}, ["all"])
+    # The page of the step starts from the configured filter, at the threshold the real filter resolved to.
+    with open(work_folder.filter_yaml("quality", "upper_half"), encoding="utf-8") as handle:
+        resolved = yaml.safe_load(handle)["resolved"][0]["resolved"]
+    page = report_engine.StepPage(pipeline, "quality")
+    described = page.describe()
+    assert (described["rows"], described["rows_in"], described["row_lists"]) == ("all", 23, ["all", "quality/upper_half"])
+    (preset,) = described["presets"]
+    assert preset["name"] == "quality/upper_half" and resolved["operator"] == "at_least"
+    (condition,) = preset["conditions"]
+    # the same number, written with the fewest digits that give it back exactly
+    assert condition["column"] == "quality.score" and np.float32(condition["at_least"]) == np.float32(resolved["value"])
+    # That threshold, written into a filter as the page prints it, keeps the same rows as the relative filter.
+    fixed = reload_with(pipeline, lambda raw: step_entry(raw, "quality")["filters"].update(
+        fixed={"input": "all", "keep": [{"column": "score", "at_least": condition["at_least"]}]}))
+    launch("filter", fixed.path, "quality", "fixed")
+    assert np.array_equal(rows.read_row_list(work_folder.filter_row_list("quality", "fixed")), kept)
+    # The page keeps the rows the filter kept, and listed as a row list they are the page's rows.
+    assert np.array_equal(page.kept_keys(conditions=preset["conditions"]), kept)
+    assert page.describe("quality/upper_half")["rows_in"] == 12
+    launch("report", yaml_path, "--rows", "quality/upper_half")
+    statistics = statistics_of_the_report()
+    assert (statistics["rows"], statistics["input"]) == ({"input": 12}, ["quality/upper_half"])
+    assert "names no row list" in launch("report", yaml_path, "--rows", "second/no_such_filter", expect=1).stderr
+    launch("report", yaml_path, "quality", expect=2)  # a report is of the pipeline, not of a step
 
     # status: the counts of what was just done.
     status = launch("status", yaml_path).stdout
@@ -373,7 +412,7 @@ def test_sample_has_its_own_work_folder():
     printed = launch("ingest", yaml_path, SAMPLE=1).stdout
     assert "made_up_end_to_end_sample" in printed and "rows: 12" in printed  # half of 14 and of 9, rounded up: 7 + 5
     launch("compute", yaml_path, "quality", SAMPLE=1, LOCAL_WORKERS=2)
-    launch("report", yaml_path, "quality", SAMPLE=1)
+    launch("report", yaml_path, SAMPLE=1)
     launch("filter", yaml_path, "quality", "upper_half", SAMPLE=1)
     assert not os.path.exists(pipeline.work_folder)  # the full pipeline's folder was never touched
 
@@ -383,7 +422,6 @@ def test_sample_has_its_own_work_folder():
     (plan,) = plans(sample, "quality")
     assert plan["sample"] is True and plan["pipeline"] == "made_up_end_to_end_sample"
     sample_folder = store.WorkFolder(sample.work_folder)
-    assert os.path.isfile(os.path.join(sample_folder.filter_report_dir("quality", "upper_half"), "report.html"))
     assert rows.read_row_list(sample_folder.filter_row_list("quality", "upper_half")).size == 6  # 12 rows: the 6 lowest are dropped
     status = launch("status", yaml_path, SAMPLE=1).stdout
     assert "Pipeline 'made_up_end_to_end_sample'" in status and "12 of 12 input rows have a value" in status
@@ -397,9 +435,9 @@ def test_sample_has_its_own_work_folder():
 
     filter_folder = sample_folder.filter_dir("quality", "upper_half")
     shutil.rmtree(filter_folder)
-    shutil.rmtree(sample_folder.report_dir("quality"))
+    shutil.rmtree(sample_folder.report_dir)
     assert filtering.main([yaml_path, "quality", "upper_half", "--sample"]) == 0 and os.path.isdir(filter_folder)
-    assert report.main([yaml_path, "quality", "--sample"]) == 0 and os.path.isdir(sample_folder.report_dir("quality"))
+    assert report.main([yaml_path, "--sample"]) == 0 and os.path.isfile(os.path.join(sample_folder.report_dir, "statistics.json"))
     assert ingest.main([yaml_path, "--sample"]) == 1  # the sample is ingested already; the full pipeline is not
     assert not os.path.exists(pipeline.work_folder)
 

@@ -16,3 +16,6 @@ dependencies:
       - matplotlib==3.11.2
       # GlotLID's model card recommends fasttext-turbo: a drop-in `fasttext` with prebuilt wheels.
       - fasttext-turbo==0.1.1
+      # The report server (launch.sh serve): only needed where the reports are looked at.
+      - fastapi==0.115.14
+      - uvicorn==0.34.3

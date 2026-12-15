@@ -521,7 +521,7 @@ def launch_ingest(pipeline: PipelineConfig, flags: Flags, steps_dir: str = DEFAU
 
 
 def launch_filter(pipeline: PipelineConfig, step_name: str, filter_name: str, flags: Flags, steps_dir: str = DEFAULT_STEPS_DIR) -> Launch:
-    """Plan ``filter <step> <filter name>``: pass 2, which writes the row list and its report."""
+    """Plan ``filter <step> <filter name>``: pass 2, which writes the row list."""
     filter_config = pipeline.filter(step_name, filter_name)
     work_folder = require_ingest(pipeline)
     check_row_lists_exist(filter_config.input, work_folder, f"filter {step_name}/{filter_name}")
@@ -531,19 +531,16 @@ def launch_filter(pipeline: PipelineConfig, step_name: str, filter_name: str, fl
     )
 
 
-def launch_report(
-    pipeline: PipelineConfig, step_name: str, flags: Flags, rows: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STEPS_DIR
-) -> Launch:
-    """Plan ``report <step>``: the step's report on its columns, without a filter."""
-    step = pipeline.step(step_name)
-    names = step.input if rows is None else tuple(rows)
+def launch_report(pipeline: PipelineConfig, flags: Flags, rows: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STEPS_DIR) -> Launch:
+    """Plan ``report``: the numbers and the steps' own sections of the pipeline's report, on the rows of a row list (default: all)."""
+    names = (ALL_ROWS,) if rows is None else tuple(rows)
     for name in names:
-        check_row_list_name(name, pipeline.steps, "--rows" if rows is not None else f"steps[{step_name}].input")
+        check_row_list_name(name, pipeline.steps, "--rows")
     work_folder = require_ingest(pipeline)
-    check_row_lists_exist(names, work_folder, f"report {step_name}")
-    say(f"report of step '{step_name}' of pipeline '{pipeline.name}' on the rows: {', '.join(names)}")
-    arguments = [step_name] + (["--rows", ",".join(rows)] if rows is not None else [])
-    return _single_job(pipeline, work_folder.logs_dir(step_name), "report", "report", arguments, flags, steps_dir)
+    check_row_lists_exist(names, work_folder, "report")
+    say(f"report of pipeline '{pipeline.name}' on the rows: {', '.join(names)}")
+    arguments = ["--rows", ",".join(rows)] if rows is not None else []
+    return _single_job(pipeline, work_folder.pipeline_logs_dir, "report", "report", arguments, flags, steps_dir)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -767,8 +764,9 @@ USAGE = """usage: bash dataset_preprocessing/launch.sh <command> <pipeline yaml>
   ingest  <yaml>                                                     copy the raw files into shards (once)
   compute <yaml> <step> [--rows <row list>[,...]] [--gres gpu:<type>:1] [--rerun-stale]
                                                                      pass 1 of one step, for the input rows without a value
-  report  <yaml> <step> [--rows <row list>[,...]]                    the step's report on its columns
-  filter  <yaml> <step> <filter name>                                pass 2: the row list and its report
+  filter  <yaml> <step> <filter name>                                pass 2: the row list of a configured filter
+  report  <yaml> [--rows <row list>[,...]]                           statistics.json and what each step adds to its report page
+  serve   <yaml> [--host <address>] [--port <number>]                the report pages, one per step, served here (not a job)
   subset  <yaml> <subset yaml>                                       training files from row lists
   status  <yaml>                                                     what is done, stale, failed and pending
 environment flags: SAMPLE=1  DRYRUN=1  LIMIT_SHARDS=<n>  LOCAL=1  LOCAL_WORKERS=<n>"""
@@ -780,7 +778,7 @@ def _parser() -> argparse.ArgumentParser:
     for name in COMMANDS:
         command = commands.add_parser(name, usage=USAGE, add_help=False)
         command.add_argument("pipeline_yaml")
-        if name in ("compute", "report", "filter"):
+        if name in ("compute", "filter"):
             command.add_argument("step")
         if name in ("compute", "report"):
             command.add_argument("--rows", default=None)
@@ -811,7 +809,7 @@ def main(arguments: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STE
         elif options.command == "filter":
             launch = launch_filter(pipeline, options.step, options.filter_name, flags, steps_dir)
         elif options.command == "report":
-            launch = launch_report(pipeline, options.step, flags, rows, steps_dir)
+            launch = launch_report(pipeline, flags, rows, steps_dir)
         else:
             raise RunnerError("subset is not built yet (features/17_dataset_preprocessing/todo.md, group I).")
     except (ConfigError, RunnerError, StoreError, ingest.IngestError, rows_module.RowListError) as error:

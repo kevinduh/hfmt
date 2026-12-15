@@ -11,11 +11,10 @@ Everything a pipeline writes goes under ``$HFMT_PREPROCESS_WORK_DIR/<pipeline na
     steps/<step>/columns/shard-00000.done.json      rows with a value, seconds, host, job id, fingerprint
     steps/<step>/columns/shard-00000.failed.json    the error of the last attempt, if it failed
     steps/<step>/logs/                              per launch: the plan (compute-<launch>.json) and the logs
-    steps/<step>/report/                            report on the columns, without a filter
     steps/<step>/filters/<filter>/kept.parquet      pass 2: the row list (file_id, line)
     steps/<step>/filters/<filter>/filter.yaml       input, parameters, resolved thresholds, counts
-    steps/<step>/filters/<filter>/report/
-    subsets/<subset>/                               training files, kept.parquet, report/
+    report/statistics.json  sections.json  figures/  the numbers of every column, and what the steps add to their report pages
+    subsets/<subset>/                               training files, kept.parquet
 
 **Columns are computed once.** A step's file for a shard holds the rows that have a value, with
 their ``file_id`` and ``line``, in the shard's row order. It may hold only some of the shard's rows:
@@ -167,8 +166,10 @@ class WorkFolder:
         """Logs of jobs that belong to no step (the ingest)."""
         return os.path.join(self.root, "logs")
 
-    def report_dir(self, step: str) -> str:
-        return os.path.join(self.step_dir(step), "report")
+    @property
+    def report_dir(self) -> str:
+        """The report page of the pipeline and its numbers."""
+        return os.path.join(self.root, "report")
 
     def filter_dir(self, step: str, filter_name: str) -> str:
         return os.path.join(self.step_dir(step), "filters", filter_name)
@@ -178,9 +179,6 @@ class WorkFolder:
 
     def filter_yaml(self, step: str, filter_name: str) -> str:
         return os.path.join(self.filter_dir(step, filter_name), "filter.yaml")
-
-    def filter_report_dir(self, step: str, filter_name: str) -> str:
-        return os.path.join(self.filter_dir(step, filter_name), "report")
 
     def subset_dir(self, subset: str) -> str:
         return os.path.join(self.root, "subsets", subset)

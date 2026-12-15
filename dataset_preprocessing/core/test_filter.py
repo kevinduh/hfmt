@@ -27,8 +27,8 @@ def kept_scores(conditions, missing="stop", input="all", **setup):
     filters = {"under_test": {"input": input, "keep": conditions, "missing": missing}}
     pipeline = made_up_scored_pipeline(filters, **setup)
     if input != "all":
-        filtering.run_filter(pipeline, "lengths", "short", write_report=False)  # the row list the input names
-    summary = filtering.run_filter(pipeline, "quality", "under_test", write_report=False)
+        filtering.run_filter(pipeline, "lengths", "short")  # the row list the input names
+    summary = filtering.run_filter(pipeline, "quality", "under_test")
     kept = rows.read_row_list(summary.row_list_path)
     assert summary.rows_kept == kept.size
     table = store.load_table(pipeline, ["lengths.score"], rows=kept)  # 'lengths' holds the known score of every row
@@ -92,7 +92,7 @@ def test_a_column_of_another_step():
     pipeline = made_up_scored_pipeline(filters)
     step = load_step(pipeline.step("quality"), pipeline)
     assert step.filter_columns(pipeline.filter("quality", "under_test")) == ["lengths.source_characters", "quality.score"]
-    summary = filtering.run_filter(pipeline, "quality", "under_test", write_report=False)
+    summary = filtering.run_filter(pipeline, "quality", "under_test")
     kept = rows.read_row_list(summary.row_list_path)
     assert kept.tolist() == rows.row_keys([1, 2, 2], [5, 1, 3]).tolist()  # lengths 2, 4, 1 with scores 5, 7, 9
 
@@ -115,7 +115,7 @@ def test_a_missing_value_stops_the_filter_or_drops_the_row():
     # the counts are recorded
     filters = {"under_test": {"input": "all", "keep": condition, "missing": "drop"}}
     pipeline = made_up_scored_pipeline(filters, rows_with_quality=scored)
-    summary = filtering.run_filter(pipeline, "quality", "under_test", write_report=False)
+    summary = filtering.run_filter(pipeline, "quality", "under_test")
     assert (summary.rows_in, summary.rows_without_value, summary.rows_kept) == (10, 2, 8)
 
 
@@ -151,7 +151,7 @@ def test_run_filter_writes_the_row_list_and_the_record():
     expect_error(rows.RowListError, lambda: filtering.run_filter(pipeline, "quality", "upper"), "lengths/short", "has not been run")
     assert filtering.read_filter_record(work_folder, "quality", "upper") is None
 
-    short = filtering.run_filter(pipeline, "lengths", "short", write_report=False)
+    short = filtering.run_filter(pipeline, "lengths", "short")
     assert short.rows_kept == 5  # source lengths at most 5: 5, 3, 2, 4, 1 -> scores 1, 2, 5, 7, 9
     summary = filtering.run_filter(pipeline, "quality", "upper")
     # the input is the rows in both lists: scores 1, 2, 5, 7, 9. Dropping the bottom 0.4 of 5 rows drops 2:
@@ -173,7 +173,7 @@ def test_run_filter_writes_the_row_list_and_the_record():
     assert record["resolved"][1] == {"column": "quality.longer_side", "operator": "in", "value": ["source", "target"], "rows_passing": 4}
     assert record["counts"] == {"input": 5, "without_value": 0, "kept": 2, "dropped": 3}
     assert record["kept_digest"] == filtering.row_list_digest(kept)
-    assert os.path.isfile(os.path.join(work_folder.filter_report_dir("quality", "upper"), "report.html"))
+    assert sorted(os.listdir(work_folder.filter_dir("quality", "upper"))) == ["filter.yaml", "kept.parquet"]  # a filter writes no page
 
     # running it again gives the same row list
     again = filtering.run_filter(pipeline, "quality", "upper")
@@ -182,7 +182,7 @@ def test_run_filter_writes_the_row_list_and_the_record():
     assert filtering.read_filter_record(work_folder, "quality", "upper")["kept_digest"] == record["kept_digest"]
 
     # a filter's output is a row list like any other: the next filter takes it as input
-    after = filtering.run_filter(pipeline, "quality", "after_upper", write_report=False)
+    after = filtering.run_filter(pipeline, "quality", "after_upper")
     assert (after.rows_in, after.rows_kept) == (2, 1)  # scores 5 and 9; at most 8 keeps the 5
     expect_error(Exception, lambda: filtering.run_filter(pipeline, "quality", "absent"), "no filter 'absent'")
 

@@ -418,45 +418,93 @@ tables): every comparison is a column, so the report page has a control for it.
 - [x] Removed with the first version: the own filter and its settings, `FilterOutcome.details`,
       `Step.check_filter`, and the page for a step without a column to chart.
 
+Result (2026-12-16, sandbox, written with groups H to O):
+- `steps/deduplicate/test_step.py`: 9 tests on 8 made-up pairs in three shards; all pass. 11
+  deliberate faults in a scratch copy of the step each make a test fail.
+- Two tests had gone stale when `length_statistics/basic` got `deduplicate/exact_pair` as its
+  input (commit `2d8610b`): `steps/length_statistics/test_step.py` and one test of
+  `core/test_report_server.py` read the step's entry from the real yaml, whose filter input no
+  longer exists in a one-step test pipeline. Both now use `testing_support.real_step_entry`, which
+  sets the inputs to `all`.
+
 ### Done when
-- [ ] `test_step.py`: the three text levels on made-up lines; the hashes of fixed made-up lines
+- [x] `test_step.py`: the three text levels on made-up lines; the hashes of fixed made-up lines
       equal values written in the test (so they are the same on every machine); the counts of
       made-up rows spread over several shards, for every comparison, against values worked out by
       hand; held-out matches on either side and at each level; a missing held-out file stops the
       launch; `exact_pair` keeps the hand-picked rows.
-- [ ] The existing tests still pass (`core/test_*.py`), not run since this group began.
+- [x] The existing tests still pass (`core/test_*.py`): all 19 test files, 2026-12-16.
 - [ ] Not verifiable in the sandbox, checked in J2: on all rows `pair_exact_earlier_copies` is above
       0 for 687,539 rows (the first version's filter, sandbox, 2026-12-15; the plan's earlier
       687,540 is one more, unexplained), and the held-out flags against the real files.
 
 ## H. `language_id` (§4, R4, R17, evidence 3.3 and A2 to A4)
 
-- [ ] GlotLID v4 `model.bin` from `cis-lmu/glotlid`, loaded with `fasttext-turbo`, full label set.
-      The download location is a setting, so the cluster jobs do not each download it.
-- [ ] Copy OpenCC's `TSCharacters.txt` and `STCharacters.txt` into the step directory with the
-      Apache 2.0 notice, and build from them the two sets: characters that are only Traditional
-      and characters that are only Simplified.
-- [ ] Columns per side (`source_`, `target_`): `label`, `label_probability`, `kana_characters`,
+- [x] GlotLID v4 from `cis-lmu/glotlid`, loaded with `fasttext-turbo`, full label set. The file is
+      `model_v4.bin` at a fixed revision (the same bytes as `model.bin` on 2026-12-15, under a name
+      that stays). It is downloaded once into `<work_dir>/models/` by the first task that needs
+      it; tasks that start together wait for that one. No new setting: the place follows from
+      `work_dir` (decided while building, see "Decided while building" below).
+- [x] Copy OpenCC's `TSCharacters.txt` and `STCharacters.txt` into the step directory with the
+      Apache 2.0 notice (`steps/language_id/opencc/`), and build from them the two sets: 3,197
+      characters that are only Traditional and 3,804 that are only Simplified.
+- [x] Columns per side (`source_`, `target_`): `label`, `label_probability`, `kana_characters`,
       `han_characters`.
-- [ ] Target script columns: `target_traditional_only_characters`,
+- [x] Target script columns: `target_traditional_only_characters`,
       `target_simplified_only_characters`, `target_script` (`traditional` when the first count is
       larger, `simplified` when the second is, `undetermined` when equal).
-- [ ] The `include_traditional` filter setting: `false` drops rows whose `target_script` is
-      `traditional`; undetermined rows are kept either way.
-- [ ] Pipeline yaml entry with the filter `jpn_cmn`: `source_label` equals `jpn_Jpan`,
-      `target_label` equals `cmn_Hani`, `target_kana_characters` equals 0, `include_traditional:
-      false`.
-- [ ] Report additions: label shares per corpus for each side; rows where the label and the
-      character counts disagree; the probability distributions by line length; per corpus the rows
-      the filter removes, the rows `include_traditional: false` removes, and the source rows
-      without kana.
-- [ ] `README.md`: the columns, the filter, the stricter conditions that need no code (kana
+- [x] The `include_traditional` filter setting: `false` drops rows whose `target_script` is
+      `traditional`; undetermined rows are kept either way. It is applied as a condition
+      (`Step.filter_conditions`, new in the core), so the page shows it as ticked boxes.
+- [x] Pipeline yaml entry with the filter `jpn_cmn`: `source_label` equals `jpn_Jpan`,
+      `target_label` equals `cmn_Hani`, `target_kana_characters` at most 0, `include_traditional:
+      false`; its input is `length_statistics/basic`.
+- [x] Report additions: the three most frequent labels per dataset for each side; per dataset
+      the rows where the label and the character counts disagree; per length band the lines with
+      the expected label and the probability;
+      per dataset the rows with a Traditional target (what `include_traditional: false` removes),
+      the sources without kana and the targets with kana. What the filter removes per dataset is
+      on the page itself.
+- [x] `README.md`: the columns, the filter, the stricter conditions that need no code (kana
       required in the source, a probability threshold).
 
+Result (2026-12-16, sandbox):
+- `test_step.py`: 14 tests on 18 made-up pairs with a made-up model in GlotLID's place; every
+  column of every pair against a value worked out by hand. All pass. 30 deliberate faults in a
+  scratch copy of the step, the filter and the report engine each make a test fail.
+- The control with the real model (`model_v4.bin`, 781 MB, downloaded into the sandbox's scratch
+  folder): three made-up Japanese lines get `jpn_Jpan`, three Simplified Chinese ones `cmn_Hani`.
+  Of nine made-up Traditional Mandarin lines, eight get `cmn_Hani` and one `yue_Hani` (0.91). So
+  with `include_traditional: true` the condition on `cmn_Hani` still drops some Traditional rows;
+  the step's README says how to keep them. About 28,000 lines per second on one thread.
+- **Short Chinese lines often get another label** (real model, made-up words): of 20 Simplified
+  Chinese words of two to four characters, 7 got `cmn_Hani`, 5 `wuu_Hani`, 2 `yue_Hani`, 1
+  `hak_Hani` and 5 `jpn_Jpan`. Twenty words show the effect, not its size; 11 % of the rows are
+  titles. The report's last section therefore also gives, per length band, how many lines get the
+  expected label. To read before `jpn_cmn` is run on everything (J2).
+- The file has 2,580 labels, not the 2,060 the plan took from the model card.
+- The page of the step, run with the page's script under node on the made-up pipeline: it opens
+  with `jpn_cmn` set (four conditions, the setting among them), and shows the four sections.
+- Not run: the step on the sample or on the data (J2).
+
+Decided while building (written into the plan, §4, and the step's README):
+- The model file's place is `<work_dir>/models/<repository>/<revision>/<file>`, shared by the
+  sample and the full pipeline. The todo asked for a setting; a place that follows from `work_dir`
+  needs none.
+- `target_kana_characters` is `at_most: 0`, not `equals: 0`: the same rows, and the page has a
+  control for it (a number's controls are at least and at most).
+- `jpn_cmn` reads `length_statistics/basic`, as `basic` reads `deduplicate/exact_pair`, so its page
+  opens on the rows the earlier filters keep. The plan's `input: all` is one word away.
+- A side without text gets the label `no_label` and no probability: fastText gives an empty line a
+  label of its own (`eng_Brai` with 0.18).
+- Kana letters only: the middle dot and the long-vowel mark do not count, since both occur in
+  Chinese text. A character that both OpenCC tables convert counts for neither script (5).
+
 ### Done when
-- [ ] `test_step.py`: character counts; `target_script` on made-up Simplified, Traditional, mixed
+- [x] `test_step.py`: character counts; `target_script` on made-up Simplified, Traditional, mixed
       and shared-character lines; `include_traditional` on and off.
-- [ ] Control with the model: made-up Japanese and Chinese lines get `jpn_Jpan` and `cmn_Hani`.
+- [x] Control with the model: made-up Japanese and Simplified Chinese lines get `jpn_Jpan` and
+      `cmn_Hani`; Traditional ones the label of a Chinese variety (one of nine got `yue_Hani`).
 
 ## I. Subsets (§8, R8, R10, R18)
 
@@ -623,35 +671,57 @@ are run on the full data directly.
 ## K. `comet_quality` (§4, R1, R2, R3, R6, evidence 3.4)
 
 ### K1. Length statistics in the quality steps' reports (core, testable without a model)
-- [ ] One function in the core report code, used by `comet_quality`, `laser_similarity` and
+- [x] One function in the core report code (`core/report_lengths.py`,
+      `score_by_length_sections`), used by `comet_quality`, `laser_similarity` and
       `labse_similarity`; it reads the lengths and the ratio from `length_statistics` for the same
       rows and leaves the section out with a note when they are missing. Its sections follow
       `CLAUDE.md` "Dataset preprocessing reports": named axes, numbers written out, no help text.
-- [ ] Score by length band, by source length and by target length: rows, share of rows, mean,
+- [x] Score by length band, by source length and by target length: rows, share of rows, mean,
       median, 10th and 90th percentile; a chart of the median with the 10th to 90th range.
       `length_bands` default edges 10, 20, 40, 80, 160, 320.
-- [ ] Spearman correlation of the score with source length, target length and the ratio, over all
+- [x] Spearman correlation of the score with source length, target length and the ratio, over all
       rows and per corpus.
-- [ ] When a filter ran: per band the rows in and the share kept; median and 90th percentile of
+- [x] When a filter ran: per band the rows in and the share kept; median and 90th percentile of
       source and target length for the input, kept and dropped rows.
-- [ ] Threshold table: one more column, the median source length of the rows each threshold keeps.
+- [x] Threshold table: the median source and target length of the rows each threshold keeps, for
+      dropping the lowest and for dropping the highest rows.
+
+Result (2026-12-16, sandbox): `core/test_report_lengths.py`, 11 tests on 12 made-up rows in two
+datasets, every number against a value worked out by hand; all pass. 16 deliberate faults: 14 make
+a test fail; the other two change nothing that can be seen (a row without a value has the flag
+false; a table without lengths is turned away one line later). The two chart pictures were
+rendered with made-up numbers and looked at: both axes named, the median written next to each
+point, numbers written out (a first version wrote 4.5e+03 and was corrected).
 
 ### K2. The step
-- [ ] `steps/comet_quality/environment.yaml`: `unbabel-comet` pinned to an exact version, with the
-      Python, torch and `transformers<5` it needs; includes `core/requirements.txt`.
-- [ ] `step.py`, parameterised by `model:`; source as `src`, target as `mt`; one `predict` call per
-      shard; only the score is kept from xCOMET's output.
-- [ ] Half precision by default on GPU; the precision is part of the fingerprint. Confirm the
-      option's name in the pinned version.
-- [ ] `input_tokens` and `input_truncated`: the pair's length in the model's tokens, and whether
-      COMET cuts it, using COMET's own test and the limit read from the loaded model. Check in the
-      pinned version that the order is target then source and the cut is at the end (read on
-      GitHub, not yet run).
-- [ ] Report additions: K1, and the share of truncated rows in total, per corpus and per length
+- [x] `steps/comet_quality/environment.yaml`: `unbabel-comet==2.2.7`, Python 3.11, torch 2.10.0
+      (cu128, as the `hfmt` environment) and `transformers<5`; includes `core/requirements.txt`.
+      Written from the packages' metadata; not installed anywhere yet (K3).
+- [x] `step.py`, parameterised by `model:`; source as `src`, target as `mt`; one `predict` call per
+      shard; only the score is kept from xCOMET's output. A pair with an empty side gets no score.
+- [x] Half precision by default on GPU; the precision is part of the fingerprint. **`predict()` of
+      2.2.7 has no precision option** (read in `comet/models/base.py` at the tag `v2.2.7`), so the
+      step calls `model.half()` on the loaded checkpoint when a GPU is there. Suspected to work,
+      untested: the control in `test_step.py` compares it with full precision on the cluster.
+- [x] `input_tokens` and `input_truncated`: the pair's length in the model's tokens, and whether
+      COMET cuts it, with the limit read from the loaded model. Read in 2.2.7 (not run): the order
+      is target then source, each side is first cut alone at the limit minus 2, and the joined
+      input keeps its first 512 tokens. The flag is true exactly when tokens are lost. COMET's own
+      condition is true for one more length (a joined input of exactly 512 tokens), where its cut
+      removes nothing, so the step does not copy it.
+- [x] Report additions: K1, and the share of truncated rows in total, per corpus and per length
       band.
-- [ ] Pipeline yaml entries for `cometkiwi22` (`Unbabel/wmt22-cometkiwi-da`), `cometkiwi23_xl`,
+- [x] Pipeline yaml entries for `cometkiwi22` (`Unbabel/wmt22-cometkiwi-da`), `cometkiwi23_xl`,
       `xcomet_xl`, `xcomet_xxl`, each with its `slurm` block; none runs until launched by name.
-- [ ] `README.md`: the columns, the checkpoints, the gated-model setup, the length statistics.
+      Their input is `language_id/jpn_cmn`; `cometkiwi22` has the plan's example filter `upper_half`.
+- [x] `README.md`: the columns, the checkpoints, the gated-model setup, the length statistics, and
+      what to check on the cluster.
+
+Result (2026-12-16, sandbox): `test_step.py` has 6 tests that run with a made-up model in COMET's
+place (what the model is asked, scores, token counts and the flag against hand-computed values,
+half precision only on a GPU, the report sections); all pass, and 10 deliberate faults each make
+one fail. Its seventh test is the control with the real model and is skipped in the sandbox.
+**Nothing of this step has run with COMET.**
 
 ### K3. On the cluster
 - [ ] **(cluster)** The developer accepts the four checkpoints' licences and makes a token available
@@ -665,15 +735,15 @@ are run on the full data directly.
     quantiles only).
 
 ### Done when
-- [ ] `test_report.py` additions: bands, per-band statistics and Spearman against hand-computed
-      values on a made-up table (`fake_score`), kept share per band, the section left out when the
-      lengths are missing.
+- [x] `core/test_report_lengths.py` (its own file, not `test_report.py`): bands, per-band
+      statistics and Spearman against hand-computed values on a made-up table (`fake_score`), kept
+      share per band, the section left out when the lengths are missing.
 - [ ] On the cluster, `steps/comet_quality/test_step.py` with made-up sentences: correct pairs
       score above mismatched ones; `input_truncated` is true exactly for the pair that COMET's own
-      tokenised input shows as cut.
+      tokenised input shows as cut. Written, not run: it needs the step's environment and a GPU.
 - [ ] Half precision against full precision on a few thousand rows of the pilot shard: the scores
       agree to three significant figures (the plan's claim from [Zouhar24]); the largest difference
-      is noted.
+      is noted. The control in `test_step.py` does it on 16 made-up pairs first.
 - [ ] The pilot ran on a GPU through `job.sh` (environment used by path; the worker's log shows
       the GPU wait passing, on the first try or after a retry), and
       its report shows the length statistics and the truncation share.
@@ -729,10 +799,19 @@ are run on the full data directly.
 An initial pass, not a requirement: if the environment cannot be made to work, the group is closed
 as dropped and nothing else changes.
 
-- [ ] `steps/laser_similarity/environment.yaml`: `laser-encoders`, fairseq and a Python it imports
-      on. Suspected, untested: Python 3.10 at most.
-- [ ] `step.py`: `laser-encoders` embeddings of both sides, column `cosine`. Report additions: K1.
-- [ ] Pipeline yaml entry, in both pipelines.
+- [x] `steps/laser_similarity/environment.yaml`: `laser_encoders==0.0.2`, `fairseq==0.12.2`,
+      Python 3.10, `pip=24.0`, compilers, `numpy==1.23.5`, torch 2.10.0. Every pin is suspected
+      from metadata and known reports, not shown; the step's README lists each with its check.
+      `core/requirements.txt` now allows numpy from 1.23 (it said 1.26) so that this environment
+      can include it.
+- [x] `step.py`: LASER2 embeddings of both sides with `laser_encoders`, column `cosine`. The
+      library encodes one sentence per batch unless told otherwise (read in its `models.py`); the
+      step sets batches of 12,000 tokens, as LASER's own script does. Report additions: K1.
+- [x] Pipeline yaml entry in `wmt25_jpn-zho.yaml`. The second pipeline is group L's.
+
+Result (2026-12-16, sandbox): `test_step.py`, 3 tests with a made-up encoder (cosines against
+hand-computed values, the batch setting, the report sections); all pass, 4 deliberate faults each
+make one fail. The control with the real model is skipped. **Nothing of this step has run with LASER.**
 - [ ] **(cluster)** `install.sh laser_similarity`; the import works on the chosen Python.
 - [ ] **(cluster)** Pilot shard: loads, rows per second, the made-up control.
 - [ ] **(cluster)** Add its scores to the check (L) and rerun `quality_model_check.py`.
@@ -745,11 +824,18 @@ as dropped and nothing else changes.
 
 ## O. `labse_similarity` (§4, R7, evidence 3.5)
 
-- [ ] `steps/labse_similarity/environment.yaml`: `sentence-transformers` and torch.
-- [ ] `step.py`: `sentence-transformers/LaBSE` embeddings of both sides, columns `cosine` and
-      `input_truncated` (either side longer than the model's 256 tokens). Report additions: K1 and
-      the truncation share.
-- [ ] Pipeline yaml entry, in both pipelines. No default threshold.
+- [x] `steps/labse_similarity/environment.yaml`: `sentence-transformers==6.3.0` (needs
+      transformers 5), Python 3.12, torch 2.10.0. Not installed anywhere yet.
+- [x] `step.py`: `sentence-transformers/LaBSE` embeddings of both sides, columns `cosine` and
+      `input_truncated` (either side longer than the model's 256 tokens, the two tokens around
+      the text included; the limit is read from the loaded model). Report additions: K1 and the
+      truncation share.
+- [x] Pipeline yaml entry in `wmt25_jpn-zho.yaml`. No default threshold, so no filter. The second
+      pipeline is group L's.
+
+Result (2026-12-16, sandbox): `test_step.py`, 4 tests with a made-up encoder (cosines and the flag
+against hand-computed values, the device, the report sections); all pass, 5 deliberate faults each
+make one fail. The control with the real model is skipped. **Nothing of this step has run with LaBSE.**
 - [ ] **(cluster)** `install.sh labse_similarity`.
 - [ ] **(cluster)** Pilot shard: loads, rows per second, the made-up control, `input_truncated` on a
       made-up long line.

@@ -91,3 +91,83 @@ steps:
         keep:
           - {column: has_empty_side, equals: false}
           - {column: source_equals_target, equals: false}
+
+  # Per side: GlotLID's label and its probability, kana and Han character counts; for the target, the
+  # script (Simplified, Traditional or undetermined) by its characters. CPU; the model file is
+  # downloaded once into <work_dir>/models/.
+  - name: language_id
+    type: language_id
+    input: all
+    slurm: {partition: cpu, time: "2:00:00", mem_gb: 8, cpus: 1}
+    array_tasks: 8
+    filters:
+      # A Japanese source and a Mandarin target without kana, of the rows length_statistics/basic
+      # keeps. Stricter rules (kana required in the source, a probability threshold) are conditions
+      # to add once the report shows what they cost (README.md of the step).
+      jpn_cmn:
+        input: length_statistics/basic
+        include_traditional: false    # true keeps the rows whose target is Traditional Chinese
+        keep:
+          - {column: source_label, equals: jpn_Jpan}
+          - {column: target_label, equals: cmn_Hani}
+          - {column: target_kana_characters, at_most: 0}
+
+  # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1); none runs until
+  # then. Their input is what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that
+  # passed deduplicate/exact_pair, length_statistics/basic and jpn_cmn itself.
+
+  # CometKiwi 2022 (0.6B parameters): the quality score of every row the CPU steps keep.
+  - name: cometkiwi22
+    type: comet_quality
+    model: Unbabel/wmt22-cometkiwi-da
+    batch_size: 64
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    array_tasks: 4
+    filters:
+      # The plan's example of a relative cut, to be replaced once the report is read.
+      upper_half:
+        input: language_id/jpn_cmn
+        keep:
+          - {column: score, drop_bottom_fraction: 0.5}
+
+  # LaBSE cosine similarity (0.5B parameters): the encoder the Japanese-Chinese papers filter with.
+  # No filter yet: papers cut at 0.5 to 0.7, and one keeps 0.4 to 0.9.
+  - name: labse_similarity
+    type: labse_similarity
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    array_tasks: 4
+
+  # LASER2 cosine similarity. One more column: half the rows were mined with LASER in the first place.
+  - name: laser_similarity
+    type: laser_similarity
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    array_tasks: 4
+
+  # The larger COMET checkpoints: launched only once the check against published annotations and the
+  # reports above support it, on rows chosen then (--rows, or a new input here).
+  - name: cometkiwi23_xl
+    type: comet_quality
+    model: Unbabel/wmt23-cometkiwi-da-xl      # 3.5B parameters
+    batch_size: 32
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "48:00:00", mem_gb: 48, cpus: 4}
+    array_tasks: 4
+
+  - name: xcomet_xl
+    type: comet_quality
+    model: Unbabel/XCOMET-XL                  # 3.5B parameters
+    batch_size: 32
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "48:00:00", mem_gb: 48, cpus: 4}
+    array_tasks: 4
+
+  - name: xcomet_xxl
+    type: comet_quality
+    model: Unbabel/XCOMET-XXL                 # 10.7B parameters: a100 or l40s, in half precision
+    batch_size: 16
+    input: language_id/jpn_cmn
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "96:00:00", mem_gb: 64, cpus: 4}
+    array_tasks: 4

@@ -1,0 +1,27 @@
+# The environment of the laser_similarity step: laser_encoders, which needs fairseq 0.12.2 (2022).
+# Create it with: bash dataset_preprocessing/install.sh laser_similarity
+# Not installed anywhere yet (written 2026-12-16 from the packages' metadata). Every pin below is
+# there because of fairseq and each is suspected, not shown; README.md lists them with a check. If
+# the environment cannot be made to work the step is dropped: nothing else depends on it.
+channels:
+  - conda-forge
+dependencies:
+  # fairseq 0.12.2 declares dataclass fields that Python 3.11 and later refuse at import.
+  - python=3.10
+  # pip 24.1 and later refuse omegaconf 2.0.x, which fairseq requires (its metadata is not valid).
+  - pip=24.0
+  # fairseq has no built package for Python 3.10: pip compiles it here.
+  - c-compiler
+  - cxx-compiler
+  - pip:
+      # torch as in the hfmt environment, which runs on the cluster's a100, l40s and v100 cards.
+      # fairseq also requires torchaudio.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.10.0
+      - torchaudio==2.10.0
+      # What the core imports (ranges).
+      - -r ../../core/requirements.txt
+      # fairseq 0.12.2 uses numpy.float, which numpy 1.24 removed.
+      - numpy==1.23.5
+      - fairseq==0.12.2
+      - laser_encoders==0.0.2

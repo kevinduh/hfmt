@@ -170,7 +170,8 @@ def passes_condition(operator: str, value: Any, values: np.ndarray, column: str)
 
 def apply_conditions(table: Table, step: "Step", filter_config: FilterConfig) -> FilterOutcome:
     """The default filter: keep the rows of the table for which every condition holds."""
-    columns = [step.column_name(condition.column) for condition in filter_config.conditions]
+    conditions = list(step.filter_conditions(filter_config))  # those under keep:, and those the step's filter settings stand for
+    columns = [step.column_name(condition.column) for condition in conditions]
     has_value = np.ones(len(table), dtype=bool)
     for column in dict.fromkeys(columns):
         if column not in table.columns:
@@ -185,7 +186,7 @@ def apply_conditions(table: Table, step: "Step", filter_config: FilterConfig) ->
 
     kept = has_value.copy()
     resolved = []
-    for condition, column in zip(filter_config.conditions, columns):
+    for condition, column in zip(conditions, columns):
         values = table.columns[column]
         operator, value = condition.operator, condition.value
         if operator in RELATIVE_OPERATORS:

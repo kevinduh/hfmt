@@ -524,7 +524,7 @@ class StepPage:
         wanted = list(self.step.report_columns())
         for filter_config in self.step.config.filters.values():
             if type(self.step).filter is Step.filter:
-                wanted += [self.step.column_name(condition.column) for condition in filter_config.conditions]
+                wanted += [self.step.column_name(condition.column) for condition in self.step.filter_conditions(filter_config)]
         for name in self.extra_steps:
             wanted += self.steps[name].report_columns()
         wanted = list(dict.fromkeys(wanted))
@@ -602,7 +602,7 @@ class StepPage:
             if type(self.step).filter is not Step.filter:
                 preset["left_out"].append("this step decides which rows to keep in its own way")
                 continue
-            for condition in filter_config.conditions:
+            for condition in self.step.filter_conditions(filter_config):
                 name = self.step.column_name(condition.column)
                 if name not in self.columns:
                     preset["left_out"].append(f"{name} has no values yet")
@@ -616,7 +616,12 @@ class StepPage:
                 elif column.kind == FLAG and operator == "equals" and isinstance(value, bool):
                     preset["conditions"].append({"column": name, "equals": value})
                 elif column.kind == LABEL and operator in ("equals", "in"):
-                    preset["conditions"].append({"column": name, "in": [str(one) for one in (value if operator == "in" else [value])]})
+                    wanted = [str(one) for one in (value if operator == "in" else [value])]
+                    named = column.labels[: column.named_labels]
+                    absent = [label for label in wanted if label not in named]
+                    if absent:  # no row has the value, or it is one of the many that the page counts together
+                        preset["left_out"].append(f"{name}: {', '.join(absent)} is not among the values the page names")
+                    preset["conditions"].append({"column": name, "in": [label for label in wanted if label in named]})
                 else:
                     preset["left_out"].append(f"{name} {condition.operator}: the page has no control for it")
         return presets

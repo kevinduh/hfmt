@@ -25,7 +25,6 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 try:
     import uvicorn
-    import yaml
 
     from dataset_preprocessing.core import report_server
 except ImportError as missing:  # an environment installed before the server was added: it is only needed where reports are looked at
@@ -43,6 +42,7 @@ from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
     made_up_pipeline_from_pairs,
     made_up_scored_pipeline,
+    real_step_entry,
     reload_with,
     run_tests,
     step_entry,
@@ -494,8 +494,7 @@ def test_sliders_cover_the_range_of_the_chart_and_the_wide_ones_follow_the_chart
 def test_the_rows_table_pages_through_all_rows():
     # 60 made-up pairs with sources of 1 to 60 characters (row n has n), scored by the real length_statistics step.
     pairs = [("作" * n, "编造的句子") for n in range(1, 61)]
-    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf", "wmt25_jpn-zho.yaml"), encoding="utf-8") as handle:
-        entry = next(step for step in yaml.safe_load(handle)["steps"] if step["name"] == "length_statistics")
+    entry = real_step_entry("length_statistics")  # its filter reads all rows here, not those of deduplicate/exact_pair
     pipeline = made_up_pipeline_from_pairs(pairs, [entry], shard_size=16)
     compute_step(pipeline, "length_statistics")
     first = {"step": "length_statistics", "preset": "(none)", "which": "kept", "page_size": 25}

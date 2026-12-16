@@ -44,6 +44,30 @@ bash $launch serve   $pipeline                              # the report pages; 
 - **Where they run.** Every command but `status` and `serve` is a Slurm job; `status` runs on the login node. `serve` is not a job: it runs where you look at the reports.
 - **Not built yet.** `subset`.
 
+## Steps
+
+Each step has a folder under `steps/` with a `README.md`: its columns, settings, filters, what its
+report adds and its limits. The pipeline yaml names them in the order they are meant to start.
+
+| Step in the yaml | Folder | Runs on | What it stores per row |
+|---|---|---|---|
+| `deduplicate` | `steps/deduplicate` | CPU | earlier rows with the same pair, source or target; whether a side equals a held-out line |
+| `length_statistics` | `steps/length_statistics` | CPU | lengths in characters, the ratio, empty and identical sides, junk-rule columns |
+| `language_id` | `steps/language_id` | CPU | GlotLID's label and probability, kana and Han counts per side; the script of the target |
+| `cometkiwi22`, `cometkiwi23_xl`, `xcomet_xl`, `xcomet_xxl` | `steps/comet_quality` | GPU, own environment | a COMET quality score; the pair's length in the model's tokens and whether it was cut |
+| `labse_similarity` | `steps/labse_similarity` | GPU, own environment | cosine similarity of the two sides' LaBSE embeddings; whether a side was cut |
+| `laser_similarity` | `steps/laser_similarity` | GPU, own environment | cosine similarity of the two sides' LASER embeddings |
+
+- **The CPU steps' filters are chained**: `deduplicate/exact_pair` reads all rows,
+  `length_statistics/basic` reads what it keeps, and `language_id/jpn_cmn` reads what `basic`
+  keeps. Run the filters in that order. The model steps take `language_id/jpn_cmn` as their input.
+- **A model step starts with its environment and a pilot shard**:
+  `bash dataset_preprocessing/install.sh comet_quality`, then
+  `LIMIT_SHARDS=1 bash $launch compute $pipeline cometkiwi22`. The first task downloads the
+  checkpoint. The COMET checkpoints are gated: their README says how to give jobs a token.
+- **The three model steps have not run anywhere yet.** Each README lists what to check after the
+  install, and each `test_step.py` holds a control with made-up sentences for the cluster.
+
 ## Looking at the reports (your machine)
 
 The server reads a pipeline's work folder at `$HFMT_PREPROCESS_WORK_DIR/<pipeline name>/`, the same layout as on the cluster. Copy that folder to the same place under a local folder of your choice. Then point the local `local_setting.sh` at it:
@@ -91,3 +115,11 @@ done
 ```
 
 They use made-up sentences only. The page tests need `node` and skip themselves without it.
+
+The steps with a model are tested with a made-up model in its place. Each also has a control with
+the real model, which says "skipped" where the model is not available:
+
+- `language_id`: after its first run (the model file is then under `$HFMT_PREPROCESS_WORK_DIR`),
+  `source dataset_preprocessing/local_setting.sh` and run its `test_step.py` in the CPU environment.
+- `comet_quality`, `labse_similarity`, `laser_similarity`: run `test_step.py` with the step's own
+  environment, e.g. `dataset_preprocessing/steps/comet_quality/env/bin/python dataset_preprocessing/steps/comet_quality/test_step.py`, on a GPU node.

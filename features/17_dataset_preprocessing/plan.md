@@ -217,6 +217,11 @@ Every step type implements the same three methods; the core supplies defaults fo
   statistics to the report).
 - **A step declares its columns** with their types. A column can be kept out of reports (a hash has
   no distribution worth showing).
+- **A filter setting of a step is a condition too** (added 2026-12-16 with `language_id`): a step
+  whose filters have a setting of their own turns it into conditions (`Step.filter_conditions`),
+  which the default filter applies with those under `keep:`. So `filter.yaml` records what the
+  setting passes, and the step's report page shows it as a set control like any other. A step
+  that overrode `filter` instead would lose the page's controls for all of its conditions.
 
 ### One step at a time
 
@@ -281,6 +286,8 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── step.py                        # the step interface: columns, compute, filter, report sections
 │   ├── filtering.py                   # the default filter (conditions), filter.yaml
 │   ├── report.py                      # the report job: statistics.json, chart pictures, the steps' sections
+│   ├── report_lengths.py              #   the length statistics that the scoring steps add to their pages
+│   ├── scoring.py                     # helpers shared by the model steps (rows with text, token counts, cosine)
 │   ├── report_engine.py               # what a step's page is answered with: conditions applied to all rows
 │   ├── report_server.py               # launch.sh serve: the index, a page per step, and what the pages ask
 │   ├── report_page.html               #   the page of a step (controls, charts, rows to read); it asks the server
@@ -297,7 +304,7 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   │   ├── test_step.py               #   its tests
 │   │   └── README.md                  #   columns, filter parameters, what its report shows
 │   ├── deduplicate/
-│   ├── language_id/
+│   ├── language_id/                   #   also holds OpenCC's two character tables (opencc/)
 │   ├── comet_quality/                 # one directory for all COMET checkpoints (CometKiwi, xCOMET);
 │   │   ├── environment.yaml           #   a GPU step also holds its own conda environment
 │   │   └── env/                       #   installed by install.sh (untracked)
@@ -528,6 +535,14 @@ quotations and counts behind it are in `evidence.md` A2 to A4.
 - **Model: GlotLID v4** (`model.bin` from `cis-lmu/glotlid`), loaded with `fasttext-turbo` (or
   `fasttext`), with its full label set. CPU: at the authors' 10,000 lines per second per thread, 55M
   lines are about 1.5 thread-hours, so minutes on 14 cores. Unmeasured here until the sample run.
+  - Built (2026-12-16): the step's settings name the file as `model_v4.bin` at a fixed revision
+    of the repository (the same bytes as `model.bin` that day, 781 MB, 2,580 labels), and they
+    are its fingerprint. The file is downloaded once, by the first task that needs it, into
+    `<work_dir>/models/<repository>/<revision>/`; tasks that start together wait for that one.
+    The place follows from `work_dir`, so there is no setting for it, and the sample and the
+    full pipeline share the file. The model alone did about 28,000 made-up lines per second on
+    one thread in the sandbox.
+  - A side without text gets the label `no_label` and no probability.
 - **Columns per side** (pass 1), each prefixed `source_` or `target_`: `label` and
   `label_probability` (the top label and its probability), `kana_characters`, `han_characters`.
 - **Target script columns**: `target_traditional_only_characters` and
@@ -556,6 +571,23 @@ quotations and counts behind it are in `evidence.md` A2 to A4.
   ```
   Stricter rules on these columns (kana required in the source, a probability threshold) are
   conditions to add to the yaml once the report shows what they cost; they need no code.
+  - As built (2026-12-16): the filter's input is `length_statistics/basic` (the CPU steps'
+    filters are chained, as `basic` reads `deduplicate/exact_pair`), and the kana condition is
+    written `at_most: 0`, which the report page has a control for. `include_traditional: false`
+    is applied as the condition `target_script in [simplified, undetermined]`.
+  - **A Traditional line is not always labelled `cmn_Hani`** (seen 2026-12-16 with the real model:
+    one of nine made-up Traditional Mandarin sentences got `yue_Hani` with 0.91; their Simplified
+    forms all got `cmn_Hani`). With `include_traditional: true`, the condition on `cmn_Hani`
+    therefore still drops some Traditional rows; `target_label in [cmn_Hani, yue_Hani]` keeps
+    them. How many rows this is on the data is in the report's "Labels per dataset" table.
+  - **Short Chinese lines often get the label of another Chinese variety, or Japanese** (same
+    day, real model): of 20 made-up Simplified Chinese words of two to four characters, 7 got
+    `cmn_Hani`, 5 `wuu_Hani`, 2 `yue_Hani`, 1 `hak_Hani` and 5 `jpn_Jpan`. This is R4 seen on
+    made-up words; its size on the data, where 11 % of the rows are titles, is in the report's
+    "Label and its probability by line length" section, which gives per length band how many
+    lines get the expected label. I4 (the summed probability of the Chinese varieties) would
+    address it; a condition `target_label in [...]` with every Chinese variety is the version
+    that needs no code.
 - **Report additions**: label shares per corpus for each side; the rows where the label and the
   character counts disagree; the probability distributions by line length; per corpus, the rows the
   filter removes, the rows `include_traditional: false` removes, and the source rows without kana.
@@ -591,6 +623,12 @@ quotations and counts behind it are in `evidence.md` A2 to A4.
   about 30 % faster ([Zouhar24]), and it halves the memory the largest model needs (R2). The
   `unbabel-comet` version is pinned in the step's environment, because scores change between
   versions ([Zouhar24]).
+  - As built (2026-12-16): the version is 2.2.7, whose `predict()` has no precision option (read
+    in its source). The step calls `model.half()` on the loaded checkpoint when a GPU is there.
+    **Suspected to work, untested**: the control in the step's `test_step.py` compares half with
+    full precision on the cluster; `precision: full` in a step's entry switches it off.
+  - A pair with an empty side gets no score: a model gives an empty target 0.32 to 0.54
+    ([Zouhar24]), which would look like a result.
 - **Pairs longer than the model's input.** COMET joins the target and the source, in that order,
   into one input and cuts it at the encoder's limit: 512 tokens for XLM-R encoders, which all four
   checkpoints use. A longer pair is scored without the end of its source (read in COMET's
@@ -598,11 +636,21 @@ quotations and counts behind it are in `evidence.md` A2 to A4.
   the limit from the loaded model.
   - `input_tokens`: the pair's length in the model's own tokens before any cut.
   - `input_truncated`: true when COMET cuts the pair. The step applies COMET's own test.
+  - As built (2026-12-16, read in 2.2.7, not run): `input_tokens` is the tokens of both sides
+    plus the special tokens around and between them (4 for XLM-R), and `input_truncated` is
+    `input_tokens` above the limit, which is exactly when tokens are lost. COMET's own condition
+    is true for one more length (a joined input of exactly 512 tokens), where its cut removes
+    nothing; the step does not copy that. The cluster control checks the flag against the input
+    COMET itself builds.
   - The report shows the share of truncated rows, in total, per corpus and per length band. No
     default filter drops them.
 
 **`laser_similarity`**
 - `laser-encoders` embeddings of both sides, cosine similarity.
+- As built (2026-12-16): the model is LASER2 (one encoder for both languages; LASER3 has none for
+  Japanese or Chinese). `laser_encoders` encodes one sentence per batch unless told otherwise
+  (read in its source), so the step sets batches of 12,000 tokens, as LASER's own script does.
+  LASER2 is a recurrent network without an input limit: no truncation column.
 
 **`labse_similarity`**
 - LaBSE embeddings of both sides with `sentence-transformers`, cosine similarity
@@ -1046,7 +1094,9 @@ columns. The others:
 
 ## Risks
 
-- **R1. Environments (verified from metadata, not yet installed).** COMET conflicts with the `hfmt`
+- **R1. Environments (verified from metadata, not yet installed; the three `environment.yaml`
+  files of the model steps were written on 2026-12-16 with torch 2.10.0, as the `hfmt` environment
+  has it, and each step's README lists what to check after its first install).** COMET conflicts with the `hfmt`
   env. LASER's fairseq dependency is from 2022 and may not import on the Python the other tools want
   (suspected). `fasttext` needs a compiler; `fasttext-turbo` has prebuilt wheels according to
   GlotLID's model card (not yet tried). LaBSE needs only `sentence-transformers` and torch; nothing

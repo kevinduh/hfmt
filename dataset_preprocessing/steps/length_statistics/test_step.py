@@ -9,15 +9,13 @@ import math
 import os
 import sys
 
-import yaml
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 from dataset_preprocessing.core import filtering, rows, store  # noqa: E402
-from dataset_preprocessing.core.config import PACKAGE_DIR  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
     load_step_module,
     made_up_pipeline_from_pairs,
+    real_step_entry,
     run_tests,
 )
 
@@ -142,9 +140,11 @@ def same(found, expected):
 
 
 def step_entry():
-    """The ``length_statistics`` entry of the real pipeline yaml, so the test runs what is committed."""
-    with open(os.path.join(PACKAGE_DIR, "conf", "wmt25_jpn-zho.yaml"), encoding="utf-8") as handle:
-        return next(step for step in yaml.safe_load(handle)["steps"] if step["name"] == "length_statistics")
+    """The ``length_statistics`` entry of the real pipeline yaml, so the test runs what is committed.
+
+    Its ``basic`` filter reads all rows here; in the real pipeline it reads those ``deduplicate/exact_pair`` keeps.
+    """
+    return real_step_entry("length_statistics")
 
 
 def test_functions_on_made_up_text():

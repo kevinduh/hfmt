@@ -1,0 +1,17 @@
+# The environment of the labse_similarity step: sentence-transformers and torch.
+# Create it with: bash dataset_preprocessing/install.sh labse_similarity
+# Not installed anywhere yet (written 2026-12-16 from the packages' metadata); README.md lists
+# what to check after the first install.
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      # torch as in the hfmt environment, which runs on the cluster's a100, l40s and v100 cards.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.10.0
+      # What the core imports (ranges).
+      - -r ../../core/requirements.txt
+      # 6.3.0 needs transformers 5 or later and Python 3.10 or later.
+      - sentence-transformers==6.3.0

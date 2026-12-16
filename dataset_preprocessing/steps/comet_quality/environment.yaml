@@ -1,0 +1,20 @@
+# The environment of the comet_quality step (CometKiwi and xCOMET checkpoints). It cannot be shared:
+# unbabel-comet needs numpy<2, transformers<5 and huggingface-hub<1.
+# Create it with: bash dataset_preprocessing/install.sh comet_quality
+# Not installed anywhere yet (written 2026-12-16 from the packages' metadata); README.md lists
+# what to check after the first install.
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # torch as in the hfmt environment, which runs on the cluster's a100, l40s and v100 cards.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.10.0
+      # What the core imports (ranges); numpy is held below 2 by unbabel-comet.
+      - -r ../../core/requirements.txt
+      # Pinned exactly: COMET's scores change between versions. 2.2.7 brings pytorch-lightning 2,
+      # transformers 4 and entmax with it.
+      - unbabel-comet==2.2.7
+      - transformers<5

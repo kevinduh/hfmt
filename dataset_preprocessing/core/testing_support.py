@@ -5,10 +5,11 @@ Tests never read dataset content: every sentence, file and score in them is made
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import tempfile
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Sequence
 
 FAKE_STEP_SOURCE = '''"""A made-up step type for the core's tests."""
 STEP_SETTINGS = {"model": REQUIRED, "batch_size": 8, "precision": "half"}
@@ -165,6 +166,73 @@ def reload_with(pipeline, change: Callable[[Dict[str, Any]], None], **load_optio
 def step_entry(raw: Dict[str, Any], name: str) -> Dict[str, Any]:
     """The entry of the step called ``name`` in a pipeline dictionary."""
     return next(step for step in raw["steps"] if step["name"] == name)
+
+
+def real_step_entry(name: str) -> Dict[str, Any]:
+    """The entry of a step in the real pipeline yaml, so that a step's test runs what is committed.
+
+    Its input and the input of its filters are set to ``all``: in the real pipeline they name other
+    steps' filters, and the test runs the step alone.
+    """
+    import yaml
+
+    from dataset_preprocessing.core.config import PACKAGE_DIR
+
+    with open(os.path.join(PACKAGE_DIR, "conf", "wmt25_jpn-zho.yaml"), encoding="utf-8") as handle:
+        entry = step_entry(yaml.safe_load(handle), name)
+    entry["input"] = "all"
+    for one_filter in entry.get("filters", {}).values():
+        one_filter["input"] = "all"
+    return entry
+
+
+@contextlib.contextmanager
+def made_up_modules(**modules: Any) -> Iterator[None]:
+    """While it is open, ``import <name>`` gives the made-up module given for that name.
+
+    A step imports its model library inside ``compute``; a test puts a stand-in there, so the step
+    runs without the library and without a model.
+    """
+    before = {name: sys.modules.get(name) for name in modules}
+    sys.modules.update(modules)
+    try:
+        yield
+    finally:
+        for name, module in before.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+def real_module_available(name: str) -> bool:
+    """Whether a model library is installed in this environment (the controls with a real model need it)."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+class MadeUpTokenizer:
+    """Stands in for a Hugging Face tokenizer: every character of a text is one token.
+
+    Around a single text it puts 2 special tokens, around and between two texts 4, as XLM-R does.
+    It records the size of every call, so a test can see the batches.
+    """
+
+    def __init__(self) -> None:
+        self.calls: List[int] = []
+
+    def __call__(self, texts: Sequence[str], add_special_tokens: bool = True, truncation: bool = False, verbose: bool = True) -> Dict[str, Any]:
+        assert isinstance(texts, list) and truncation is False, "the steps count tokens of lists of texts, without a cut"
+        self.calls.append(len(texts))
+        extra = 2 if add_special_tokens else 0
+        return {"input_ids": [list(range(len(text) + extra)) for text in texts]}
+
+    def num_special_tokens_to_add(self, pair: bool = False) -> int:
+        return 4 if pair else 2
 
 
 def load_step_module(step_type: str):

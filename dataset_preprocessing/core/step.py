@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Dict, List, Mapping, Sequence
 
 import numpy as np
 
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, FilterConfig, PipelineConfig, StepConfig
+from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, Condition, FilterConfig, PipelineConfig, StepConfig
 
 if TYPE_CHECKING:  # these modules import this one
     from dataset_preprocessing.core.filtering import FilterOutcome
@@ -121,9 +121,18 @@ class Step:
         """The full name of a column in a table: ``<step>.<column>``; a name with a dot is another step's."""
         return column if "." in column else f"{self.name}.{column}"
 
+    def filter_conditions(self, filter_config: FilterConfig) -> Sequence[Condition]:
+        """The conditions of a filter of this step. The default: those under its ``keep:``.
+
+        A step whose filters have settings of their own (``FILTER_SETTINGS``) adds here the conditions
+        those settings stand for. The default filter then applies them with the others, ``filter.yaml``
+        records what each one passes, and the step's report page shows them as set controls.
+        """
+        return filter_config.conditions
+
     def filter_columns(self, filter_config: FilterConfig) -> List[str]:
         """The columns (full names) a filter of this step reads. The default: those its conditions name."""
-        return list(dict.fromkeys(self.column_name(condition.column) for condition in filter_config.conditions))
+        return list(dict.fromkeys(self.column_name(condition.column) for condition in self.filter_conditions(filter_config)))
 
     def filter(self, table: "Table", filter_config: FilterConfig) -> "FilterOutcome":
         """Which rows of the table are kept. The default applies the filter's conditions to columns."""

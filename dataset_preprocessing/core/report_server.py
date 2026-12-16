@@ -11,8 +11,8 @@ with ``sync.sh``), and serves:
     /api/...          what the page asks: describe, evaluate, rows, bar, quantiles
                       (``core/report_engine.py`` answers them on all rows)
 
-A step's columns are read into memory when its page is first opened (seconds for 27 million rows)
-and stay there; the last few pages are kept.
+A step's columns are read into memory when a page first shows them (seconds for 27 million rows)
+and stay there for every page: another step's page "with the columns of" it reads nothing again.
 
 The pages show rows of the data. The server therefore answers this machine only unless ``--host``
 says otherwise, loads nothing from outside, and writes no row to its log.
@@ -36,13 +36,13 @@ from pydantic import BaseModel
 from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, ConfigError, PipelineConfig, load_pipeline
 from dataset_preprocessing.core.filtering import FilterError
-from dataset_preprocessing.core.report_engine import EngineError, StepPage
+from dataset_preprocessing.core.report_engine import ColumnStore, EngineError, StepPage
 from dataset_preprocessing.core.step import StepError, load_step
 from dataset_preprocessing.core.store import StoreError
 
 PAGE_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_page.html")
 TITLE_PLACEHOLDER = "__REPORT_TITLE__"
-PAGES_KEPT = 2  # the columns of this many pages stay in memory (about 3 GB each for 27 million rows and 11 columns)
+PAGES_KEPT = 2  # the last states of this many pages stay in memory; the columns are kept once, for all pages
 DEFAULT_HOST, DEFAULT_PORT = "127.0.0.1", 8000
 REQUEST_ERRORS = (EngineError, FilterError, StoreError, StepError, ConfigError, rows_module.RowListError)
 
@@ -76,10 +76,11 @@ class QuantilesRequest(State):
 
 
 class Pages:
-    """The step pages that are loaded. Loading one reads its columns for all rows, so it is done once."""
+    """The step pages that are in use. They share one store of columns, so a step's columns are read once."""
 
     def __init__(self, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> None:
         self.pipeline, self.steps_dir = pipeline, steps_dir
+        self.store = ColumnStore(pipeline, steps_dir)
         self._loaded: "OrderedDict[Tuple[str, Tuple[str, ...]], StepPage]" = OrderedDict()
         self._lock = threading.Lock()
 
@@ -87,7 +88,7 @@ class Pages:
         key = (step, tuple(dict.fromkeys(extra)))
         with self._lock:  # one page is loaded at a time; a second request for it waits and finds it
             if key not in self._loaded:
-                self._loaded[key] = StepPage(self.pipeline, step, key[1], self.steps_dir)
+                self._loaded[key] = StepPage(self.pipeline, step, key[1], self.steps_dir, store=self.store)
                 while len(self._loaded) > PAGES_KEPT:
                     self._loaded.popitem(last=False)
             self._loaded.move_to_end(key)

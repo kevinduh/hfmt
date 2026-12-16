@@ -19,8 +19,10 @@ Conditions are applied with the pipeline's own function (``filtering.passes_cond
 without a value in a column that has a condition is dropped, as a filter with ``missing: drop``
 does. ``test_report_engine.py`` checks the kept rows against the pipeline's filter.
 
-The rows a page is about are those of a row list (``all`` by default); the columns of the step are
-loaded once for all rows, and a row list is a mask on them.
+The rows a page is about are those of a row list (``all`` by default); a row list is a mask on all
+rows. A step's columns are read and binned once, when a page first shows them (``ColumnStore``),
+and every page that shows them shares them: the page of another step "with the columns of" this
+one, or this step's page opened again, reads nothing a second time.
 
 The chart of a number follows the rows it shows. Every row is put once into one of about 4,000 fine
 bins of equal width (whole numbers: of the same count of values) that cover all but the 0.01 % most
@@ -376,17 +378,145 @@ class Evaluation:
         return (self.cut_failures == 1) & self.fails[column][self.cut_index]
 
 
-class StepPage:
-    """Everything behind the page of one step: its columns for all rows, and the answers to the page's requests."""
+@dataclass
+class RowList:
+    """The rows of a row list among all rows."""
 
-    def __init__(self, pipeline: PipelineConfig, step_name: str, extra_steps: Sequence[str] = (), steps_dir: str = DEFAULT_STEPS_DIR) -> None:
+    name: str
+    mask: Optional[np.ndarray]  # None: every row
+    rows_per_corpus: np.ndarray
+
+
+class ColumnStore:
+    """The columns of a pipeline's steps for all rows, prepared for the pages and shared by them.
+
+    Reading a step's columns and putting every row into its bin takes seconds on 27 million rows,
+    so it is done once per step: the first page that shows a column of a step reads all the columns
+    that step shows in reports, and they stay in memory. What does not depend on the conditions is
+    counted once per row list and column, whichever page asks.
+    """
+
+    def __init__(self, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> None:
+        self.pipeline = pipeline
+        self.work_folder = WorkFolder(pipeline.work_folder)
+        self.steps: Dict[str, Step] = {config.name: load_step(config, pipeline, steps_dir) for config in pipeline.steps}
+        # The rows of the pipeline, in ingest order: set when the first column is read.
+        self.keys: Optional[np.ndarray] = None
+        self.file_id: Optional[np.ndarray] = None
+        self.line: Optional[np.ndarray] = None
+        self.corpora: List[str] = []
+        self.codes: Optional[np.ndarray] = None
+        self.size = 0
+        self._columns: Dict[str, Optional[ColumnData]] = {}  # <step>.<column> -> its data, or None when no row has a value
+        self._row_lists: Dict[str, RowList] = {}
+        self._counts: Dict[Tuple[str, str], Tuple[np.ndarray, np.ndarray]] = {}
+        self._text: Optional[TextIndex] = None
+        self._lock = threading.RLock()
+
+    @property
+    def text(self) -> TextIndex:
+        with self._lock:
+            if self._text is None:
+                self._text = TextIndex(self.pipeline)
+            return self._text
+
+    def column(self, name: str) -> Optional[ColumnData]:
+        """A declared column ``<step>.<column>`` for all rows, or None when no row has a value in it.
+
+        The first request for a column that its step shows in reports reads all of those.
+        """
+        with self._lock:
+            if name not in self._columns:
+                shown = self.steps[name.partition(".")[0]].report_columns()
+                self._read([one for one in (shown if name in shown else [name]) if one not in self._columns])
+            return self._columns[name]
+
+    def _read(self, names: Sequence[str]) -> None:
+        """Read columns from the work folder and prepare them: a number's fine bins and slider stops, a label's values."""
+        table: Table = load_table(self.pipeline, names)
+        if len(table) == 0:
+            raise EngineError(f"Nothing has been ingested into {self.pipeline.work_folder}.")
+        if self.keys is None:
+            corpus_index = CorpusIndex.of_table(table)
+            self.corpora, self.codes = corpus_index.names, corpus_index.codes.astype(np.int32)
+            self.keys, self.file_id, self.line, self.size = table.keys, table.file_id, table.line, len(table)
+        elif not np.array_equal(table.keys, self.keys):
+            raise EngineError(f"The rows in {self.pipeline.work_folder} are not those the server read before. Start the server again.")
+        read: Dict[str, Optional[ColumnData]] = {}
+        for name in names:
+            owner, _, short = name.partition(".")
+            declared = self.steps[owner].columns[short]
+            has_values = bool(table.present[name].any())
+            read[name] = ColumnData(
+                name, owner, short, declared.description, declared.kind, table.columns[name], table.present[name], table.present[name]
+            ) if has_values else None
+        prepare = {NUMBER: _number_column, FLAG: _flag_column, LABEL: _label_column}
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # sorting and binning 27 million values per column: numpy does it outside the lock
+            list(pool.map(lambda column: prepare[column.kind](column), [column for column in read.values() if column is not None]))
+        self._columns.update(read)
+
+    def row_list(self, name: str) -> RowList:
+        """The rows of a row list as a mask on all rows, with its rows per corpus."""
+        with self._lock:
+            found = self._row_lists.get(name)
+        if found is not None:
+            return found
+        if name == ALL_ROWS:
+            mask = None
+        else:
+            try:
+                wanted = rows_module.resolve_row_list(name, self.work_folder)
+            except rows_module.RowListError as error:
+                raise EngineError(str(error)) from error
+            mask = rows_module.contains(wanted, self.keys)
+        codes = self.codes if mask is None else self.codes[mask]
+        found = RowList(name, mask, np.bincount(codes, minlength=len(self.corpora)))
+        with self._lock:
+            self._row_lists[name] = found
+        return found
+
+    def counts(self, row_list: RowList, column: ColumnData) -> Tuple[np.ndarray, np.ndarray]:
+        """Of a row list's rows: those in every slot of a column per corpus (corpora x slots), and those with a value per corpus."""
+        key = (row_list.name, column.name)
+        with self._lock:
+            found = self._counts.get(key)
+        if found is not None:
+            return found
+        corpora, mask = len(self.corpora), row_list.mask
+        codes = self.codes if mask is None else self.codes[mask]
+        slot = column.slot_of_row if mask is None else column.slot_of_row[mask]
+        width = column.slots + 1  # one more, in front, for the rows that are in no slot
+        slots = np.bincount(codes * width + slot.astype(np.int64) + 1, minlength=corpora * width).reshape(corpora, width)[:, 1:]
+        present = column.present if mask is None else column.present[mask]
+        found = (slots, np.bincount(codes[present], minlength=corpora))
+        with self._lock:
+            self._counts[key] = found
+        return found
+
+
+class StepPage:
+    """Everything behind the page of one step: its columns for all rows, and the answers to the page's requests.
+
+    The columns themselves are in a ``ColumnStore``. Pages of one server share it; a page made
+    without one reads its own.
+    """
+
+    def __init__(
+        self,
+        pipeline: PipelineConfig,
+        step_name: str,
+        extra_steps: Sequence[str] = (),
+        steps_dir: str = DEFAULT_STEPS_DIR,
+        store: Optional[ColumnStore] = None,
+    ) -> None:
         self.pipeline = pipeline
         self.work_folder = WorkFolder(pipeline.work_folder)
         names = [step.name for step in pipeline.steps]
         for name in (step_name, *extra_steps):
             if name not in names:
                 raise EngineError(f"Pipeline '{pipeline.name}' has no step '{name}'. Its steps: {', '.join(names)}.")
-        self.steps: Dict[str, Step] = {config.name: load_step(config, pipeline, steps_dir) for config in pipeline.steps}
+        self.store = store if store is not None else ColumnStore(pipeline, steps_dir)
+        self.steps: Dict[str, Step] = self.store.steps
         self.step = self.steps[step_name]
         self.extra_steps = [name for name in dict.fromkeys(extra_steps) if name != step_name]
 
@@ -402,29 +532,17 @@ class StepPage:
             owner, _, short = name.partition(".")
             if owner not in self.steps or short not in self.steps[owner].columns:
                 raise EngineError(f"A filter of step '{step_name}' names the column '{name}', which no step has.")
-        table: Table = load_table(pipeline, wanted)
-        if len(table) == 0:
-            raise EngineError(f"Nothing has been ingested into {pipeline.work_folder}.")
-        with_values = [name for name in wanted if table.present[name].any()]
-        if not any(name.startswith(step_name + ".") for name in with_values):
+        found = {name: self.store.column(name) for name in wanted}
+        self.columns: Dict[str, ColumnData] = {name: column for name, column in found.items() if column is not None}
+        if not any(name.startswith(step_name + ".") for name in self.columns):
             raise EngineError(f"Step '{step_name}' of pipeline '{pipeline.name}' has no values yet. Run its compute first.")
-
-        corpus_index = CorpusIndex.of_table(table)
-        self.corpora: List[str] = corpus_index.names
-        self.codes = corpus_index.codes.astype(np.int32)
-        self.keys, self.file_id, self.line = table.keys, table.file_id, table.line
-        self.size = len(table)
-        self.columns: Dict[str, ColumnData] = {}
-        for name in with_values:
-            owner, _, short = name.partition(".")
-            declared = self.steps[owner].columns[short]
-            self.columns[name] = ColumnData(name, owner, short, declared.description, declared.kind, table.columns[name], table.present[name], table.present[name])
-        prepare = {NUMBER: _number_column, FLAG: _flag_column, LABEL: _label_column}
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # sorting and binning 27 million values per column: numpy does it outside the lock
-            list(pool.map(lambda column: prepare[column.kind](column), self.columns.values()))
         self.left_out_columns = [name for name in wanted if name not in self.columns]
 
-        self.text = TextIndex(pipeline)
+        self.corpora: List[str] = self.store.corpora
+        self.codes = self.store.codes
+        self.keys, self.file_id, self.line = self.store.keys, self.store.file_id, self.store.line
+        self.size = self.store.size
+        self.text = self.store.text
         self._populations: Dict[str, Population] = {}
         self._evaluations: "OrderedDict[str, Evaluation]" = OrderedDict()
         self._lock = threading.Lock()
@@ -455,25 +573,15 @@ class StepPage:
             found = self._populations.get(name)
         if found is not None:
             return found
-        if name == ALL_ROWS:
-            mask = None
-        else:
-            try:
-                wanted = rows_module.resolve_row_list(name, self.work_folder)
-            except rows_module.RowListError as error:
-                raise EngineError(str(error)) from error
-            mask = rows_module.contains(wanted, self.keys)
-        corpora = len(self.corpora)
-        codes = self.codes if mask is None else self.codes[mask]
-        slots_per_corpus, with_value_per_corpus = {}, {}
-        for column in self.columns.values():
-            slot = column.slot_of_row if mask is None else column.slot_of_row[mask]
-            width = column.slots + 1  # one more, in front, for the rows that are in no slot
-            counts = np.bincount(codes * width + slot.astype(np.int64) + 1, minlength=corpora * width).reshape(corpora, width)
-            slots_per_corpus[column.name] = counts[:, 1:]
-            present = column.present if mask is None else column.present[mask]
-            with_value_per_corpus[column.name] = np.bincount(codes[present], minlength=corpora)
-        found = Population(name, mask, np.bincount(codes, minlength=corpora), slots_per_corpus, with_value_per_corpus)
+        row_list = self.store.row_list(name)
+        columns = list(self.columns.values())
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # counted once per row list and column, for every page
+            counted = list(pool.map(lambda column: self.store.counts(row_list, column), columns))
+        found = Population(
+            name, row_list.mask, row_list.rows_per_corpus,
+            {column.name: counts[0] for column, counts in zip(columns, counted)},
+            {column.name: counts[1] for column, counts in zip(columns, counted)},
+        )
         with self._lock:
             self._populations[name] = found
         return found

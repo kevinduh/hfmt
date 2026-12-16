@@ -886,7 +886,10 @@ Its appearance has not been seen by Claude.
   condition cuts at each end, which is the fraction to write.
 - A page holds one step's columns, plus one other step's when asked. More than two steps at once
   need `load_table` in a notebook (below) or a change here.
-- The columns of two pages are kept in memory; a third page drops the one not used for longest.
+- A step's columns are read once, when a page first shows them, and stay in memory for every page
+  (changed on 2026-12-16: before, each combination of a step and "with the columns of" read its
+  own copy, and only two were kept). Memory grows with the steps that have been looked at. The
+  shards of a table are read side by side.
 - The server has no login. It answers this machine only by default; `--host` exists for a
   container whose port is published to its host, and says so when it is used.
 - `filter.yaml` records a digest of each input row list and the fingerprint of every step whose

@@ -33,8 +33,9 @@ import json
 import os
 import re
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Optional, Sequence, Union
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
@@ -50,6 +51,7 @@ from dataset_preprocessing.core.config import (
 )
 
 ROW_ID_COLUMNS = ("file_id", "line")
+READ_WORKERS = min(8, os.cpu_count() or 1)  # threads that read the shards of a table side by side
 FILES_TABLE_FIELDS = ("file_id", "corpus", "source", "target", "lines")
 _SHARD_ROWS_PATTERN = re.compile(r"^shard-(\d{5,})\.parquet$")
 
@@ -315,6 +317,8 @@ def clear_failure(work_folder: WorkFolder, step: str, shard: int) -> None:
 
 def _positions_in_shard(shard_keys: np.ndarray, keys: np.ndarray, what: str) -> np.ndarray:
     """Where each of ``keys`` sits in the shard. Fails if one is not a row of the shard."""
+    if keys.size == shard_keys.size and np.array_equal(keys, shard_keys):  # every row of the shard, in its order: the usual case
+        return np.arange(keys.size, dtype=np.int64)
     order = np.argsort(shard_keys, kind="stable")
     sorted_shard_keys = shard_keys[order]
     found = np.searchsorted(sorted_shard_keys, keys)
@@ -497,15 +501,14 @@ def load_table(
     else:
         wanted = rows_module.resolve_row_list(rows, work_folder)
 
-    key_parts: List[np.ndarray] = []
-    value_parts: Dict[str, List[Optional[np.ndarray]]] = {name: [] for name in columns}
-    present_parts: Dict[str, List[np.ndarray]] = {name: [] for name in columns}
-    for shard in work_folder.shard_indices():
+    def read_shard(shard: int) -> Optional[Tuple[np.ndarray, Dict[str, Optional[np.ndarray]], Dict[str, np.ndarray]]]:
+        """The wanted rows of one shard: their keys, and per column the values (None: the shard has none) and which rows have one."""
         shard_keys = work_folder.read_shard_rows(shard)
         selected = np.ones(shard_keys.size, dtype=bool) if wanted is None else rows_module.contains(wanted, shard_keys)
         if not selected.any():
-            continue
-        key_parts.append(shard_keys[selected])
+            return None
+        values_of: Dict[str, Optional[np.ndarray]] = {}
+        present_of: Dict[str, np.ndarray] = {}
         for step, step_columns in by_step.items():
             found = read_columns(work_folder, step, shard, fingerprint=fingerprints.get(step), columns=step_columns)
             positions = None if found is None else _positions_in_shard(shard_keys, found.keys, work_folder.columns(step, shard))
@@ -513,13 +516,21 @@ def load_table(
                 name = f"{step}.{column}"
                 present = np.zeros(shard_keys.size, dtype=bool)
                 if found is None:
-                    value_parts[name].append(None)  # the type is not known yet: filled in below
+                    values_of[name] = None  # the type is not known yet: filled in below
                 else:
                     values = _filler(found.columns[column], shard_keys.size)
                     values[positions] = found.columns[column]
                     present[positions] = True
-                    value_parts[name].append(values[selected])
-                present_parts[name].append(present[selected])
+                    values_of[name] = values[selected]
+                present_of[name] = present[selected]
+        return shard_keys[selected], values_of, present_of
+
+    # The shards are read side by side (reading Parquet does not hold up the other threads) and joined in their order.
+    with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+        shard_parts = [part for part in pool.map(read_shard, work_folder.shard_indices()) if part is not None]
+    key_parts: List[np.ndarray] = [part[0] for part in shard_parts]
+    value_parts: Dict[str, List[Optional[np.ndarray]]] = {name: [part[1][name] for part in shard_parts] for name in columns}
+    present_parts: Dict[str, List[np.ndarray]] = {name: [part[2][name] for part in shard_parts] for name in columns}
 
     keys = np.concatenate(key_parts) if key_parts else np.zeros(0, dtype=np.int64)
     file_id, line = rows_module.split_row_keys(keys)

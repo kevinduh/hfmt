@@ -29,11 +29,12 @@ each side, which turns full-width digits, brackets and punctuation into the ordi
 
 The filters are the default ones: conditions on columns (`equals`, `in`, `at_least`, `at_most`,
 `drop_top_fraction`, `drop_bottom_fraction`, `keep_top_rows`, `keep_bottom_rows`). The pipeline yaml
-has one, `basic`, which drops only rows that are wrong whatever the use:
+has one, `basic`, which drops only rows that are wrong whatever the use. Its input is the rows that
+`deduplicate/exact_pair` keeps, so that filter is run first:
 
 ```yaml
 basic:
-  input: all
+  input: deduplicate/exact_pair
   keep:
     - {column: has_empty_side, equals: false}
     - {column: source_equals_target, equals: false}

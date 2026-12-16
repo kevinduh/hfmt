@@ -58,21 +58,6 @@ ignore:
 #                  array_tasks: 4 at most, the per-user GPU limit. The GPU type of one launch is
 #                  changed on the command line: --gres gpu:l40s:1
 steps:
-  # Lengths in characters, the ratio, empty and identical sides, junk-rule columns. CPU, no model.
-  - name: length_statistics
-    type: length_statistics
-    input: all
-    slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
-    array_tasks: 8
-    filters:
-      # Rows that are wrong whatever the use. Length, ratio and junk-rule limits are added as
-      # further filters once the report shows the distributions (README.md of the step).
-      basic:
-        input: all
-        keep:
-          - {column: has_empty_side, equals: false}
-          - {column: source_equals_target, equals: false}
-
   # Per row: how many earlier rows have the same pair, source or target (as exact, normalised and
   # loose text), and whether a side equals a held-out line. CPU, no model; one task reads all rows.
   - name: deduplicate
@@ -90,3 +75,19 @@ steps:
         keep:
           - {column: pair_exact_earlier_copies, at_most: 0}
           - {column: equals_heldout_exact, equals: false}
+
+  # Lengths in characters, the ratio, empty and identical sides, junk-rule columns. CPU, no model.
+  - name: length_statistics
+    type: length_statistics
+    input: all
+    slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
+    array_tasks: 8
+    filters:
+      # Rows that are wrong whatever the use, of the rows deduplicate/exact_pair keeps. Length, ratio
+      # and junk-rule limits are added as further filters once the report shows the distributions
+      # (README.md of the step).
+      basic:
+        input: deduplicate/exact_pair
+        keep:
+          - {column: has_empty_side, equals: false}
+          - {column: source_equals_target, equals: false}

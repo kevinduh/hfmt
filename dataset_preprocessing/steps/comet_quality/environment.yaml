@@ -15,6 +15,8 @@ dependencies:
       - -r ../../core/requirements.txt
       # pyarrow 26 refuses numpy below 2 when it is imported, and its metadata does not say so.
       - pyarrow<26
+      # COMET and the torchmetrics 0.10 it requires import pkg_resources, which setuptools 82 removed.
+      - setuptools<82
       # Pinned exactly: COMET's scores change between versions. 2.2.7 brings pytorch-lightning 2,
       # transformers 4 and entmax with it.
       - unbabel-comet==2.2.7

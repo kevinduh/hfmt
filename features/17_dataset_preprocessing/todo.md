@@ -1197,6 +1197,63 @@ not the `keep:` lines. Option 1 of the answer was chosen for the todo: drop or k
 - [ ] README of the step and plan §4 ("filters"): the corpus condition, with php and the title
       corpora as the example.
 
+### W2. Built another way on 2026-12-17: a step of its own
+
+Asked for on 2026-12-17: leave datasets out by `file_id`, as a step's filter. Built as the step
+`dataset_selection`, with no change to the core, the engine or the page. The items above (a
+`corpus` condition in every filter, written by the page's dataset tick boxes) are not built; they
+stay open in case the tick boxes should print `keep:` lines.
+
+- [x] `steps/dataset_selection/step.py`: the column `dataset` (the corpus of the row's file); the
+      filter setting `exclude_file_ids` becomes the condition "`dataset` is one of the others"
+      through `Step.filter_conditions`. A value that is not a `file_id` of `files:` and a list that
+      leaves out every dataset stop the filter.
+- [x] `conf/wmt25_jpn-zho.yaml`: the step is the first one, with the filter `selected`
+      (`exclude_file_ids: []`). Asked for on 2026-12-17: the selection comes first and is the input
+      of `deduplicate` and of `deduplicate/exact_pair`; recomputing `deduplicate` is accepted.
+- [x] `steps/deduplicate/step.py`: copies are counted among the rows of the step's input, not among
+      all ingested rows. `counted_rows.json` in the step's folder names the row list the stored
+      counts were made among; with another input `compute` stops before submitting (and the job
+      stops too) and says to remove the step's folder. Values without that file count as made among
+      all rows. Rows outside the input (`--rows`) are refused.
+- [x] READMEs of both steps and of the pipeline: the order, and what to run after a change of the
+      selection.
+- [x] Asked for on 2026-12-17: the `deduplicate` filter as strict as possible. `exact_pair` is
+      replaced by `strict` in the yaml: no earlier row with the same source or the same target, and
+      no held-out line, all as loose text. `length_statistics/basic` reads `deduplicate/strict`.
+      What it removes is not measured (the step's README has what is known). The tests still name
+      `exact_pair` and are stale.
+- [x] Asked for on 2026-12-17 ("update the defaults you think are valid", for a training set of
+      under a million rows): `selected` leaves out the files 11 to 20 (titles, software strings,
+      scripture: 3,393,865 rows); a second `length_statistics` filter `strict` reads `basic`
+      (minimum and maximum length, ratio, non-letter share, matching numbers and brackets, repeated
+      runs), and `language_id/jpn_cmn` reads it. Starting values, to be tried on the report pages.
+- [ ] `steps/dataset_selection/test_step.py`: not written (2026-12-17: code only).
+
+**Result (2026-12-17).** The pipeline yaml loads with the step, and on four made-up row ids the
+column and the condition come out as expected (file ids 15, 19 and 20 left out: 18 corpora stay;
+an unknown id, a string and a list of every id each stop with a message). A check on seven made-up
+rows in three corpora, the first left out: its rows get no `deduplicate` value, a pair that is also
+in the first corpus has 0 earlier copies in the second, `exact_pair` keeps 3 of 5 rows, and after
+the selection was changed both the check before a launch and the job stop. No test file, the
+existing tests were not run (those of `deduplicate` may be stale), nothing run on the sample or
+the data.
+
+### Done when (W2)
+- [ ] On made-up rows in three corpora: the column holds each row's corpus; `exclude_file_ids`
+      keeps exactly the rows of the other files, alone and with a `keep:` condition; `[]` keeps
+      every row; an unknown file id fails with its value in the message.
+- [ ] `deduplicate` on made-up rows in three corpora with one left out: the counts equal those of
+      the same rows ingested without that corpus; the left-out rows have no value; a changed
+      selection stops `compute` with the folder to remove in the message; values without
+      `counted_rows.json` pass when the input holds every row and stop when it does not.
+- [ ] The step's page opens on `selected` with the left-out datasets not ticked among the values
+      of `dataset` (the page test with node).
+- [ ] Cluster: `compute` and `filter` on the real data; the rows kept per dataset equal the
+      report's rows per dataset for the files that stay, and 0 for the others. With
+      `exclude_file_ids: []`, `compute deduplicate` finds nothing to do and `exact_pair` keeps the
+      26,728,041 rows it kept on 2026-12-15.
+
 ### Done when
 - [ ] On made-up rows in two corpora: `in` and `not_in` keep exactly the rows of the named corpora,
       alone and with a condition on a column; an unknown corpus name fails at load time with its

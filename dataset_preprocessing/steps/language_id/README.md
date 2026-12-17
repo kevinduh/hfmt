@@ -40,11 +40,11 @@ The filters are the default ones (conditions on columns) plus one setting:
   `{column: target_script, in: [simplified, undetermined]}`, so `filter.yaml` records what it
   passes and the report page shows it as ticked boxes.
 
-The pipeline yaml has one filter, `jpn_cmn`, on the rows `length_statistics/basic` keeps:
+The pipeline yaml has one filter, `jpn_cmn`, on the rows `length_statistics/strict` keeps:
 
 ```yaml
 jpn_cmn:
-  input: length_statistics/basic
+  input: length_statistics/strict
   include_traditional: false    # true keeps the rows whose target is Traditional Chinese
   keep:
     - {column: source_label, equals: jpn_Jpan}
@@ -69,7 +69,7 @@ lines; the report shows the probability by line length.
 ```bash
 SAMPLE=1 bash dataset_preprocessing/launch.sh compute <yaml> language_id      # the sample first
 bash dataset_preprocessing/launch.sh compute <yaml> language_id
-bash dataset_preprocessing/launch.sh filter  <yaml> language_id jpn_cmn       # after deduplicate/exact_pair and length_statistics/basic
+bash dataset_preprocessing/launch.sh filter  <yaml> language_id jpn_cmn       # after deduplicate/strict, length_statistics/basic and length_statistics/strict
 ```
 
 - **The model file (781 MB) is downloaded once**, by the first task that needs it, into

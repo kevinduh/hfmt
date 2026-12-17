@@ -16,6 +16,56 @@ cp dataset_preprocessing/local_setting.sh.example dataset_preprocessing/local_se
 ```
 
 GPU steps get their own environment: `install.sh <comet_quality|laser_similarity|labse_similarity>`.
+Each is about 4.3 GB to download (torch and its CUDA packages), and conda prints nothing while pip works.
+
+## Models (once per cluster, on the login node)
+
+A step downloads its model when its first task loads it. A compute node's download of the
+`language_id` model was refused (HTTP 403, 2026-12-16), so pull the models on the login node before
+the first run. `hf` comes with the `hfmt` environment and with the `comet_quality` one.
+
+```bash
+# if local_setting.sh sets HF_HOME or HF_TOKEN: source dataset_preprocessing/local_setting.sh
+
+# language_id: GlotLID (781 MB), next to the work folders, where the step looks for it
+revision=4f3ae7047429cd39a273cd98a64e96b26a3402d7
+hf download cis-lmu/glotlid model_v4.bin --revision $revision \
+    --local-dir $HFMT_PREPROCESS_WORK_DIR/models/cis-lmu--glotlid/$revision
+
+# cometkiwi22: the checkpoint (2.3 GB) and its encoder's config and tokenizer
+hf download Unbabel/wmt22-cometkiwi-da
+hf download microsoft/infoxlm-large --exclude "pytorch_model.bin"
+
+# labse_similarity: the safetensors weights only (1.9 GB of the repository's 9.4 GB)
+hf download sentence-transformers/LaBSE --exclude "*.h5" "*.msgpack" "*.onnx" "*pytorch_model.bin"
+
+# laser_similarity: not on the hub; loading it once fetches its three files into ~/.cache/laser_encoders
+dataset_preprocessing/steps/laser_similarity/env/bin/python -c \
+    "from laser_encoders import LaserEncoderPipeline; LaserEncoderPipeline(laser='laser2')"
+```
+
+The larger COMET checkpoints, when their steps are to run (71 GB together: check the quota of the
+cache's folder, or set `HF_HOME` in `local_setting.sh`):
+
+| Step | Checkpoint | Size | Its encoder |
+|---|---|---|---|
+| `cometkiwi23_xl` | `Unbabel/wmt23-cometkiwi-da-xl` | 14.0 GB | `facebook/xlm-roberta-xl` |
+| `xcomet_xl` | `Unbabel/XCOMET-XL` | 13.9 GB | `facebook/xlm-roberta-xl` |
+| `xcomet_xxl` | `Unbabel/XCOMET-XXL` | 42.9 GB | `facebook/xlm-roberta-xxl` |
+
+```bash
+hf download Unbabel/XCOMET-XXL
+hf download facebook/xlm-roberta-xxl --exclude "*.bin" "*.safetensors"    # config and tokenizer only
+```
+
+- **The COMET checkpoints are gated.** Accept their licences on the Hugging Face account, then
+  `hf auth login` or `export HF_TOKEN=...` in `local_setting.sh`.
+- **The Hugging Face downloads have no `--local-dir`** (GlotLID excepted): COMET and
+  sentence-transformers look in the Hugging Face cache.
+- **Not shown yet.** Which encoder a checkpoint names (the `pretrained_model:` line of its
+  `hparams.yaml` says) and that COMET needs only the encoder's config and tokenizer are from
+  COMET's code, not from a run. If a job with the files in place still fails on a request to the
+  hub, `export HF_HUB_OFFLINE=1` in `local_setting.sh` makes the libraries read the cache only.
 
 ## Running a pipeline (cluster login node)
 
@@ -51,6 +101,7 @@ report adds and its limits. The pipeline yaml names them in the order they are m
 
 | Step in the yaml | Folder | Runs on | What it stores per row |
 |---|---|---|---|
+| `dataset_selection` | `steps/dataset_selection` | CPU | the row's dataset (corpus), so its filter can leave datasets out by `file_id` |
 | `deduplicate` | `steps/deduplicate` | CPU | earlier rows with the same pair, source or target; whether a side equals a held-out line |
 | `length_statistics` | `steps/length_statistics` | CPU | lengths in characters, the ratio, empty and identical sides, junk-rule columns |
 | `language_id` | `steps/language_id` | CPU | GlotLID's label and probability, kana and Han counts per side; the script of the target |
@@ -58,9 +109,15 @@ report adds and its limits. The pipeline yaml names them in the order they are m
 | `labse_similarity` | `steps/labse_similarity` | GPU, own environment | cosine similarity of the two sides' LaBSE embeddings; whether a side was cut |
 | `laser_similarity` | `steps/laser_similarity` | GPU, own environment | cosine similarity of the two sides' LASER embeddings |
 
-- **The CPU steps' filters are chained**: `deduplicate/exact_pair` reads all rows,
-  `length_statistics/basic` reads what it keeps, and `language_id/jpn_cmn` reads what `basic`
-  keeps. Run the filters in that order. The model steps take `language_id/jpn_cmn` as their input.
+- **The CPU steps' filters are chained**: `dataset_selection/selected` reads all rows and leaves
+  out the datasets its `exclude_file_ids` names; `deduplicate/strict` reads what it keeps,
+  `length_statistics/basic` reads what that keeps, `length_statistics/strict` reads what `basic`
+  keeps, and `language_id/jpn_cmn` reads what `length_statistics/strict` keeps. Run the filters
+  in that order. The model steps take `language_id/jpn_cmn` as
+  their input.
+- **`deduplicate` is computed on the selection, not on all rows**: it counts copies among the
+  selected datasets. So `dataset_selection` and its filter run before `compute deduplicate`, and
+  after a change of the selection `deduplicate` is computed again from nothing (its README).
 - **A model step starts with its environment and a pilot shard**:
   `bash dataset_preprocessing/install.sh comet_quality`, then
   `LIMIT_SHARDS=1 bash $launch compute $pipeline cometkiwi22`. The first task downloads the

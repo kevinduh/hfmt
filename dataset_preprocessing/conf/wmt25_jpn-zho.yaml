@@ -58,23 +58,49 @@ ignore:
 #                  array_tasks: 4 at most, the per-user GPU limit. The GPU type of one launch is
 #                  changed on the command line: --gres gpu:l40s:1
 steps:
+  # The first step: which datasets (corpora) are used at all. It stores the dataset of every row, and
+  # its filter leaves whole datasets out by file_id (files: above). Every later step works on what
+  # `selected` keeps: deduplicate takes it as its input, and the other filters follow from there.
+  # CPU, no model.
+  - name: dataset_selection
+    type: dataset_selection
+    input: all
+    slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
+    array_tasks: 8
+    filters:
+      selected:
+        input: all
+        # Left out (3,393,865 rows, 12.4 %): datasets whose rows are not sentences, or not in the
+        # register of the task. No score can judge a title, and the other steps would keep or drop
+        # such rows close to arbitrarily.
+        #   19, 20          wikititles, xlent: titles and entity names (3,057,399 rows)
+        #   13 to 18        kde4, openoffice, php, gnome, ubuntu x2: software interface strings
+        exclude_file_ids: [13, 14, 15, 16, 17, 18, 19, 20]
+
   # Per row: how many earlier rows have the same pair, source or target (as exact, normalised and
-  # loose text), and whether a side equals a held-out line. CPU, no model; one task reads all rows.
+  # loose text), and whether a side equals a held-out line. Copies are counted among the selected
+  # datasets, so after a change of `selected` the step is computed again (its README.md). CPU, no
+  # model; one task reads all its rows.
   - name: deduplicate
     type: deduplicate
-    input: all
+    input: dataset_selection/selected
     slurm: {partition: cpu, time: "1:00:00", mem_gb: 16, cpus: 1}
     heldout_files:    # [source file, target file] under heldout_dir
       - [wmt24pp/wmt24pp.ja, wmt24pp/wmt24pp.zh]                                       # dev: WMT24++
       - [wmt_devsets/txt/wmttest2024.ja-zh.ja, wmt_devsets/txt/wmttest2024.ja-zh.zh]   # test: WMT24
     filters:
-      # One row of every exact pair, and no row whose source or target is a line of the dev or the
-      # test set. Other comparisons (README.md of the step) are tried on the step's report page.
-      exact_pair:
-        input: all
+      # The strictest filter the step's columns allow: a row stays only if no earlier row has the
+      # same source and none has the same target, and neither side is a line of the dev or the
+      # test set, all as loose text (digits alike; punctuation, symbols and spaces ignored). Loose
+      # includes exact and normalised copies, and a copy of the pair is a copy of both sides, so
+      # the first line follows from the next two. What it costs: README.md of the step.
+      strict:
+        input: dataset_selection/selected
         keep:
-          - {column: pair_exact_earlier_copies, at_most: 0}
-          - {column: equals_heldout_exact, equals: false}
+          - {column: pair_loose_earlier_copies, at_most: 0}
+          - {column: source_loose_earlier_copies, at_most: 0}
+          - {column: target_loose_earlier_copies, at_most: 0}
+          - {column: equals_heldout_loose, equals: false}
 
   # Lengths in characters, the ratio, empty and identical sides, junk-rule columns. CPU, no model.
   - name: length_statistics
@@ -83,14 +109,32 @@ steps:
     slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
     array_tasks: 8
     filters:
-      # Rows that are wrong whatever the use, of the rows deduplicate/exact_pair keeps. Length, ratio
+      # Rows that are wrong whatever the use, of the rows deduplicate/strict keeps. Length, ratio
       # and junk-rule limits are added as further filters once the report shows the distributions
       # (README.md of the step).
       basic:
-        input: deduplicate/exact_pair
+        input: deduplicate/strict
         keep:
           - {column: has_empty_side, equals: false}
           - {column: source_equals_target, equals: false}
+      # Precision first, for a training set of under a million rows: a rule that also drops good
+      # rows costs nothing when 1 row in 27 is kept. Starting values, to be tried on the step's
+      # report page (README.md of the step says where each comes from).
+      strict:
+        input: length_statistics/basic
+        keep:
+          - {column: source_characters, at_least: 10}     # about 5 tokens, the minimum several WMT systems use
+          - {column: target_characters, at_least: 8}
+          - {column: source_characters, at_most: 1000}    # longer than any quality model reads
+          - {column: target_characters, at_most: 1000}
+          - {column: length_ratio, at_least: 0.33}        # the 1st and the 99th percentile of all rows
+          - {column: length_ratio, at_most: 3.75}
+          - {column: source_non_letter_share, at_most: 0.5}
+          - {column: target_non_letter_share, at_most: 0.5}
+          - {column: numbers_match, equals: true}
+          - {column: brackets_match, equals: true}
+          - {column: source_longest_repeated_run, at_most: 6}    # 6 is a double ellipsis; 7 and more is junk
+          - {column: target_longest_repeated_run, at_most: 6}
 
   # Per side: GlotLID's label and its probability, kana and Han character counts; for the target, the
   # script (Simplified, Traditional or undetermined) by its characters. CPU; the model file is
@@ -101,11 +145,11 @@ steps:
     slurm: {partition: cpu, time: "2:00:00", mem_gb: 8, cpus: 1}
     array_tasks: 8
     filters:
-      # A Japanese source and a Mandarin target without kana, of the rows length_statistics/basic
+      # A Japanese source and a Mandarin target without kana, of the rows length_statistics/strict
       # keeps. Stricter rules (kana required in the source, a probability threshold) are conditions
       # to add once the report shows what they cost (README.md of the step).
       jpn_cmn:
-        input: length_statistics/basic
+        input: length_statistics/strict
         include_traditional: false    # true keeps the rows whose target is Traditional Chinese
         keep:
           - {column: source_label, equals: jpn_Jpan}
@@ -114,7 +158,7 @@ steps:
 
   # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1); none runs until
   # then. Their input is what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that
-  # passed deduplicate/exact_pair, length_statistics/basic and jpn_cmn itself.
+  # passed deduplicate/strict, length_statistics/basic and strict, and jpn_cmn itself.
 
   # CometKiwi 2022 (0.6B parameters): the quality score of every row the CPU steps keep.
   - name: cometkiwi22

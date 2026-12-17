@@ -1066,6 +1066,15 @@ Not in the first build. Each can be added without changing what is already compu
 
 - A filter condition on the dataset (todo W): `{column: corpus, in | not_in: [...]}`, which the
   page's dataset tick boxes would print as a `keep:` line. Thresholds per dataset only if needed.
+  As built (2026-12-17): leaving datasets out is the step `dataset_selection` instead (a `dataset`
+  column and the filter setting `exclude_file_ids`; no core change). It is the first step:
+  `dataset_selection/selected` is the input of `deduplicate` and of `deduplicate/exact_pair`, and
+  `deduplicate` counts copies among its input rows, no longer among all ingested rows. After a
+  change of the selection `deduplicate` is computed again from nothing; it stops when its stored
+  counts were made among other rows. The condition in every filter is not built.
+  The same day the yaml's `deduplicate` filter became `strict` in place of `exact_pair`: loose
+  text, the pair and each side on its own, and the loose held-out comparison. This is the
+  one-sided `loose` variant that §4 kept as an option; its cost on the data is not measured yet.
 - On the report pages: relative conditions set by a control (the server could resolve them on
   all rows), more than one other step's columns on a page, and typing a threshold that is not a
   slider stop.

@@ -9,13 +9,16 @@ shows with a control per comparison. It also stores whether a side equals a line
 (dev or test) files, and the nine hashes the counts were made from.
 
 "Before" is the order of the data: the order of ``files:`` in the pipeline yaml. Copies are counted
-among all ingested rows, so the step reads every shard once, whatever rows it is asked for; it is
-one task. It needs no model and runs in the shared CPU environment. See README.md.
+among the rows of the step's ``input:`` (with ``dataset_selection/selected``: the selected datasets),
+so the step reads every shard of them once; it is one task. The counts of every row depend on that
+row list: the step notes which one it counted among and refuses to go on with another. It needs no
+model and runs in the shared CPU environment. See README.md.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import unicodedata
 from dataclasses import dataclass
@@ -23,6 +26,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from dataset_preprocessing.core import rows as rows_module
+from dataset_preprocessing.core.atomic import atomic_write_json
+from dataset_preprocessing.core.filtering import row_list_digest
 from dataset_preprocessing.core.step import Column, ShardRows, Step, StepError
 from dataset_preprocessing.core.store import WorkFolder
 
@@ -36,6 +42,8 @@ FINGERPRINT_SETTINGS = ["heldout_files"]
 MATCHES = ("pair", "source", "target")  # which text is compared
 TEXT_LEVELS = ("exact", "normalised", "loose")  # how it is compared
 PAIR_SEPARATOR = "\n"  # a pair is hashed as the source, a line break, the target; no side holds a line break
+
+COUNTED_ROWS_FILE = "counted_rows.json"  # in the step's folder: the row list the stored counts were made among
 
 _TEXT_LEVEL_MEANINGS = {
     "exact": "the text as it is",
@@ -166,15 +174,28 @@ def earlier_copies(hashes: np.ndarray) -> np.ndarray:
 
 @dataclass
 class AllRows:
-    """The step's values for every ingested row, in the order of the data."""
+    """The step's values for every row of its input, in the order of the data."""
 
     keys: np.ndarray
     by_key: np.ndarray  # the positions of the rows, sorted by their key
     columns: Dict[str, np.ndarray]
 
     def positions_of(self, keys: np.ndarray) -> np.ndarray:
-        """Where the given rows are in the columns."""
-        return self.by_key[np.searchsorted(self.keys, keys, sorter=self.by_key)]
+        """Where the given rows are in the columns. Fails on a row that is not among them."""
+        keys = np.asarray(keys, dtype=np.int64)
+        if self.keys.size == 0:
+            if keys.size:
+                raise StepError("deduplicate: the step's input holds no rows.")
+            return np.zeros(0, dtype=np.int64)
+        in_sorted = np.minimum(np.searchsorted(self.keys, keys, sorter=self.by_key), self.keys.size - 1)
+        positions = self.by_key[in_sorted]
+        outside = int((self.keys[positions] != keys).sum())
+        if outside:
+            raise StepError(
+                f"deduplicate: {outside:,} of the rows to compute are not rows of the step's input. Copies are counted "
+                "among the input in the pipeline yaml, so the step cannot be launched with other rows (--rows)."
+            )
+        return positions
 
 
 def read_lines(path: str) -> List[str]:
@@ -221,11 +242,46 @@ class DeduplicateStep(Step):
         return file_pairs
 
     def check_compute(self) -> None:
-        """Before the compute's jobs are submitted: the held-out files exist."""
+        """Before the compute's jobs are submitted: the held-out files exist, and the stored counts were made among the input."""
         for file_pair in self.heldout_file_pairs():
             for path in file_pair:
                 if not os.path.isfile(path):
                     raise StepError(f"Step '{self.name}': there is no held-out file {path}.")
+        self.input_rows()
+
+    # -- the rows the copies are counted among -----------------------------------------------------
+
+    def input_rows(self, note: bool = False) -> np.ndarray:
+        """The rows of the step's ``input:`` (sorted keys), after checking that the stored counts were made among them.
+
+        A count says how many rows of the input come before a row with the same text, so every stored
+        count belongs to one row list. ``counted_rows.json`` in the step's folder names it. When the
+        input is another row list now (the selection of datasets was changed and its filter run
+        again), the stored counts no longer hold and the step stops. ``note``: write the file when it
+        is not there (a job does; the check before a launch does not).
+        """
+        work_folder = WorkFolder(self.pipeline.work_folder)
+        keys = rows_module.resolve_row_list(self.config.input, work_folder)
+        digest = row_list_digest(keys)
+        record_path = os.path.join(work_folder.step_dir(self.name), COUNTED_ROWS_FILE)
+        if os.path.isfile(record_path):
+            with open(record_path, encoding="utf-8") as handle:
+                counted_digest = json.load(handle)["digest"]
+        elif any(os.path.isfile(work_folder.marker(self.name, shard)) for shard in work_folder.shard_indices()):
+            # Values without the file: stored before 2026-12-17, when copies were counted among all ingested rows.
+            counted_digest = row_list_digest(work_folder.all_row_keys())
+        else:
+            counted_digest = None
+        if counted_digest is not None and counted_digest != digest:
+            raise StepError(
+                f"Step '{self.name}': its stored counts were made among other rows than its input "
+                f"({', '.join(self.config.input)}) holds now: {keys.size:,} rows. A count depends on every row of the "
+                f"input, so the stored values cannot be added to. Remove {work_folder.step_dir(self.name)} "
+                "(the step's columns and its filters' row lists), then compute the step and run its filters again."
+            )
+        if note and not os.path.isfile(record_path):
+            atomic_write_json(record_path, {"input": list(self.config.input), "rows": int(keys.size), "digest": digest})
+        return keys
 
     def heldout_hashes(self) -> Dict[str, Dict[str, np.ndarray]]:
         """The lines of the held-out files as sorted hashes: per side (``source``, ``target``) and text level.
@@ -245,18 +301,23 @@ class DeduplicateStep(Step):
     # -- pass 1 --------------------------------------------------------------------------------
 
     def all_rows(self) -> AllRows:
-        """Hash every ingested row and count its earlier copies. Done once per process: minutes for 27 million rows."""
+        """Hash every row of the step's input and count its earlier copies among them. Done once per process: minutes for 27 million rows."""
         if self._all_rows is not None:
             return self._all_rows
         work_folder = WorkFolder(self.pipeline.work_folder)
+        input_keys = self.input_rows(note=True)
         key_parts: List[np.ndarray] = []
         hash_parts: Dict[str, List[np.ndarray]] = {hash_column(match, text): [] for match in MATCHES for text in TEXT_LEVELS}
         for shard in work_folder.shard_indices():  # in the order of the data
-            key_parts.append(work_folder.read_shard_rows(shard))
-            hashes = hashes_of_rows(
-                work_folder.read_shard_text(shard, self.pipeline.source_language),
-                work_folder.read_shard_text(shard, self.pipeline.target_language),
-            )
+            shard_keys = work_folder.read_shard_rows(shard)
+            in_input = rows_module.contains(input_keys, shard_keys)
+            if not in_input.any():
+                continue
+            positions = np.flatnonzero(in_input)
+            source = work_folder.read_shard_text(shard, self.pipeline.source_language)
+            target = work_folder.read_shard_text(shard, self.pipeline.target_language)
+            key_parts.append(shard_keys[positions])
+            hashes = hashes_of_rows([source[position] for position in positions], [target[position] for position in positions])
             for name, values in hashes.items():
                 hash_parts[name].append(values)
         keys = np.concatenate(key_parts) if key_parts else np.zeros(0, dtype=np.int64)

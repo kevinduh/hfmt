@@ -121,7 +121,7 @@ steps:
       # rows costs nothing when 1 row in 27 is kept. Starting values, to be tried on the step's
       # report page (README.md of the step says where each comes from).
       strict:
-        input: length_statistics/basic
+        input: deduplicate/strict
         keep:
           - {column: length_statistics.source_characters, at_least: 10}
           - {column: length_statistics.source_characters, at_most: 50}

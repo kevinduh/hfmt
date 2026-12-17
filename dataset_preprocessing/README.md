@@ -37,7 +37,9 @@ hf download Unbabel/wmt22-cometkiwi-da
 hf download microsoft/infoxlm-large --exclude "pytorch_model.bin"
 
 # labse_similarity: the safetensors weights only (1.9 GB of the repository's 9.4 GB)
-hf download sentence-transformers/LaBSE --exclude "*.h5" "*.msgpack" "*.onnx" "*pytorch_model.bin"
+# (several patterns go through Python: the `hf` of the two environments reads a list of them differently)
+python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/LaBSE', \
+    ignore_patterns=['*.h5', '*.msgpack', '*.onnx', '*pytorch_model.bin'])"
 
 # laser_similarity: not on the hub; loading it once fetches its three files into ~/.cache/laser_encoders
 dataset_preprocessing/steps/laser_similarity/env/bin/python -c \
@@ -55,7 +57,9 @@ cache's folder, or set `HF_HOME` in `local_setting.sh`):
 
 ```bash
 hf download Unbabel/XCOMET-XXL
-hf download facebook/xlm-roberta-xxl --exclude "*.bin" "*.safetensors"    # config and tokenizer only
+# config and tokenizer only
+python -c "from huggingface_hub import snapshot_download; snapshot_download('facebook/xlm-roberta-xxl', \
+    ignore_patterns=['*.bin', '*.safetensors'])"
 ```
 
 - **The COMET checkpoints are gated.** Accept their licences on the Hugging Face account, then
@@ -118,7 +122,7 @@ report adds and its limits. The pipeline yaml names them in the order they are m
   out the datasets its `exclude_file_ids` names; `deduplicate/strict` reads what it keeps,
   `length_statistics/strict` reads what that keeps, and `language_id/jpn_cmn` reads what
   `length_statistics/strict` keeps. Run the filters in that order. The model steps take
-  `language_id/jpn_cmn` as their input.
+  all rows as their input, so a change of these filters needs no new scores.
 - **`deduplicate` is computed on the selection, not on all rows**: it counts copies among the
   selected datasets. So `dataset_selection` and its filter run before `compute deduplicate`, and
   after a change of the selection `deduplicate` is computed again from nothing (its README).

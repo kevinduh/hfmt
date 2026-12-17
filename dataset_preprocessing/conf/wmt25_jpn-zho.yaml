@@ -157,16 +157,16 @@ steps:
           - {column: language_id.target_script, in: ["simplified", "undetermined"]}
 
   # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1). Their input is
-  # what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that passed
-  # dataset_selection/selected, deduplicate/strict, length_statistics/strict and jpn_cmn itself.
+  # every row, so a filter of the CPU steps can change without scoring again; --rows <row list> on
+  # the command line scores one row list only. time: about three times the longest task's estimate.
 
-  # CometKiwi 2022 (0.6B parameters): the quality score of every row the CPU steps keep.
+  # CometKiwi 2022 (0.6B parameters): the quality score.
   - name: cometkiwi22
     type: comet_quality
     model: Unbabel/wmt22-cometkiwi-da
     batch_size: 64
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "6:00:00", mem_gb: 32, cpus: 4}
     array_tasks: 4
     filters:
       # The plan's example of a relative cut, to be replaced once the report is read.
@@ -179,39 +179,38 @@ steps:
   # No filter yet: papers cut at 0.5 to 0.7, and one keeps 0.4 to 0.9.
   - name: labse_similarity
     type: labse_similarity
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "8:00:00", mem_gb: 32, cpus: 4}
     array_tasks: 4
 
   # LASER2 cosine similarity. One more column: half the rows were mined with LASER in the first place.
   - name: laser_similarity
     type: laser_similarity
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "4:00:00", mem_gb: 32, cpus: 4}
     array_tasks: 4
 
-  # The larger COMET checkpoints: launched only once the check against published annotations and the
-  # reports above support it, on rows chosen then (--rows, or a new input here).
+  # The larger COMET checkpoints.
   - name: cometkiwi23_xl
     type: comet_quality
     model: Unbabel/wmt23-cometkiwi-da-xl      # 3.5B parameters
     batch_size: 32
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "48:00:00", mem_gb: 48, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 48, cpus: 4}
     array_tasks: 4
 
   - name: xcomet_xl
     type: comet_quality
     model: Unbabel/XCOMET-XL                  # 3.5B parameters
     batch_size: 32
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "48:00:00", mem_gb: 48, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 48, cpus: 4}
     array_tasks: 4
 
   - name: xcomet_xxl
     type: comet_quality
     model: Unbabel/XCOMET-XXL                 # 10.7B parameters: a100 or l40s, in half precision
     batch_size: 16
-    input: language_id/jpn_cmn
-    slurm: {partition: gpu, gres: "gpu:a100:1", time: "96:00:00", mem_gb: 64, cpus: 4}
+    input: all
+    slurm: {partition: gpu, gres: "gpu:a100:1", time: "72:00:00", mem_gb: 64, cpus: 4}
     array_tasks: 4

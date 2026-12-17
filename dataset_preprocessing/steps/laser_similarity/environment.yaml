@@ -27,3 +27,5 @@ dependencies:
       - numpy==1.23.5
       - fairseq==0.12.2
       - laser_encoders==0.0.2
+      # laser_encoders downloads its model with requests, which its metadata does not list.
+      - requests

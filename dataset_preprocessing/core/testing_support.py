@@ -280,12 +280,18 @@ def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, hel
 
 
 def compute_step(pipeline, step_name: str, rows: Any = None) -> None:
-    """Run pass 1 of a step in this process, as one task, for the rows that have no value yet."""
+    """Run pass 1 of a step in this process, as one task, for the rows that have no value yet.
+
+    Without the worker's wait for a GPU: once a test has loaded a real model, this process holds the
+    GPU, and on the cluster (one process per GPU) the wait's probe, a process of its own, is refused.
+    """
     from dataset_preprocessing.core import runner, worker
 
     plan = runner.plan_compute(pipeline, step_name, rows=rows, tasks=1)
     if plan.pending:
-        summary = worker.run_task(runner.plan_record(plan, pipeline, "in-process"), 0, pipeline=pipeline)
+        record = runner.plan_record(plan, pipeline, "in-process")
+        record["slurm"]["gres"] = None  # the worker waits only for a launch that asked Slurm for a GPU
+        summary = worker.run_task(record, 0, pipeline=pipeline)
         assert summary.shards_failed == 0, f"{summary.shards_failed} shard(s) of '{step_name}' failed"
 
 

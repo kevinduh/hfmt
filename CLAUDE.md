@@ -268,6 +268,47 @@ the code. They, and every section a step adds, meet these expectations:
 - **Check it.** After changing a chart picture, render it and look at it: a test cannot see a
   cut-off label. The sandbox has no browser, so say so when the pages themselves were not looked at.
 
+## A new environment on Slurm: check it before launching
+
+The first time an environment is used on the cluster (a new `environment.yaml`, a reinstall, a
+changed pin), give the developer the commands that check it **before** any launch command, without
+being asked. A package's metadata does not show what breaks at import: on 2026-12-17 an install that
+had stopped half way, a pyarrow that refuses numpy 1 and a package importing a module it does not
+declare were each found only by these checks, after jobs had been submitted. In this order:
+
+1. **Install, keeping the output**: `bash dataset_preprocessing/install.sh <name> 2>&1 | tee <name>_install.log`.
+   It is complete when it ends with "Environment '<name>' installed in:".
+2. **The import check, as a job runs it** (login node, seconds), for every environment in use:
+   ```bash
+   for name in comet_quality labse_similarity laser_similarity; do
+       env=dataset_preprocessing/steps/$name/env
+       echo "== $name"
+       ls $env/installed_versions.txt
+       PYTHONNOUSERSITE=1 $env/bin/python -c "import dataset_preprocessing.core.worker" && echo "core imports"
+   done
+   ```
+3. **The control with the real model, on a GPU node**: each step's `test_step.py` in its own
+   environment, in one `srun`, on made-up sentences, with the output kept so it can be pasted back:
+   ```bash
+   source dataset_preprocessing/local_setting.sh
+   srun --partition=gpu --gres=gpu:a100:1 --cpus-per-task=4 --mem=32G --time=01:00:00 bash -c '
+   unset PYTHONPATH; export PYTHONNOUSERSITE=1
+   for name in comet_quality labse_similarity laser_similarity; do
+       echo "== $name"
+       dataset_preprocessing/steps/$name/env/bin/python dataset_preprocessing/steps/$name/test_step.py \
+           && echo "PASSED $name" || echo "FAILED $name"
+   done' 2>&1 | tee environment_tests.log
+   ```
+4. **Say what a good run looks like**: `N passed` and `PASSED <name>`, the `control:` lines, and no
+   `skipped:` line (a skip means the real model was not used, so the run shows nothing).
+5. **Only then** the pilot (`LIMIT_SHARDS=1 ... launch.sh compute`), and after it the full launch.
+
+List only the environments that are new or changed. For an environment outside
+`dataset_preprocessing/` the same order holds: the import of the entry point with that
+environment's Python, a small run on a GPU node with made-up input, then the launch. A fix found
+this way goes into the `environment.yaml`, so the next install has it, and may be applied to the
+installed environment with its own `pip` instead of a reinstall.
+
 ## Suspected bugs: quick tests before conclusions
 
 A problem found by reading code, configs or model files is **suspected** until a run shows it. Before a

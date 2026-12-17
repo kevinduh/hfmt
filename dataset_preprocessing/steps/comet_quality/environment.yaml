@@ -13,6 +13,8 @@ dependencies:
       - torch==2.10.0
       # What the core imports (ranges); numpy is held below 2 by unbabel-comet.
       - -r ../../core/requirements.txt
+      # pyarrow 26 refuses numpy below 2 when it is imported, and its metadata does not say so.
+      - pyarrow<26
       # Pinned exactly: COMET's scores change between versions. 2.2.7 brings pytorch-lightning 2,
       # transformers 4 and entmax with it.
       - unbabel-comet==2.2.7

@@ -154,9 +154,14 @@ steps:
         input: length_statistics/strict
         include_traditional: false    # true keeps the rows whose target is Traditional Chinese
         keep:
-          - {column: source_label, equals: jpn_Jpan}
-          - {column: target_label, equals: cmn_Hani}
-          - {column: target_kana_characters, at_most: 0}
+          - {column: language_id.source_label, in: ["jpn_Jpan"]}
+          - {column: language_id.source_label_probability, at_least: 0.9975}
+          - {column: language_id.source_kana_characters, at_least: 8}
+          - {column: language_id.source_han_characters, at_least: 3}
+          - {column: language_id.target_label, in: ["cmn_Hani"]}
+          - {column: language_id.target_label_probability, at_least: 0.995}
+          - {column: language_id.target_kana_characters, at_most: 0}
+          - {column: language_id.target_script, in: ["simplified", "undetermined"]}
 
   # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1); none runs until
   # then. Their input is what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that

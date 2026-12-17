@@ -1,9 +1,9 @@
-"""The report server: one page per step, answered from all rows (features/17_dataset_preprocessing, plan §7).
+"""The report server: one page per step, answered from all rows.
 
     python -m dataset_preprocessing.core.report_server <pipeline yaml> [--host <address>] [--port <number>] [--sample]
 
-It runs where the reports are looked at, on the work folder that is there (the cluster's, pulled
-with ``sync.sh``), and serves:
+It runs where the reports are looked at, on the work folder that is there (a copy of the cluster's:
+README.md, "Looking at the reports"), and serves:
 
     /                 the steps of the pipeline, with a link to each step's page
     /step/<step>      the page of one step (``report_page.html``): its columns, controls to try
@@ -26,25 +26,27 @@ import os
 import sys
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from dataset_preprocessing.core import rows as rows_module
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, ConfigError, PipelineConfig, load_pipeline
-from dataset_preprocessing.core.filtering import FilterError
-from dataset_preprocessing.core.report_engine import ColumnStore, EngineError, StepPage
-from dataset_preprocessing.core.step import StepError, load_step
-from dataset_preprocessing.core.store import StoreError
+from dataset_preprocessing.core.config import (
+    DEFAULT_STEPS_DIR,
+    PipelineConfig,
+    PipelineError,
+    command_parser,
+    run_command,
+)
+from dataset_preprocessing.core.report_engine import ColumnStore, StepPage
+from dataset_preprocessing.core.step import load_step
 
 PAGE_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_page.html")
 TITLE_PLACEHOLDER = "__REPORT_TITLE__"
 PAGES_KEPT = 2  # the last states of this many pages stay in memory; the columns are kept once, for all pages
 DEFAULT_HOST, DEFAULT_PORT = "127.0.0.1", 8000
-REQUEST_ERRORS = (EngineError, FilterError, StoreError, StepError, ConfigError, rows_module.RowListError)
 
 
 class State(BaseModel):
@@ -123,7 +125,7 @@ def create_app(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> 
     def answer(request: State, ask) -> Dict[str, Any]:
         try:
             return ask(pages.of(request.step))
-        except REQUEST_ERRORS as error:
+        except PipelineError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
     @app.get("/", response_class=HTMLResponse)
@@ -165,26 +167,21 @@ def create_app(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> 
 
 def main(arguments: Optional[Sequence[str]] = None) -> int:
     """``python -m dataset_preprocessing.core.report_server <pipeline yaml> [--host <address>] [--port <number>] [--sample]``."""
-    parser = argparse.ArgumentParser(prog="python -m dataset_preprocessing.core.report_server")
-    parser.add_argument("pipeline_yaml")
+    parser = command_parser("report_server")
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"the address to answer on; default {DEFAULT_HOST}: this machine only")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}")
-    parser.add_argument("--sample", action="store_true", help="address the sample (also: SAMPLE=1)")
-    options = parser.parse_args(arguments)
-    try:
-        pipeline = load_pipeline(options.pipeline_yaml, sample=True if options.sample else None)
+
+    def run(pipeline: PipelineConfig, options: argparse.Namespace) -> None:
         app = create_app(pipeline)
-    except REQUEST_ERRORS as error:
-        print(f"serve: {error}", file=sys.stderr)
-        return 1
-    shown = "127.0.0.1" if options.host in ("0.0.0.0", "::") else options.host
-    print(f"Report pages of pipeline '{pipeline.name}': http://{shown}:{options.port}/   (Ctrl-C stops the server)")
-    if options.host == DEFAULT_HOST:
-        print("They show rows of the data. The server answers this machine only.", flush=True)
-    else:
-        print(f"They show rows of the data, and the server answers every machine that can reach {options.host}:{options.port}.", flush=True)
-    uvicorn.run(app, host=options.host, port=options.port, log_level="warning", access_log=False)
-    return 0
+        shown = "127.0.0.1" if options.host in ("0.0.0.0", "::") else options.host
+        print(f"Report pages of pipeline '{pipeline.name}': http://{shown}:{options.port}/   (Ctrl-C stops the server)")
+        if options.host == DEFAULT_HOST:
+            print("They show rows of the data. The server answers this machine only.", flush=True)
+        else:
+            print(f"They show rows of the data, and the server answers every machine that can reach {options.host}:{options.port}.", flush=True)
+        uvicorn.run(app, host=options.host, port=options.port, log_level="warning", access_log=False)
+
+    return run_command("serve", parser, arguments, run)
 
 
 if __name__ == "__main__":

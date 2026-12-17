@@ -1,4 +1,4 @@
-"""Tests for core/filtering.py and the default filter (features/17_dataset_preprocessing, todo D2).
+"""Tests for core/filtering.py and the default filter.
 
 Ten made-up rows with known values (``testing_support.MADE_UP_VALUES``): scores 1 to 10 in ingest
 order, and source lengths 5, 3, 8, 8, 2, 9, 4, 8, 1, 7. Run standalone inside the CPU environment
@@ -17,9 +17,6 @@ from dataset_preprocessing.core.config import ConfigError  # noqa: E402
 from dataset_preprocessing.core.filtering import FilterError  # noqa: E402
 from dataset_preprocessing.core.step import StepError, load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import MADE_UP_ROWS, expect_error, made_up_scored_pipeline, run_tests  # noqa: E402
-
-ALPHA = [(1, line) for line in range(1, 7)]
-BETA = [(2, line) for line in range(1, 5)]
 
 
 def kept_scores(conditions, missing="stop", input="all", **setup):

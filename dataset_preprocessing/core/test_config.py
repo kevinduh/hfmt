@@ -1,4 +1,4 @@
-"""Tests for core/config.py (features/17_dataset_preprocessing, todo B1). Made-up pipelines only.
+"""Tests for core/config.py. Made-up pipelines only.
 
 Run standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/core/test_config.py
@@ -50,7 +50,7 @@ def test_valid_pipeline_is_read():
         (2, "second_corpus-v1.1", "second.zho_CN"),
     ]
     assert pipeline.ignore == ("notes.meta.jsonl.gz",)
-    assert pipeline.report.sample_rows == 5 and pipeline.report.length_bands == (10, 20, 40)
+    assert pipeline.report.length_bands == (10, 20, 40)
     assert pipeline.single_job_slurm.partition == "cpu" and pipeline.single_job_slurm.gres is None
 
     lengths, quality = pipeline.steps

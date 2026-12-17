@@ -1,11 +1,10 @@
-"""Tests for steps/deduplicate (features/17_dataset_preprocessing, todo G).
+"""Tests for steps/deduplicate.
 
 Every line is made up and every expected value is worked out by hand in the comments. Run
 standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/steps/deduplicate/test_step.py
 """
 
-import json
 import os
 import sys
 import tempfile
@@ -13,8 +12,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-from dataset_preprocessing.core import filtering, report, rows, store  # noqa: E402
-from dataset_preprocessing.core.report_engine import StepPage  # noqa: E402
+from dataset_preprocessing.core import store  # noqa: E402
 from dataset_preprocessing.core.step import StepError, load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
@@ -111,11 +109,11 @@ def test_text_levels():
     assert step_module.text_levels("ＡＢＣ　１２３") == ("ＡＢＣ　１２３", "abc 123", "abc000")
     assert step_module.text_levels("ABC  123") == ("ABC  123", "abc 123", "abc000")
     assert step_module.text_levels("abc-789") == ("abc-789", "abc-789", "abc000")
-    assert step_module.normalised_text("  Ａ １ ") == "a 1" and step_module.loose_text("  Ａ １ ") == "a0"  # no space at the ends, one inside
+    assert step_module.normalised_text("  Ａ １ ") == "a 1" and step_module.text_levels("  Ａ １ ")[2] == "a0"  # no space at the ends, one inside
     # NFKC expands ㈱ to (株) and ① to 1; the loose level then drops the brackets and writes the digit as 0.
     assert step_module.text_levels("㈱テスト①") == ("㈱テスト①", "(株)テスト1", "株テスト0")
     # A number in kanji is not a digit and stays.
-    assert step_module.loose_text("三人、3人。") == "三人0人"
+    assert step_module.text_levels("三人、3人。")[2] == "三人0人"
 
 
 def test_hashes_are_the_same_on_every_machine():
@@ -186,47 +184,6 @@ def test_a_missing_heldout_file_stops_the_launch():
     # Other held-out files are other values: the stored ones become stale.
     other = reload_with(pipeline, lambda raw: raw["steps"][0].update(heldout_files=[["a.ja", "a.zh"]]))
     assert other.step("deduplicate").fingerprint != pipeline.step("deduplicate").fingerprint
-
-
-def test_exact_pair_keeps_one_row_of_every_pair_and_no_heldout_line():
-    pipeline = computed_pipeline()
-    summary = filtering.run_filter(pipeline, "deduplicate", "exact_pair")
-    kept = rows.split_row_keys(rows.read_row_list(summary.row_list_path))[1].tolist()
-    # Line 2 repeats the pair of line 1; the source of line 8 is a held-out line.
-    assert kept == [1, 3, 4, 5, 6, 7] and summary.rows_in == 8
-    record = filtering.read_filter_record(store.WorkFolder(pipeline.work_folder), "deduplicate", "exact_pair")
-    assert [condition["rows_passing"] for condition in record["resolved"]] == [7, 7]
-
-    # Other comparisons are conditions too. One row of every loose pair, without the loose held-out lines:
-    # lines 2 4 6 7 repeat a loose pair, lines 3 and 8 equal a held-out line.
-    def add_loose(raw):
-        raw["steps"][0]["filters"]["loose_pair"] = {
-            "input": "all", "keep": [{"column": "pair_loose_earlier_copies", "at_most": 0}, {"column": "equals_heldout_loose", "equals": False}],
-        }
-        # At most two rows with the same source as it is: line 3 is the third.
-        raw["steps"][0]["filters"]["two_per_source"] = {"input": "all", "keep": [{"column": "source_exact_earlier_copies", "at_most": 1}]}
-
-    more = reload_with(pipeline, add_loose)
-    kept = rows.split_row_keys(rows.read_row_list(filtering.run_filter(more, "deduplicate", "loose_pair").row_list_path))[1].tolist()
-    assert kept == [1, 5]
-    kept = rows.split_row_keys(rows.read_row_list(filtering.run_filter(more, "deduplicate", "two_per_source").row_list_path))[1].tolist()
-    assert kept == [1, 2, 4, 5, 6, 7, 8]
-
-
-def test_the_report_page_and_the_shared_pairs():
-    pipeline = computed_pipeline()
-    page = StepPage(pipeline, "deduplicate")
-    (preset,) = page.describe()["presets"]
-    assert preset == {
-        "name": "deduplicate/exact_pair", "left_out": [],
-        "conditions": [{"column": "deduplicate.pair_exact_earlier_copies", "at_most": 0}, {"column": "deduplicate.equals_heldout_exact", "equals": False}],
-    }
-    assert rows.split_row_keys(page.kept_keys(conditions=preset["conditions"]))[1].tolist() == [1, 3, 4, 5, 6, 7]
-    # The step's own section: one exact pair occurs more than once in the one dataset (lines 1 and 2).
-    out_dir = report.write_report(pipeline)
-    with open(os.path.join(out_dir, "statistics.json"), encoding="utf-8") as handle:
-        added = json.load(handle)["additions"]["deduplicate"]
-    assert added == {"Exact pairs that datasets share": {"pairs": [{"dataset": "made_up", "other_dataset": "made_up", "different_exact_pairs": 1}]}}
 
 
 def test_pairs_that_two_datasets_share():

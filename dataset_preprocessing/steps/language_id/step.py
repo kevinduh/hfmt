@@ -1,5 +1,4 @@
-"""The language of each side, by a model and by its characters (features/17_dataset_preprocessing,
-plan §4; evidence 3.3 and A2 to A4).
+"""The language of each side, by a model and by its characters.
 
 Per side the step stores the label GlotLID gives the line and its probability, and how many kana
 and Han characters the line has. For the target it also stores how many characters exist only in

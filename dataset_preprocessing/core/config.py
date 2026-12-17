@@ -1,10 +1,9 @@
-"""Pipeline configuration: plain YAML read into dataclasses (features/17_dataset_preprocessing, plan §1).
+"""Pipeline configuration: plain YAML read into dataclasses.
 
-No Hydra or OmegaConf, so the core can be imported in every step's environment. A pipeline yaml
-names the raw corpus files, the shard size, the sample, the report settings and the steps with their
-filters. Everything is checked when the file is loaded, so a mistake fails before anything is
-submitted: an unknown key, a missing environment variable, a duplicate step name or file id, a step
-type without a directory, or an input that names no step filter.
+No Hydra or OmegaConf, so the core can be imported in every step's environment. Everything is
+checked when the file is loaded, so a mistake fails before anything is submitted: an unknown key, a
+missing environment variable, a duplicate step name or file id, a step type without a directory, or
+an input that names no step filter.
 
 Step-specific keys are declared by the step itself, as module-level constants in
 ``steps/<type>/step.py``:
@@ -18,6 +17,7 @@ A value is ``REQUIRED`` or the default; the default's type is the type a yaml va
 
 from __future__ import annotations
 
+import argparse
 import ast
 import dataclasses
 import hashlib
@@ -25,8 +25,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 import yaml
 
@@ -34,6 +35,7 @@ from dataset_preprocessing.core.atomic import atomic_write_text
 
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_STEPS_DIR = os.path.join(PACKAGE_DIR, "steps")
+TESTING_STEPS_DIR = os.path.join(PACKAGE_DIR, "core", "testing_steps")  # the made-up step types of the tests
 
 REQUIRED = "<required>"  # the value of a step setting that has no default
 
@@ -60,7 +62,11 @@ _NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
-class ConfigError(Exception):
+class PipelineError(Exception):
+    """A problem the user can act on. Every error class of the pipeline derives from it; a command prints it in one line."""
+
+
+class ConfigError(PipelineError):
     """A pipeline yaml that cannot be used. The message says which key and why."""
 
 
@@ -93,7 +99,6 @@ class SampleConfig:
 class ReportConfig:
     """Settings shared by every report."""
 
-    sample_rows: int  # sample rows per group in a report; 0 writes no text at all
     length_bands: Tuple[int, ...]  # band edges in characters, for the quality steps' reports
 
 
@@ -292,6 +297,13 @@ class StepDeclaration:
     has_own_environment: bool
 
 
+def step_folder(step_type: str, steps_dir: str = DEFAULT_STEPS_DIR) -> str:
+    """The folder of a step type: ``<steps_dir>/<type>``, or ``core/testing_steps/<type>`` for a made-up step of the tests."""
+    folder = os.path.join(steps_dir, step_type)
+    testing_folder = os.path.join(TESTING_STEPS_DIR, step_type)
+    return testing_folder if os.path.isdir(testing_folder) and not os.path.isdir(folder) else folder
+
+
 def read_step_declaration(step_type: str, steps_dir: str = DEFAULT_STEPS_DIR) -> StepDeclaration:
     """Read ``STEP_SETTINGS``, ``FILTER_SETTINGS`` and ``FINGERPRINT_SETTINGS`` of a step type.
 
@@ -299,7 +311,8 @@ def read_step_declaration(step_type: str, steps_dir: str = DEFAULT_STEPS_DIR) ->
     checked in any environment (the launcher runs where the step's own libraries are not installed).
     They must therefore be literals; ``REQUIRED`` is the one name allowed in them.
     """
-    step_file = os.path.join(steps_dir, step_type, "step.py")
+    folder = step_folder(step_type, steps_dir)
+    step_file = os.path.join(folder, "step.py")
     if not os.path.isfile(step_file):
         raise ConfigError(f"Step type '{step_type}': there is no {step_file}.")
     with open(step_file, encoding="utf-8") as handle:
@@ -318,14 +331,14 @@ def read_step_declaration(step_type: str, steps_dir: str = DEFAULT_STEPS_DIR) ->
     for key in fingerprint_settings:
         if key not in step_settings:
             raise ConfigError(f"{step_file}: FINGERPRINT_SETTINGS names '{key}', which is not in STEP_SETTINGS.")
-    reserved = set(_STEP_KEYS) & set(step_settings) | set(_FILTER_KEYS) & set(filter_settings)
+    reserved = set(_STEP_REQUIRED + _STEP_OPTIONAL) & set(step_settings) | set(_FILTER_REQUIRED + _FILTER_OPTIONAL) & set(filter_settings)
     if reserved:
         raise ConfigError(f"{step_file}: {', '.join(sorted(reserved))} is a key of every step or filter already.")
     return StepDeclaration(
         step_settings=step_settings,
         filter_settings=filter_settings,
         fingerprint_settings=fingerprint_settings,
-        has_own_environment=os.path.isfile(os.path.join(steps_dir, step_type, "environment.yaml")),
+        has_own_environment=os.path.isfile(os.path.join(folder, "environment.yaml")),
     )
 
 
@@ -361,7 +374,7 @@ def _settings(given: Dict[str, Any], declared: Mapping[str, Any], where: str) ->
 
 
 def step_fingerprint(step_type: str, settings: Mapping[str, Any], fingerprint_settings: Tuple[str, ...]) -> str:
-    """A hash of what produces a step's values: its type and the settings it names (plan, "computed once").
+    """A hash of what produces a step's values: its type and the settings it names.
 
     Batch size, the input rows and Slurm settings are not part of it: changing them changes no value.
     """
@@ -386,8 +399,8 @@ _TOP_REQUIRED = (
     "steps",
 )
 _TOP_OPTIONAL = ("ignore", "sample", "heldout_dir")
-_STEP_KEYS = ("name", "type", "input", "slurm", "array_tasks", "filters")
-_FILTER_KEYS = ("input", "keep", "missing")
+_STEP_REQUIRED, _STEP_OPTIONAL = ("name", "type", "input", "slurm"), ("array_tasks", "filters")
+_FILTER_REQUIRED, _FILTER_OPTIONAL = ("input",), ("keep", "missing")
 
 
 def _corpus_files(raw: Any) -> Tuple[CorpusFile, ...]:
@@ -436,17 +449,14 @@ def _sample(raw: Any) -> SampleConfig:
 
 def _report(raw: Any) -> ReportConfig:
     raw = _mapping(raw, "report")
-    _check_keys(raw, "report", ("sample_rows", "length_bands"))
-    sample_rows = _typed(raw["sample_rows"], int, "report.sample_rows")
-    if sample_rows < 0:
-        raise ConfigError(f"report.sample_rows: must be 0 or more, got {sample_rows}.")
+    _check_keys(raw, "report", ("length_bands",))
     bands = raw["length_bands"]
     if not isinstance(bands, list) or not bands:
         raise ConfigError("report.length_bands: expected a non-empty list of band edges.")
     bands = [_positive(edge, f"report.length_bands[{index}]") for index, edge in enumerate(bands)]
     if sorted(set(bands)) != bands:
         raise ConfigError(f"report.length_bands: the edges must increase, got {bands}.")
-    return ReportConfig(sample_rows=sample_rows, length_bands=tuple(bands))
+    return ReportConfig(length_bands=tuple(bands))
 
 
 def _slurm(raw: Any, where: str) -> SlurmConfig:
@@ -485,7 +495,7 @@ def _condition(raw: Any, where: str) -> Condition:
 
 def _filter(name: str, raw: Any, declaration: StepDeclaration, where: str) -> FilterConfig:
     raw = _mapping(raw, where)
-    _check_keys(raw, where, ("input",), ("keep", "missing") + tuple(declaration.filter_settings))
+    _check_keys(raw, where, _FILTER_REQUIRED, _FILTER_OPTIONAL + tuple(declaration.filter_settings))
     conditions = raw.get("keep", [])
     if not isinstance(conditions, list):
         raise ConfigError(f"{where}.keep: expected a list of conditions.")
@@ -510,7 +520,7 @@ def _step(raw: Any, where: str, steps_dir: str) -> StepConfig:
     where = f"steps[{name}]"
     step_type = _identifier(raw["type"], f"{where}.type")
     declaration = read_step_declaration(step_type, steps_dir)
-    _check_keys(raw, where, ("name", "type", "input", "slurm"), ("array_tasks", "filters") + tuple(declaration.step_settings))
+    _check_keys(raw, where, _STEP_REQUIRED, _STEP_OPTIONAL + tuple(declaration.step_settings))
     settings = _settings(raw, declaration.step_settings, where)
     filters = {}
     for filter_name, filter_raw in _mapping(raw.get("filters", {}), f"{where}.filters").items():
@@ -672,3 +682,36 @@ def save_resolved(config: PipelineConfig) -> None:
     resolved = yaml.safe_dump(to_plain(config), sort_keys=False, allow_unicode=True)
     atomic_write_text(os.path.join(config.work_folder, PIPELINE_YAML_NAME), resolved)
     atomic_write_text(os.path.join(config.work_folder, GIT_REVISION_NAME), git_revision() + "\n")
+
+
+# ----------------------------------------------------------------------------------------------
+# The command line of a module that works on one pipeline
+# ----------------------------------------------------------------------------------------------
+
+
+def command_parser(module: str) -> argparse.ArgumentParser:
+    """What every such command line starts with: ``<pipeline yaml> [--sample]``. The module adds its own arguments."""
+    parser = argparse.ArgumentParser(prog=f"python -m dataset_preprocessing.core.{module}")
+    parser.add_argument("pipeline_yaml")
+    parser.add_argument("--sample", action="store_true", help="address the sample (also: SAMPLE=1)")
+    return parser
+
+
+def run_command(
+    name: str,
+    parser: argparse.ArgumentParser,
+    arguments: Optional[Sequence[str]],
+    run: Callable[[PipelineConfig, argparse.Namespace], None],
+) -> int:
+    """Load the pipeline of a command line and call ``run(pipeline, options)``. Returns the exit code.
+
+    A ``PipelineError`` is printed as ``<name>: <message>`` and gives 1. Jobs are told on the command
+    line which pipeline they address (``--sample``); without it, ``SAMPLE=1`` in the environment decides.
+    """
+    options = parser.parse_args(arguments)
+    try:
+        run(load_pipeline(options.pipeline_yaml, sample=True if options.sample else None), options)
+    except PipelineError as error:
+        print(f"{name}: {error}", file=sys.stderr)
+        return 1
+    return 0

@@ -1,4 +1,4 @@
-"""Planning a launch and reporting status (features/17_dataset_preprocessing, plan §5 and §6).
+"""Planning a launch and reporting status.
 
 ``dataset_preprocessing/launch.sh`` calls this module on the login node, in the CPU environment:
 
@@ -23,12 +23,9 @@ Resume is the same command: shards whose input rows all have a value are not in 
 the rows asked for, rows per second and the projected hours left; per filter the rows kept and
 whether it is up to date with its inputs; and any raw file that changed since the ingest.
 
-Environment flags (read here, set on the ``launch.sh`` command line):
-
-    SAMPLE=1          address the sample (its own work folder)
-    DRYRUN=1          print the sbatch command; write and submit nothing
-    LIMIT_SHARDS=<n>  compute: only the first n pending shards (1: the pilot of a new step)
-    LOCAL=1           run here without Slurm; LOCAL_WORKERS=<n> runs a compute in n processes
+The environment flags (``SAMPLE``, ``DRYRUN``, ``LIMIT_SHARDS``, ``LOCAL``, ``LOCAL_WORKERS``) are read
+here. ``USAGE`` below is the summary of the commands, their options and the flags that a wrong
+command line prints; README.md, "Running a pipeline", says how they are used.
 """
 
 from __future__ import annotations
@@ -52,17 +49,18 @@ from dataset_preprocessing.core.config import (
     ALL_ROWS,
     DEFAULT_STEPS_DIR,
     PACKAGE_DIR,
-    ConfigError,
     PipelineConfig,
+    PipelineError,
     SlurmConfig,
     StepConfig,
     check_row_list_name,
     git_revision,
     load_pipeline,
     save_resolved,
+    step_folder,
 )
 from dataset_preprocessing.core.report import parse_row_list_names
-from dataset_preprocessing.core.step import StepError, load_step
+from dataset_preprocessing.core.step import load_step
 from dataset_preprocessing.core.store import (
     DONE,
     STALE,
@@ -80,7 +78,7 @@ CORE_DIR = os.path.join(PACKAGE_DIR, "core")  # holds the CPU environment's defi
 COMMANDS = ("ingest", "compute", "filter", "report", "subset", "status")
 
 
-class RunnerError(Exception):
+class RunnerError(PipelineError):
     """A launch that cannot be made: nothing ingested, stale shards, a missing environment or row list."""
 
 
@@ -159,9 +157,8 @@ def select_pending(units: Sequence[WorkUnit], step_name: str, rerun_stale: bool,
 def split_units(units: Sequence[WorkUnit], tasks: int) -> List[List[int]]:
     """Share the units out over at most ``tasks`` array tasks: a list of shard lists, one per task.
 
-    The units go out largest first, each to the task with the fewest rows so far (the lowest task
-    on a tie), so a top-up run with uneven shards is still balanced. A task that got no unit is left
-    out, so there are never more tasks than units.
+    The units go out largest first, each to the task with the fewest rows so far, so a top-up run
+    with uneven shards is still balanced. A task that got no unit is left out.
     """
     tasks = max(1, tasks)
     shares: List[List[int]] = [[] for _ in range(tasks)]
@@ -180,7 +177,7 @@ def split_units(units: Sequence[WorkUnit], tasks: int) -> List[List[int]]:
 
 def environment_folder(name: str, steps_dir: str = DEFAULT_STEPS_DIR) -> str:
     """Where ``install.sh <name>`` creates an environment: the ``env/`` folder next to its definition."""
-    definition_dir = CORE_DIR if name == CPU_ENVIRONMENT else os.path.join(steps_dir, name)
+    definition_dir = CORE_DIR if name == CPU_ENVIRONMENT else step_folder(name, steps_dir)
     return os.path.join(definition_dir, "env")
 
 
@@ -292,7 +289,7 @@ def new_launch_name(folder: str, prefix: str) -> str:
     base = f"{prefix}-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
     existing = os.listdir(folder) if os.path.isdir(folder) else []
     name, number = base, 1
-    while any(entry.startswith(name + ".") or entry.startswith(name + "-task") for entry in existing):
+    while any(entry.startswith((name + ".", name + "-task")) for entry in existing):
         number += 1
         name = f"{base}-{number}"
     return name
@@ -534,7 +531,7 @@ def launch_filter(pipeline: PipelineConfig, step_name: str, filter_name: str, fl
 
 
 def launch_report(pipeline: PipelineConfig, flags: Flags, rows: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STEPS_DIR) -> Launch:
-    """Plan ``report``: the numbers and the steps' own sections of the pipeline's report, on the rows of a row list (default: all)."""
+    """Plan ``report``: statistics.json and the steps' own sections, on the rows of a row list (default: all)."""
     names = (ALL_ROWS,) if rows is None else tuple(rows)
     for name in names:
         check_row_list_name(name, pipeline.steps, "--rows")
@@ -762,23 +759,33 @@ def format_status(status: PipelineStatus) -> str:
 # The command line
 # ----------------------------------------------------------------------------------------------
 
-USAGE = """usage: bash dataset_preprocessing/launch.sh <command> <pipeline yaml> [...]
-  ingest  <yaml>                                                     copy the raw files into shards (once)
+USAGE = """bash dataset_preprocessing/launch.sh <command> <pipeline yaml> [...]
+  ingest  <yaml>                                         copy the raw files into shards (once per pipeline)
   compute <yaml> <step> [--rows <row list>[,...]] [--gres gpu:<type>:1] [--rerun-stale]
-                                                                     pass 1 of one step, for the input rows without a value
-  filter  <yaml> <step> <filter name>                                pass 2: the row list of a configured filter
-  report  <yaml> [--rows <row list>[,...]]                           statistics.json and what each step adds to its report page
-  serve   <yaml> [--host <address>] [--port <number>]                the report pages, one per step, served here (not a job)
-  subset  <yaml> <subset yaml>                                       training files from row lists
-  status  <yaml>                                                     what is done, stale, failed and pending
-environment flags: SAMPLE=1  DRYRUN=1  LIMIT_SHARDS=<n>  LOCAL=1  LOCAL_WORKERS=<n>"""
+                                                         pass 1 of one step, for the input rows without a value;
+                                                         resume is the same command
+  filter  <yaml> <step> <filter name>                    pass 2: the row list of a configured filter
+  report  <yaml> [--rows <row list>[,...]]               statistics.json and what each step adds to its report page
+  serve   <yaml> [--host <address>] [--port <number>]    the report pages, one per step, served here (not a job)
+  subset  <yaml> <subset yaml>                           training files from row lists
+  status  <yaml>                                         what is done, stale, failed and pending
+options of compute:
+  --rows <row list>[,...]   in place of the step's input: all, <step>/<filter name>, subsets/<name>;
+                            several, separated by commas, mean the rows that are in every one
+  --gres gpu:<type>:1       in place of the step's slurm.gres, for this launch
+  --rerun-stale             recompute shards made by another checkpoint or precision
+environment flags:
+  SAMPLE=1                  address the sample (its own work folder, <pipeline name>_sample)
+  DRYRUN=1                  print the sbatch command; write and submit nothing
+  LIMIT_SHARDS=<n>          compute only the first n pending shards (1: the pilot of a new step)
+  LOCAL=1                   run here, without Slurm; LOCAL_WORKERS=<n> runs a compute in n processes"""
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="launch.sh", usage=USAGE, add_help=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in COMMANDS:
-        command = commands.add_parser(name, usage=USAGE, add_help=False)
+        command = commands.add_parser(name, prog=f"launch.sh {name}", usage=USAGE, add_help=False)
         command.add_argument("pipeline_yaml")
         if name in ("compute", "filter"):
             command.add_argument("step")
@@ -814,7 +821,7 @@ def main(arguments: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STE
             launch = launch_report(pipeline, flags, rows, steps_dir)
         else:
             raise RunnerError("subset is not built yet (features/17_dataset_preprocessing/todo.md, group I).")
-    except (ConfigError, RunnerError, StoreError, StepError, ingest.IngestError, rows_module.RowListError) as error:
+    except PipelineError as error:
         say(f"{options.command}: {error}")
         return 1
     print(launch.as_bash())

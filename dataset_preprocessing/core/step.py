@@ -1,21 +1,19 @@
-"""The step interface (features/17_dataset_preprocessing, plan "The step interface").
+"""The step interface.
 
-A step is a directory ``steps/<type>/`` whose ``step.py`` defines one subclass of ``Step``. Every step
-works in two passes, plus a report:
+A step is a directory ``steps/<type>/`` whose ``step.py`` defines one subclass of ``Step``:
 
-    compute(rows)                  pass 1: the text of some rows of one shard -> the step's columns for
-                                   those rows. May be slow; done once per row.
-    filter(table, filter_config)   pass 2: columns for a row list -> which rows are kept. Seconds to
-                                   minutes; repeatable.
-    report_sections(context)       what the step adds to the pipeline's report page.
+    compute(rows)                  pass 1: the text of some rows of one shard -> the step's columns
+                                   for those rows. May be slow; done once per row.
+    filter(table, filter_config)   pass 2: columns for a row list -> which rows are kept. Repeatable.
+    report_sections(context)       what the step adds to its report page.
 
-The base class supplies the default filter (conditions on columns), and the report page shows every
-declared column without step-specific code, so most steps only write ``compute``. A step never changes text.
+The base class supplies the default filter (conditions on columns) and the report page shows every
+declared column, so most steps only write ``compute``. A step never changes text.
 
-Besides the class, ``step.py`` holds three module-level constants that the config check reads without
-importing the module (see ``core/config.py``): ``STEP_SETTINGS``, ``FILTER_SETTINGS`` and
-``FINGERPRINT_SETTINGS``. Libraries that only the step's own environment has (torch, COMET, ...) are
-imported inside ``compute``, because filters and reports of every step run in the CPU environment.
+``step.py`` also holds three module-level constants, which ``core/config.py`` reads without importing
+the module: ``STEP_SETTINGS``, ``FILTER_SETTINGS`` and ``FINGERPRINT_SETTINGS``. Libraries that only
+the step's own environment has (torch, COMET, ...) are imported inside ``compute``, because filters
+and reports of every step run in the CPU environment.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from typing import TYPE_CHECKING, Dict, List, Mapping, Sequence
 
 import numpy as np
 
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, Condition, FilterConfig, PipelineConfig, StepConfig
+from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, Condition, FilterConfig, PipelineConfig, PipelineError, StepConfig, step_folder
 
 if TYPE_CHECKING:  # these modules import this one
     from dataset_preprocessing.core.filtering import FilterOutcome
@@ -40,7 +38,7 @@ FLAG = "flag"  # true or false; shown as counts
 LABEL = "label"  # text; shown as counts per value
 
 
-class StepError(Exception):
+class StepError(PipelineError):
     """A step directory that cannot be loaded, or a step that returned something it did not declare."""
 
 
@@ -91,7 +89,7 @@ class Step:
     # -- pass 1 --------------------------------------------------------------------------------
 
     def check_compute(self) -> None:
-        """Fail (``StepError``) on settings the step cannot compute with, before its jobs are submitted. The default: no check."""
+        """Raise ``StepError`` on settings the step cannot compute with. Called before its jobs are submitted."""
 
     def compute(self, rows: ShardRows) -> Dict[str, Sequence]:
         """The step's columns for the given rows: one value per row, in the rows' order."""
@@ -124,9 +122,8 @@ class Step:
     def filter_conditions(self, filter_config: FilterConfig) -> Sequence[Condition]:
         """The conditions of a filter of this step. The default: those under its ``keep:``.
 
-        A step whose filters have settings of their own (``FILTER_SETTINGS``) adds here the conditions
-        those settings stand for. The default filter then applies them with the others, ``filter.yaml``
-        records what each one passes, and the step's report page shows them as set controls.
+        A step whose filters have settings of their own (``FILTER_SETTINGS``) adds the conditions those
+        settings stand for, so the default filter applies them and the report page shows them.
         """
         return filter_config.conditions
 
@@ -162,7 +159,7 @@ class Step:
 
 def load_step(step_config: StepConfig, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> Step:
     """Import ``steps/<type>/step.py`` and return an instance of the one ``Step`` subclass it defines."""
-    step_file = os.path.join(steps_dir, step_config.type, "step.py")
+    step_file = os.path.join(step_folder(step_config.type, steps_dir), "step.py")
     if not os.path.isfile(step_file):
         raise StepError(f"Step type '{step_config.type}': there is no {step_file}.")
     module_name = f"dataset_preprocessing_step_{step_config.type}"

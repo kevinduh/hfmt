@@ -45,7 +45,7 @@ def pipeline_dict(work_dir: str = "/made/up/work", raw_dir: str = "/made/up/raw"
         "target_language": "zho",
         "shard_size": 100,
         "sample": {"fraction": 0.5, "minimum_rows_per_corpus": 2, "seed": 1, "shard_size": 3},
-        "report": {"sample_rows": 5, "length_bands": [10, 20, 40]},
+        "report": {"length_bands": [10, 20, 40]},
         "single_job_slurm": dict(cpu),
         "files": [
             {"file_id": 1, "corpus": "first_corpus", "source": "first.jpn", "target": "first.zho"},
@@ -239,18 +239,16 @@ def load_step_module(step_type: str):
     """The ``step.py`` of a step type as a module, for testing the functions in it."""
     import importlib.util
 
-    from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR
+    from dataset_preprocessing.core.config import step_folder
 
-    specification = importlib.util.spec_from_file_location(
-        f"{step_type}_for_tests", os.path.join(DEFAULT_STEPS_DIR, step_type, "step.py")
-    )
+    specification = importlib.util.spec_from_file_location(f"{step_type}_for_tests", os.path.join(step_folder(step_type), "step.py"))
     module = importlib.util.module_from_spec(specification)
     sys.modules[specification.name] = module  # a dataclass in the step file looks its module up there
     specification.loader.exec_module(module)
     return module
 
 
-def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, sample_rows: int = 2, heldout_dir: Any = None):
+def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, heldout_dir: Any = None):
     """Ingest made-up sentence pairs (one corpus, file id 1) into a new pipeline with the given step entries.
 
     ``pairs`` is a list of ``(source, target)``; row ``n`` of the list is line ``n + 1`` of the raw
@@ -269,7 +267,7 @@ def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, sam
         "source_language": "jpn",
         "target_language": "zho",
         "shard_size": shard_size,
-        "report": {"sample_rows": sample_rows, "length_bands": [10, 20]},
+        "report": {"length_bands": [10, 20]},
         "single_job_slurm": {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1},
         "files": [{"file_id": 1, "corpus": "made_up", "source": "made_up.jpn", "target": "made_up.zho"}],
         "steps": list(steps),
@@ -306,7 +304,6 @@ def expected_fake_values(row: Any, model: str = "made-up-model"):
 
 def made_up_scored_pipeline(
     filters: Any = None,
-    sample_rows: int = 2,
     rows_with_quality: Any = None,
     values: Any = None,
     quality_step: Any = None,
@@ -333,7 +330,7 @@ def made_up_scored_pipeline(
         "source_language": "jpn",
         "target_language": "zho",
         "shard_size": 4,
-        "report": {"sample_rows": sample_rows, "length_bands": [10]},
+        "report": {"length_bands": [10]},
         "single_job_slurm": dict(cpu),
         "files": [
             {"file_id": file_id, "corpus": corpus, "source": f"{corpus}.jpn", "target": f"{corpus}.zho"}

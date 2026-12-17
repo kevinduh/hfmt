@@ -1,6 +1,6 @@
 # Copy to local_setting.sh (untracked, one per machine) and edit the paths.
-# Sourced by dataset_preprocessing/launch.sh and job.sh. Because every job sources it,
-# anything a job needs before Python starts on this machine (a `module load` line) can go here too.
+# Sourced by dataset_preprocessing/launch.sh and job.sh, so anything a job needs before Python
+# starts on this machine (a `module load` line, HF_HOME, HF_TOKEN) can go here too.
 
 # The mtdata train-parts folder: one line-aligned file pair per corpus. Read only.
 export HFMT_PREPROCESS_RAW_DIR=/path/to/train-parts

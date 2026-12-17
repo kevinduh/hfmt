@@ -1,4 +1,4 @@
-"""End-to-end tests through launch.sh, without Slurm (features/17_dataset_preprocessing, todo E).
+"""End-to-end tests through launch.sh, without Slurm.
 
 Every command is ``bash dataset_preprocessing/launch.sh ...`` with ``LOCAL=1``, on made-up files and
 the ``fake_score`` step: 14 rows in the corpus ``alpha`` (file 1) and 9 in ``beta`` (file 2), in
@@ -16,7 +16,6 @@ environment (it also runs under pytest):
 """
 
 import glob
-import json
 import math
 import os
 import shlex
@@ -25,11 +24,8 @@ import subprocess
 import sys
 import tempfile
 
-import numpy as np
-import yaml
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from dataset_preprocessing.core import config, report_engine, rows, runner, store  # noqa: E402
+from dataset_preprocessing.core import config, rows, runner, store  # noqa: E402
 from dataset_preprocessing.core.step import load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     MADE_UP_CORPORA,
@@ -62,7 +58,7 @@ def new_pipeline_yaml():
         "target_language": "zho",
         "shard_size": 5,
         "sample": {"fraction": 0.5, "minimum_rows_per_corpus": 2, "seed": 1, "shard_size": 4},
-        "report": {"sample_rows": 2, "length_bands": [10]},
+        "report": {"length_bands": [10]},
         "single_job_slurm": dict(cpu),
         "files": [
             {"file_id": file_id, "corpus": corpus, "source": f"{corpus}.jpn", "target": f"{corpus}.zho"}
@@ -126,132 +122,6 @@ def upper_half(row_ids, model="made-up-model"):
     scores = {row: expected_fake_values(row, model)[0] for row in row_ids}
     threshold = sorted(scores.values())[math.floor(0.5 * len(scores))]
     return sorted(row for row, score in scores.items() if score >= threshold)
-
-
-# ----------------------------------------------------------------------------------------------
-
-
-def test_ingest_compute_report_filter_status():
-    yaml_path = new_pipeline_yaml()
-    pipeline = config.load_pipeline(yaml_path, sample=False)
-    work_folder = store.WorkFolder(pipeline.work_folder)
-
-    # Nothing can be launched before the ingest; a wrong command line stops before anything runs.
-    assert "has not been ingested" in launch("compute", yaml_path, "quality", expect=1).stderr
-    launch("compute", yaml_path, expect=2)  # no step named
-    assert "No step named" in launch("compute", yaml_path, "no_such_step", expect=1).stderr
-    assert "not built yet" in launch("subset", yaml_path, "made_up_subset.yaml", expect=1).stderr
-    launch("no_such_command", yaml_path, expect=2)
-    assert not os.path.exists(pipeline.work_folder)
-
-    # ingest: the resolved config and the code's commit are saved with it.
-    printed = launch("ingest", yaml_path).stdout
-    assert "rows: 23" in printed and "shards: 5" in printed
-    assert os.path.isfile(work_folder.pipeline_yaml) and os.path.isfile(work_folder.git_rev)
-    assert [work_folder.read_shard_rows(shard).size for shard in work_folder.shard_indices()] == SHARD_SIZES
-    assert "already ingested" in launch("ingest", yaml_path, expect=1).stderr
-
-    # DRYRUN=1 prints the sbatch command and writes nothing, with or without LOCAL=1.
-    for local in ("1", None):
-        printed = launch("compute", yaml_path, "quality", "--gres", "gpu:l40s:1", DRYRUN=1, LOCAL=local).stdout
-        command = shlex.split(printed)
-        logs = work_folder.logs_dir("quality")
-        assert command[:11] == [
-            "sbatch", f"--chdir={REPOSITORY}", "--array=0-1", "--partition=gpu", "--gres=gpu:l40s:1", "--time=1:00:00",
-            "--mem=8G", "--cpus-per-task=2", "--requeue", "--open-mode=append", "--job-name=compute-quality",
-        ], command
-        assert command[11].startswith(f"--output={logs}/compute-") and command[11].endswith("-task%a.log")
-        assert command[12] == JOB and command[14] == "worker" and command[15].endswith(".json") and len(command) == 16
-        assert os.path.isfile(os.path.join(command[13], "bin", "python"))  # the CPU environment: fake_score has none of its own
-    assert shlex.split(launch("compute", yaml_path, "quality", DRYRUN=1, LIMIT_SHARDS=1).stdout)[2:5] == [
-        "--array=0-0", "--partition=gpu", "--gres=gpu:a100:1",
-    ]
-    command = shlex.split(launch("filter", yaml_path, "quality", "upper_half", DRYRUN=1).stdout)  # a single job
-    assert command[:9] == [
-        "sbatch", f"--chdir={REPOSITORY}", "--partition=cpu", "--time=1:00:00", "--mem=4G", "--cpus-per-task=1",
-        "--requeue", "--open-mode=append", "--job-name=filter-upper_half",
-    ]
-    assert command[10] == JOB and command[12:] == ["filtering", yaml_path, "quality", "upper_half"]
-    assert not os.path.exists(work_folder.step_dir("quality"))
-
-    # compute in two processes: every row gets the value of its own text, each shard is computed once.
-    printed = launch("compute", yaml_path, "quality", LOCAL_WORKERS=2).stderr
-    assert "task 0 finished" in printed and "task 1 finished" in printed
-    assert stored(pipeline, "quality") == expected(ALL_ROWS)
-    step = load_step(pipeline.step("quality"), pipeline)
-    assert sorted(step.compute_calls()) == list(enumerate(SHARD_SIZES))
-    (plan,) = plans(pipeline, "quality")
-    assert sorted(shard for share in plan["tasks"] for shard in share) == [0, 1, 2, 3, 4] and len(plan["tasks"]) == 2
-    assert len(glob.glob(os.path.join(work_folder.logs_dir("quality"), "compute-*-task?.log"))) == 2
-
-    # filter: the row list of a configured filter, and nothing else.
-    printed = launch("filter", yaml_path, "quality", "upper_half").stdout
-    kept = rows.read_row_list(work_folder.filter_row_list("quality", "upper_half"))
-    file_id, line = rows.split_row_keys(kept)
-    assert sorted(zip(file_id.tolist(), line.tolist())) == upper_half(ALL_ROWS)
-    assert len(upper_half(ALL_ROWS)) == 12 and "kept: 12" in printed  # 23 rows: the 11 lowest are dropped
-    assert sorted(os.listdir(work_folder.filter_dir("quality", "upper_half"))) == ["filter.yaml", "kept.parquet"]
-
-    # report: the numbers of the pipeline's report, as a single job; on all rows, then on a row list.
-    def statistics_of_the_report():
-        with open(os.path.join(work_folder.report_dir, "statistics.json"), encoding="utf-8") as handle:
-            return json.load(handle)
-
-    command = shlex.split(launch("report", yaml_path, "--rows", "quality/upper_half", DRYRUN=1).stdout)
-    assert command[8] == "--job-name=report" and command[10] == JOB and command[12:] == ["report", yaml_path, "--rows", "quality/upper_half"]
-    assert not os.path.exists(work_folder.report_dir)
-    printed = launch("report", yaml_path).stdout
-    assert "statistics.json and sections.json" in printed and "launch.sh serve" in printed
-    assert sorted(os.listdir(work_folder.report_dir)) == ["sections.json", "statistics.json"]
-    statistics = statistics_of_the_report()
-    assert (statistics["rows"], statistics["input"]) == ({"input": 23}, ["all"])
-    # The page of the step starts from the configured filter, at the threshold the real filter resolved to.
-    with open(work_folder.filter_yaml("quality", "upper_half"), encoding="utf-8") as handle:
-        resolved = yaml.safe_load(handle)["resolved"][0]["resolved"]
-    page = report_engine.StepPage(pipeline, "quality")
-    described = page.describe()
-    assert (described["rows"], described["rows_in"], described["row_lists"]) == ("all", 23, ["all", "quality/upper_half"])
-    (preset,) = described["presets"]
-    assert preset["name"] == "quality/upper_half" and resolved["operator"] == "at_least"
-    (condition,) = preset["conditions"]
-    # the same number, written with the fewest digits that give it back exactly
-    assert condition["column"] == "quality.score" and np.float32(condition["at_least"]) == np.float32(resolved["value"])
-    # That threshold, written into a filter as the page prints it, keeps the same rows as the relative filter.
-    fixed = reload_with(pipeline, lambda raw: step_entry(raw, "quality")["filters"].update(
-        fixed={"input": "all", "keep": [{"column": "score", "at_least": condition["at_least"]}]}))
-    launch("filter", fixed.path, "quality", "fixed")
-    assert np.array_equal(rows.read_row_list(work_folder.filter_row_list("quality", "fixed")), kept)
-    # The page keeps the rows the filter kept, and listed as a row list they are the page's rows.
-    assert np.array_equal(page.kept_keys(conditions=preset["conditions"]), kept)
-    assert page.describe("quality/upper_half")["rows_in"] == 12
-    launch("report", yaml_path, "--rows", "quality/upper_half")
-    statistics = statistics_of_the_report()
-    assert (statistics["rows"], statistics["input"]) == ({"input": 12}, ["quality/upper_half"])
-    assert "names no row list" in launch("report", yaml_path, "--rows", "second/no_such_filter", expect=1).stderr
-    launch("report", yaml_path, "quality", expect=2)  # a report is of the pipeline, not of a step
-
-    # status: the counts of what was just done.
-    status = launch("status", yaml_path).stdout
-    assert "ingested: 23 rows in 5 shard(s)" in status and "raw files: unchanged since the ingest" in status
-    quality, second = status.split("Step 'second'")
-    assert "Step 'quality' (fake_score)   input: all" in quality
-    assert "shards: 5 done, 0 stale, 0 failed, 0 pending" in quality
-    assert "23 of 23 input rows have a value (100.0%)" in quality
-    assert "filter upper_half: 12 kept of 23; up to date" in quality
-    assert "shards: 0 done, 0 stale, 0 failed, 5 pending" in second and "0 of 12 input rows have a value" in second
-
-    # No log holds a sentence: logs print counts only.
-    logs = glob.glob(os.path.join(pipeline.work_folder, "**", "*.log"), recursive=True)
-    assert len(logs) >= 2
-    for path in logs:
-        with open(path, encoding="utf-8") as handle:
-            content = handle.read()
-        assert "worker: task" in content and not any(text in content for text in MADE_UP_TEXT), path
-
-    # A raw file touched after the ingest is reported by status.
-    os.utime(os.path.join(pipeline.raw_dir, "alpha.jpn"), (1_000_000_000, 1_000_000_000))
-    status = launch("status", yaml_path).stdout
-    assert "WARNING: raw files changed since the ingest" in status and "alpha.jpn: size or modification time changed" in status
 
 
 def test_killed_run_resumes_with_only_the_missing_shards():

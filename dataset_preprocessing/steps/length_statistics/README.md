@@ -1,8 +1,7 @@
 # `length_statistics`
 
 Lengths, the length ratio, empty and identical sides, and junk-rule columns. No model: it runs in the
-shared CPU environment, at about 70,000 rows per second per task (measured on the 0.1 % sample in the
-sandbox). Background: `features/17_dataset_preprocessing/evidence.md` 3.1.
+shared CPU environment. Background: `features/17_dataset_preprocessing/evidence.md` 3.1.
 
 ## Columns
 
@@ -29,37 +28,30 @@ each side, which turns full-width digits, brackets and punctuation into the ordi
 
 The filters are the default ones: conditions on columns (`equals`, `in`, `at_least`, `at_most`,
 `drop_top_fraction`, `drop_bottom_fraction`, `keep_top_rows`, `keep_bottom_rows`). The pipeline yaml
-has one, `basic`, which drops only rows that are wrong whatever the use. Its input is the rows that
-`deduplicate/strict` keeps, so that filter is run first:
+(`conf/wmt25_jpn-zho.yaml`) has two, both on the rows that `deduplicate/strict` keeps, so that
+filter is run first:
 
-```yaml
-basic:
-  input: deduplicate/strict
-  keep:
-    - {column: has_empty_side, equals: false}
-    - {column: source_equals_target, equals: false}
-```
+- `basic` drops only rows that are wrong whatever the use: an empty side, or two identical sides.
+  No other filter reads it.
+- `strict` holds the same two conditions and puts precision first, for a training set of under a
+  million rows: when 1 row in 27 is kept, a rule that also drops good rows costs nothing.
+  `language_id/jpn_cmn` reads it.
 
-A second one, `strict`, reads what `basic` keeps (added on 2026-12-17). It puts precision first,
-for a training set of under a million rows: when 1 row in 27 is kept, a rule that also drops good
-rows costs nothing. Its values are starting values to try on the step's report page, not measured
-choices:
+Where the conditions of `strict` come from:
 
-| Condition | Where the value comes from | Rows it drops, of all 27.4M (2026-12-10) |
-|---|---|---|
-| source at least 10 characters, target at least 8 | about 5 tokens, the minimum in several WMT systems (`evidence.md` 3.1); the character counts are Claude's approximation | not counted |
-| both sides at most 1,000 characters | longer than any quality model reads | 1,208 |
-| `length_ratio` from 0.33 to 3.75 | the 1st and the 99th percentile of all rows | 545,187 |
-| both non-letter shares at most 0.5 | published practice (`evidence.md` 3.1). Digits are not letters, so rows of dates and figures go too | about 1,084,000 |
-| `numbers_match` and `brackets_match` true | wrong for numbers written in kanji, which this filter accepts losing | 4,010,020 and 2,038,811 |
-| both longest repeated runs at most 6 | a double ellipsis is a run of 6 after NFKC; 7 and more is junk | 25,451 |
+| Condition | Where the value comes from |
+|---|---|
+| source at least 10 characters, target at least 8 | about 5 tokens, the minimum in several WMT systems (`evidence.md` 3.1); the character counts are Claude's approximation |
+| the upper length limits and the `length_ratio` range | set on the step's report page; the values are in the yaml |
+| both non-letter shares at most 0.5 | published practice (`evidence.md` 3.1). Digits are not letters, so rows of dates and figures go too |
+| `numbers_match` and `brackets_match` true | wrong for numbers written in kanji, which this filter accepts losing |
+| both longest repeated runs at most 6 | a double ellipsis is a run of 6 after NFKC; 7 and more is junk |
 
-The counts overlap, and they were made before any dataset was left out. `language_id/jpn_cmn` reads
-`length_statistics/strict`.
+What each condition cuts is on the step's report page, which opens with `strict` set.
 
-Further limits are added as filters of their own once the report page shows the distributions
-(it opens with the configured filters set, and its sliders show what any threshold would cut, with
-the rows). A relative rule for outliers, measured on the rows `basic` keeps:
+Further limits are added as filters of their own (the report page opens with the configured
+filters set, and its sliders show what any threshold would cut, with the rows). A relative rule for
+outliers, measured on the rows `basic` keeps:
 
 ```yaml
 not_longest:

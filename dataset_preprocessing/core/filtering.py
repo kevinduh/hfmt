@@ -1,4 +1,4 @@
-"""Pass 2: filters (features/17_dataset_preprocessing, plan "The step interface").
+"""Pass 2: filters.
 
 A filter reads columns for a row list and writes the list of rows it keeps:
 
@@ -6,18 +6,14 @@ A filter reads columns for a row list and writes the list of rows it keeps:
     steps/<step>/filters/<filter name>/filter.yaml     input, parameters, resolved thresholds, counts,
                                                        the fingerprints of the steps whose columns it read
 
-What a filter does to the data is looked at in the report page of its step, which opens with the
-conditions of the step's configured filters already set (``core/report_server.py``).
-
 The default filter applies conditions to columns; all of them must hold for a row to be kept:
 
     fixed      equals, in, at_least, at_most
     relative   drop_top_fraction, drop_bottom_fraction, keep_top_rows, keep_bottom_rows
 
 A relative condition is resolved against the filter's input rows to a fixed threshold, which is
-written to ``filter.yaml``; the same input therefore always gives the same rows. Rows that tie with
-the threshold are kept, so a relative condition never has to choose between equal rows: it may keep
-slightly more rows than asked for, never fewer.
+written to ``filter.yaml``. Rows that tie with the threshold are kept, so it may keep slightly more
+rows than asked for, never fewer.
 
 A row without a value in a column a condition names stops the filter (the step has not been run on
 it), unless the filter says ``missing: drop``. A value that is not a number (NaN) fails every
@@ -26,6 +22,7 @@ numeric condition.
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import hashlib
 import math
@@ -42,13 +39,14 @@ from dataset_preprocessing.core.atomic import atomic_write_text
 from dataset_preprocessing.core.config import (
     DEFAULT_STEPS_DIR,
     Condition,
-    ConfigError,
     FilterConfig,
     PipelineConfig,
-    load_pipeline,
+    PipelineError,
+    command_parser,
+    run_command,
     save_resolved,
 )
-from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
+from dataset_preprocessing.core.store import Table, WorkFolder, load_table
 
 if TYPE_CHECKING:
     from dataset_preprocessing.core.step import Step
@@ -57,7 +55,7 @@ RELATIVE_OPERATORS = ("drop_top_fraction", "drop_bottom_fraction", "keep_top_row
 AT_LEAST, AT_MOST = "at_least", "at_most"
 
 
-class FilterError(Exception):
+class FilterError(PipelineError):
     """A filter that cannot be applied: a column without values, or a condition that does not fit its column."""
 
 
@@ -170,7 +168,7 @@ def passes_condition(operator: str, value: Any, values: np.ndarray, column: str)
 
 def apply_conditions(table: Table, step: "Step", filter_config: FilterConfig) -> FilterOutcome:
     """The default filter: keep the rows of the table for which every condition holds."""
-    conditions = list(step.filter_conditions(filter_config))  # those under keep:, and those the step's filter settings stand for
+    conditions = list(step.filter_conditions(filter_config))
     columns = [step.column_name(condition.column) for condition in conditions]
     has_value = np.ones(len(table), dtype=bool)
     for column in dict.fromkeys(columns):
@@ -290,25 +288,18 @@ def read_filter_record(work_folder: WorkFolder, step_name: str, filter_name: str
 
 def main(arguments: Optional[Sequence[str]] = None) -> int:
     """``python -m dataset_preprocessing.core.filtering <pipeline yaml> <step> <filter name> [--sample]``."""
-    arguments = list(sys.argv[1:] if arguments is None else arguments)
-    sample = True if "--sample" in arguments else None  # None: SAMPLE=1 in the environment decides
-    arguments = [argument for argument in arguments if argument != "--sample"]
-    if len(arguments) != 3:
-        print("Usage: python -m dataset_preprocessing.core.filtering <pipeline yaml> <step> <filter name> [--sample]", file=sys.stderr)
-        return 2
-    from dataset_preprocessing.core.step import StepError
+    parser = command_parser("filtering")
+    parser.add_argument("step")
+    parser.add_argument("filter_name")
 
-    try:
-        pipeline = load_pipeline(arguments[0], sample=sample)
-        summary = run_filter(pipeline, arguments[1], arguments[2])
-    except (ConfigError, FilterError, StoreError, StepError, rows_module.RowListError) as error:
-        print(f"filter: {error}", file=sys.stderr)
-        return 1
-    save_resolved(pipeline)
-    print(f"Filter '{summary.step}/{summary.filter}' of pipeline '{pipeline.name}'")
-    print(f"  input rows: {summary.rows_in:,}    without a value: {summary.rows_without_value:,}    kept: {summary.rows_kept:,}")
-    print(f"  row list: {summary.row_list_path}")
-    return 0
+    def run(pipeline: PipelineConfig, options: argparse.Namespace) -> None:
+        summary = run_filter(pipeline, options.step, options.filter_name)
+        save_resolved(pipeline)
+        print(f"Filter '{summary.step}/{summary.filter}' of pipeline '{pipeline.name}'")
+        print(f"  input rows: {summary.rows_in:,}    without a value: {summary.rows_without_value:,}    kept: {summary.rows_kept:,}")
+        print(f"  row list: {summary.row_list_path}")
+
+    return run_command("filter", parser, arguments, run)
 
 
 if __name__ == "__main__":

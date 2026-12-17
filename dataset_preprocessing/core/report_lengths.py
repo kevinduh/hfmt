@@ -1,5 +1,4 @@
-"""Length statistics for the report sections of steps that score a pair
-(features/17_dataset_preprocessing, plan §4 "Length statistics in the reports of the quality steps").
+"""Length statistics for the report sections of steps that score a pair.
 
 Quality models score longer segments lower, and the test set is paragraphs. The steps that score a
 pair (``comet_quality``, ``laser_similarity``, ``labse_similarity``) therefore add to their report

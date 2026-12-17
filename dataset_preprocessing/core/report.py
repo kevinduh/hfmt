@@ -1,4 +1,4 @@
-"""The report job of a pipeline, and what it is made of (features/17_dataset_preprocessing, plan §7).
+"""The report job of a pipeline, and what it is made of.
 
     python -m dataset_preprocessing.core.report <pipeline yaml> [--rows <row list>[,...]] [--sample]
 
@@ -12,12 +12,10 @@ writes, in ``<work folder>/report/``:
                        inside; the step's page of the report server shows it
     figures/*.png      those charts as files
 
-The pages themselves (one per step: its columns, filters to try, the rows they cut) are served by
-``core/report_server.py`` from the columns in the work folder; this job makes what takes long and
-does not change with the filters that are tried.
+The pages themselves (one per step) are served by ``core/report_server.py`` from the columns in the
+work folder; this job makes what takes long and does not change with the filters that are tried.
 
-A step's section may hold rows of the data (``ReportContext.text_of``); the two json files stay in
-the work folder with everything else, out of version control.
+The files stay in the work folder, out of version control.
 """
 
 from __future__ import annotations
@@ -36,10 +34,17 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Un
 import numpy as np
 
 from dataset_preprocessing.core import filtering
-from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.atomic import atomic_write_bytes, atomic_write_json
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, ConfigError, PipelineConfig, load_pipeline, save_resolved
-from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
+from dataset_preprocessing.core.config import (
+    DEFAULT_STEPS_DIR,
+    ConfigError,
+    PipelineConfig,
+    PipelineError,
+    command_parser,
+    run_command,
+    save_resolved,
+)
+from dataset_preprocessing.core.store import Table, WorkFolder, load_table
 
 if TYPE_CHECKING:
     from dataset_preprocessing.core.step import Step
@@ -72,33 +77,6 @@ class ReportContext:
     pipeline: PipelineConfig
     step: "Step"
     table: Table
-    out_dir: str
-
-    @property
-    def work_folder(self) -> WorkFolder:
-        return WorkFolder(self.pipeline.work_folder)
-
-    def text_of(self, keys: np.ndarray) -> Dict[int, Tuple[str, str]]:
-        """The source and target text of the given rows, by row key."""
-        return text_of_rows(self.pipeline, keys)
-
-
-def text_of_rows(pipeline: PipelineConfig, keys: np.ndarray) -> Dict[int, Tuple[str, str]]:
-    """The source and target text of the given rows of a pipeline, by row key. Only the shards that hold one are read."""
-    work_folder = WorkFolder(pipeline.work_folder)
-    wanted, texts = rows_module.sorted_unique(keys), {}
-    for shard in work_folder.shard_indices():
-        if len(texts) == wanted.size:
-            break
-        shard_keys = work_folder.read_shard_rows(shard)
-        positions = np.flatnonzero(rows_module.contains(wanted, shard_keys))
-        if positions.size == 0:
-            continue
-        source = work_folder.read_shard_text(shard, pipeline.source_language)
-        target = work_folder.read_shard_text(shard, pipeline.target_language)
-        for position in positions.tolist():
-            texts[int(shard_keys[position])] = (source[position], target[position])
-    return texts
 
 
 # ----------------------------------------------------------------------------------------------
@@ -114,11 +92,7 @@ def _plain_number(value: Any) -> Any:
 
 @dataclass
 class CorpusIndex:
-    """The corpus of every row as a small number, so that rows per corpus is a count of numbers.
-
-    Counting 27 million corpus names takes 8.5 seconds and a report does it about a hundred times;
-    counting their numbers takes a fraction of a second.
-    """
+    """The corpus of every row as a small number: counting rows per corpus by number is far faster than by name."""
 
     names: List[str]  # in the order the corpora first appear in the rows (ingest order)
     codes: np.ndarray  # per row: the position of its corpus in ``names``
@@ -150,12 +124,6 @@ class CorpusIndex:
         """Rows per corpus name, optionally only the rows where ``mask`` is true. A corpus without rows is left out."""
         counted = np.bincount(self.codes if mask is None else self.codes[mask], minlength=len(self.names))
         return {name: int(count) for name, count in zip(self.names, counted) if count}
-
-
-def corpus_counts(corpus: Union[np.ndarray, CorpusIndex], mask: Optional[np.ndarray] = None) -> Dict[str, int]:
-    """Rows per corpus name, optionally only the rows where ``mask`` is true."""
-    index = corpus if isinstance(corpus, CorpusIndex) else CorpusIndex.of_names(corpus)
-    return index.counts(mask)
 
 
 def number_statistics(values: np.ndarray) -> Dict[str, Any]:
@@ -250,7 +218,7 @@ def _pyplot():
 
 
 def _plain_count(value: float, _position: Any = None) -> str:
-    """A tick label for a count or a value: written out, with thousands separators (4,000,000, not 0.4 and 1e7)."""
+    """A tick label written out, with thousands separators: 4,000,000, never 0.4 with an offset of 1e7."""
     return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.6g}"
 
 
@@ -259,58 +227,6 @@ def _written_out(axis) -> None:
     from matplotlib.ticker import FuncFormatter
 
     axis.set_major_formatter(FuncFormatter(_plain_count))
-
-
-def histogram_edges(numbers: np.ndarray) -> np.ndarray:
-    """The bar edges of a histogram of ``numbers`` (no NaN, not empty).
-
-    The bars cover the central 99.8 % of the values. Whole numbers get bars that each cover the same
-    count of whole values (1, or a few when the range is wide), so that no bar is taller only
-    because it happens to cover one value more than its neighbour.
-    """
-    low, high = (float(value) for value in np.quantile(numbers, [0.001, 0.999]))
-    if low == high:
-        low, high = float(numbers.min()), float(numbers.max())
-    if low == high:
-        low, high = low - 0.5, high + 0.5
-    if numbers.dtype.kind in "iu":
-        width = max(1, int(np.ceil((np.ceil(high) - np.floor(low) + 1) / 60)))
-        return np.arange(np.floor(low) - 0.5, np.ceil(high) + width + 0.5, width)
-    return np.linspace(low, high, 61)
-
-
-def rows_outside(numbers: np.ndarray, edges: np.ndarray) -> int:
-    """How many of the numbers lie outside the bars of a histogram with these edges."""
-    return int(((numbers < edges[0]) | (numbers > edges[-1])).sum())
-
-
-def histogram_figure(values: np.ndarray, title: str, thresholds: Sequence[Tuple[str, float]] = (), value_label: str = ""):
-    """A histogram of a numeric column, with a line at each of the filter's thresholds.
-
-    The horizontal range is the central 99.8 % of the values, so a few extreme rows do not flatten
-    the picture; the title says how many rows fall outside it. ``value_label`` names the horizontal
-    axis (what the values are, with their unit); the vertical axis is the number of rows.
-    """
-    pyplot = _pyplot()
-    numbers = values[~np.isnan(values)] if values.dtype.kind == "f" else values
-    figure, axes = pyplot.subplots(figsize=(8, 3.6))
-    if numbers.size:
-        edges = histogram_edges(numbers)
-        axes.hist(numbers, bins=edges, color="#4c78a8")
-        outside = rows_outside(numbers, edges)
-        if outside:
-            title += f"  ({outside:,} rows outside the range shown)"
-    for operator, threshold in thresholds:
-        axes.axvline(threshold, color="#d62728", linestyle="--", linewidth=1.5)
-        axes.annotate(f"{operator.replace('_', ' ')} {_format(threshold)}", (threshold, 1), xycoords=("data", "axes fraction"),
-                      rotation=90, va="top", ha="right", fontsize=8, color="#d62728")
-    axes.set_title(title, fontsize=10)
-    axes.set_xlabel(value_label or title, fontsize=9)
-    axes.set_ylabel("number of rows", fontsize=9)
-    _written_out(axes.yaxis)
-    _written_out(axes.xaxis)
-    figure.tight_layout()
-    return figure
 
 
 def bar_figure(
@@ -409,7 +325,7 @@ def parse_row_list_names(text: str) -> List[str]:
 # ----------------------------------------------------------------------------------------------
 
 
-class ReportError(Exception):
+class ReportError(PipelineError):
     """A report that cannot be written: no rows, or no step with values."""
 
 
@@ -453,7 +369,7 @@ def write_report(pipeline: PipelineConfig, rows: Union[None, str, Sequence[str]]
     sections: Dict[str, List[Dict[str, str]]] = {}
     additions: Dict[str, Dict[str, Any]] = {}
     for step in steps:
-        for section in step.report_sections(ReportContext(pipeline, step, table, out_dir)):
+        for section in step.report_sections(ReportContext(pipeline, step, table)):
             figures = "".join(_save_figure(figure, out_dir, figure_name)[1] for figure_name, figure in section.figures.items())
             sections.setdefault(step.name, []).append({"title": section.title, "html": section.html + figures})
             if section.statistics is not None:
@@ -467,23 +383,16 @@ def write_report(pipeline: PipelineConfig, rows: Union[None, str, Sequence[str]]
 
 def main(arguments: Optional[Sequence[str]] = None) -> int:
     """``python -m dataset_preprocessing.core.report <pipeline yaml> [--rows <row list>[,...]] [--sample]``."""
-    from dataset_preprocessing.core.step import StepError
-
-    parser = argparse.ArgumentParser(prog="python -m dataset_preprocessing.core.report")
-    parser.add_argument("pipeline_yaml")
+    parser = command_parser("report")
     parser.add_argument("--rows", default=None, help="a row list, or several separated by commas; default: all")
-    parser.add_argument("--sample", action="store_true", help="address the sample (also: SAMPLE=1)")
-    options = parser.parse_args(arguments)
-    try:
-        pipeline = load_pipeline(options.pipeline_yaml, sample=True if options.sample else None)
+
+    def run(pipeline: PipelineConfig, options: argparse.Namespace) -> None:
         out_dir = write_report(pipeline, None if options.rows is None else parse_row_list_names(options.rows))
-    except (ConfigError, ReportError, StoreError, StepError, rows_module.RowListError) as error:
-        print(f"report: {error}", file=sys.stderr)
-        return 1
-    save_resolved(pipeline)
-    print(f"Report of pipeline '{pipeline.name}': statistics.json and sections.json in {out_dir}")
-    print(f"The pages: bash dataset_preprocessing/launch.sh serve {options.pipeline_yaml}")
-    return 0
+        save_resolved(pipeline)
+        print(f"Report of pipeline '{pipeline.name}': statistics.json and sections.json in {out_dir}")
+        print(f"The pages: bash dataset_preprocessing/launch.sh serve {options.pipeline_yaml}")
+
+    return run_command("report", parser, arguments, run)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Tests for tools/compare_sample_with_full.py (features/17_dataset_preprocessing, todo J1).
+"""Tests for tools/compare_sample_with_full.py.
 
 Made-up files: 14 rows in the corpus ``alpha`` and 9 in ``beta``; the sample takes half of each,
 rounded up (7 + 5 = 12 rows). Run standalone inside the CPU environment (it also runs under pytest):
@@ -34,7 +34,7 @@ def two_pipelines():
         "target_language": "zho",
         "shard_size": 5,
         "sample": {"fraction": 0.5, "minimum_rows_per_corpus": 2, "seed": 1, "shard_size": 4},
-        "report": {"sample_rows": 0, "length_bands": [10]},
+        "report": {"length_bands": [10]},
         "single_job_slurm": dict(cpu),
         "files": [
             {"file_id": file_id, "corpus": corpus, "source": f"{corpus}.jpn", "target": f"{corpus}.zho"}

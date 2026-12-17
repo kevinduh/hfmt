@@ -1,14 +1,12 @@
-"""The dataset of every row, so that a filter can leave whole datasets out by file id
-(features/17_dataset_preprocessing, todo W).
+"""The dataset of every row, so that a filter can leave whole datasets out by file id.
 
-A row's dataset is the corpus of its raw file: an entry of ``files:`` in the pipeline yaml, whose
-``file_id`` is the first half of the row's id. The step stores the corpus name as a column. A filter
-of the step names the files to leave out (``exclude_file_ids``), which becomes an ordinary condition
-on that column: ``filter.yaml`` records what it keeps and the step's report page shows it as ticked
-values.
+A row's dataset is the corpus of its raw file: an entry of ``files:`` in the pipeline yaml. The step
+stores the corpus name as a column. A filter names the files to leave out (``exclude_file_ids``),
+which becomes an ordinary condition on that column, so ``filter.yaml`` records it and the report
+page shows it.
 
-The step needs no model and reads no text; it runs in the shared CPU environment. See README.md for
-what leaving a dataset out does to ``deduplicate``.
+No model, no text read; it runs in the shared CPU environment. See README.md for what leaving a
+dataset out does to ``deduplicate``.
 """
 
 from __future__ import annotations

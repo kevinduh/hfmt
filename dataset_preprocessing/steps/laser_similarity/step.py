@@ -1,5 +1,4 @@
-"""The cosine similarity of the two sides' LASER embeddings
-(features/17_dataset_preprocessing, plan §4; evidence 3.5).
+"""The cosine similarity of the two sides' LASER embeddings.
 
 Plain cosine, not the margin score that mining uses: the margin needs each side's nearest
 neighbours in the whole corpus. Half the rows (CCMatrix, WikiMatrix) were selected with LASER in
@@ -9,8 +8,7 @@ The model is LASER2 (``laser_encoders``), one encoder for both languages. It is 
 network without an input limit, so there is no truncation column.
 
 The step runs in its own environment (``environment.yaml``: ``laser_encoders``, fairseq and an
-older Python), which is imported inside ``compute``: filters and reports of this step run in the
-CPU environment. See README.md.
+older Python). See README.md.
 """
 
 from __future__ import annotations
@@ -64,13 +62,7 @@ class LaserSimilarityStep(Step):
         return self.model().encode_sentences(list(texts))
 
     def compute(self, rows: ShardRows) -> Dict[str, Sequence]:
-        with_text = scoring.positions_with_text(rows)
-        cosines: List[float] = []
-        if with_text:
-            source = self.embeddings([rows.source[position] for position in with_text])
-            target = self.embeddings([rows.target[position] for position in with_text])
-            cosines = scoring.paired_cosine(source, target).tolist()
-        return {"cosine": scoring.scores_of_rows(len(rows), with_text, cosines)}
+        return {"cosine": scoring.cosine_of_rows(rows, self.embeddings)}
 
     def report_sections(self, context: "ReportContext") -> List["ReportSection"]:
         """The cosine against length."""

@@ -20,9 +20,9 @@ Each is about 4.3 GB to download (torch and its CUDA packages), and conda prints
 
 ## Models (once per cluster, on the login node)
 
-A step downloads its model when its first task loads it. A compute node's download of the
-`language_id` model was refused (HTTP 403, 2026-12-16), so pull the models on the login node before
-the first run. `hf` comes with the `hfmt` environment and with the `comet_quality` one.
+A step downloads its model when its first task loads it, and a compute node may not be allowed to
+download. So pull the models on the login node before the first run. `hf` comes with the `hfmt`
+environment and with the `comet_quality` one.
 
 ```bash
 # if local_setting.sh sets HF_HOME or HF_TOKEN: source dataset_preprocessing/local_setting.sh
@@ -62,10 +62,11 @@ hf download facebook/xlm-roberta-xxl --exclude "*.bin" "*.safetensors"    # conf
   `hf auth login` or `export HF_TOKEN=...` in `local_setting.sh`.
 - **The Hugging Face downloads have no `--local-dir`** (GlotLID excepted): COMET and
   sentence-transformers look in the Hugging Face cache.
-- **Not shown yet.** Which encoder a checkpoint names (the `pretrained_model:` line of its
-  `hparams.yaml` says) and that COMET needs only the encoder's config and tokenizer are from
-  COMET's code, not from a run. If a job with the files in place still fails on a request to the
-  hub, `export HF_HUB_OFFLINE=1` in `local_setting.sh` makes the libraries read the cache only.
+- **A checkpoint names its encoder** in the `pretrained_model:` line of its `hparams.yaml`. COMET
+  takes the encoder's config and tokenizer from the hub and its weights from the checkpoint, so
+  the encoder's weights are left out of the download.
+- **If a job with the files in place still fails on a request to the hub**, `export HF_HUB_OFFLINE=1`
+  in `local_setting.sh` makes the libraries read the cache only.
 
 ## Running a pipeline (cluster login node)
 
@@ -83,13 +84,17 @@ bash $launch status  $pipeline                              # done / stale / fai
 bash $launch serve   $pipeline                              # the report pages; on your machine, see below
 ```
 
-- **Order.** Launch one step at a time, by name. Run `compute` again to resume: shards that are done are skipped.
-- **`compute` options.** `--rows <row list>` (`all`, `<step>/<filter>`, `subsets/<name>`) replaces the step's input. `--gres gpu:<type>:1` overrides the GPU type. `--rerun-stale` recomputes shards made by another checkpoint.
+- **Order.** Launch one step at a time, by name. Run `compute` again to resume: shards that are done are skipped. Launching a step again while its jobs still run wastes work: both compute the same rows.
+- **`compute` options.**
+  - `--rows <row list>` (`all`, `<step>/<filter>`, `subsets/<name>`) replaces the step's input. Several, separated by commas, mean the rows that are in every one. `report` takes it too.
+  - `--gres gpu:<type>:1` overrides the GPU type for this launch (`tools/gpu_free.sh` shows which type is free).
+  - `--rerun-stale` recomputes shards made by another checkpoint or precision.
 - **Flags.**
-  - `SAMPLE=1`: work on the small sample.
-  - `DRYRUN=1`: print the sbatch command only.
-  - `LIMIT_SHARDS=1`: a pilot shard.
-  - `LOCAL=1`: run without Slurm.
+  - `SAMPLE=1`: work on the small sample, which has its own work folder (`<pipeline name>_sample`).
+  - `DRYRUN=1`: print the sbatch command; write and submit nothing.
+  - `LIMIT_SHARDS=<n>`: compute only the first n pending shards (1: the pilot of a new step).
+  - `LOCAL=1`: run here, without Slurm. `LOCAL_WORKERS=<n>` runs a compute in n processes.
+- **A wrong command line** prints a summary of the commands, options and flags.
 - **Output.** Everything goes under `$HFMT_PREPROCESS_WORK_DIR/<pipeline name>/`. Logs are in `logs/` and `steps/<step>/logs/`.
 - **Where they run.** Every command but `status` and `serve` is a Slurm job; `status` runs on the login node. `serve` is not a job: it runs where you look at the reports.
 - **Not built yet.** `subset`.
@@ -111,10 +116,9 @@ report adds and its limits. The pipeline yaml names them in the order they are m
 
 - **The CPU steps' filters are chained**: `dataset_selection/selected` reads all rows and leaves
   out the datasets its `exclude_file_ids` names; `deduplicate/strict` reads what it keeps,
-  `length_statistics/basic` reads what that keeps, `length_statistics/strict` reads what `basic`
-  keeps, and `language_id/jpn_cmn` reads what `length_statistics/strict` keeps. Run the filters
-  in that order. The model steps take `language_id/jpn_cmn` as
-  their input.
+  `length_statistics/strict` reads what that keeps, and `language_id/jpn_cmn` reads what
+  `length_statistics/strict` keeps. Run the filters in that order. The model steps take
+  `language_id/jpn_cmn` as their input.
 - **`deduplicate` is computed on the selection, not on all rows**: it counts copies among the
   selected datasets. So `dataset_selection` and its filter run before `compute deduplicate`, and
   after a change of the selection `deduplicate` is computed again from nothing (its README).
@@ -122,8 +126,6 @@ report adds and its limits. The pipeline yaml names them in the order they are m
   `bash dataset_preprocessing/install.sh comet_quality`, then
   `LIMIT_SHARDS=1 bash $launch compute $pipeline cometkiwi22`. The first task downloads the
   checkpoint. The COMET checkpoints are gated: their README says how to give jobs a token.
-- **The three model steps have not run anywhere yet.** Each README lists what to check after the
-  install, and each `test_step.py` holds a control with made-up sentences for the cluster.
 
 ## Looking at the reports (your machine)
 
@@ -159,7 +161,7 @@ The index lists the steps, and each step has its own page:
 - **Charts.** They show what the other conditions keep and zoom to it; outliers go into a bar at each end. Hover over a bar to see rows from it.
 - **Rows and settings.** A table of the rows that are cut (click a heading to sort, page through all of them), and the settings as `keep:` lines to paste into the yaml.
 
-Every number is counted on all rows. A step's page takes a few seconds to load the first time, about 6 s for 27M rows.
+Every number is counted on all rows. A step's page takes a few seconds to load the first time.
 
 The server answers this machine only. Use `--host 0.0.0.0` only inside a container whose port you publish.
 
@@ -171,7 +173,8 @@ for t in dataset_preprocessing/core/test_*.py dataset_preprocessing/steps/*/test
 done
 ```
 
-They use made-up sentences only. The page tests need `node` and skip themselves without it.
+They use made-up sentences only, and a made-up step for the tests of the core (`core/testing_steps/fake_score`).
+The page tests need `node` and skip themselves without it.
 
 The steps with a model are tested with a made-up model in its place. Each also has a control with
 the real model, which says "skipped" where the model is not available:

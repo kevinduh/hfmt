@@ -1,5 +1,4 @@
-"""Tests for core/scoring.py: the helpers shared by the steps that score a pair with a model
-(features/17_dataset_preprocessing, todo K, N, O).
+"""Tests for core/scoring.py: the helpers shared by the steps that score a pair with a model.
 
 Made-up lines and vectors; every expected value is worked out by hand. Standalone script (also runs
 under pytest):

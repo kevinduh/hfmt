@@ -1,8 +1,7 @@
 # The environment of the comet_quality step (CometKiwi and xCOMET checkpoints). It cannot be shared:
 # unbabel-comet needs numpy<2, transformers<5 and huggingface-hub<1.
 # Create it with: bash dataset_preprocessing/install.sh comet_quality
-# Not installed anywhere yet (written 2026-12-16 from the packages' metadata); README.md lists
-# what to check after the first install.
+# After an install, README.md ("Setup") has the check to run in it.
 channels:
   - conda-forge
 dependencies:

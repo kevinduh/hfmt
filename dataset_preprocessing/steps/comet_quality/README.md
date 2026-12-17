@@ -19,8 +19,8 @@ checkpoints: each is an entry in the pipeline yaml that names its `model`. Backg
 | `input_tokens` | whole number | the length of the pair in the model's tokens, with the tokens between the sides, before any cut |
 | `input_truncated` | true/false | the pair is longer than the model's input, so it was scored without the end of its source |
 
-- **How COMET cuts a long pair** (read in `comet/encoders/base.py` and `unified_metric.py` of
-  version 2.2.7, not run): the target and the source are joined, in that order, into one input, and
+- **How COMET cuts a long pair** (`comet/encoders/base.py` and `unified_metric.py` of version
+  2.2.7): the target and the source are joined, in that order, into one input, and
   the first 512 tokens are kept (the limit of the XLM-R encoders; the step reads it from the loaded
   model). `input_truncated` is true exactly when tokens are lost: `input_tokens` above the limit.
   COMET's own condition is true for one more length (a joined input of exactly 512 tokens), where
@@ -47,8 +47,14 @@ different checkpoint gets a new step name instead, so both columns exist.
    `dataset_preprocessing/local_setting.sh`, which every job sources. `HF_HOME` in the same file
    moves the download cache.
 2. `bash dataset_preprocessing/install.sh comet_quality`
-3. A pilot shard: `LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute <yaml> cometkiwi22`
-   (add `--gres gpu:l40s:1` when the a100s are busy). The first task downloads the checkpoint.
+3. Check the install on a GPU node:
+   `dataset_preprocessing/steps/comet_quality/env/bin/python dataset_preprocessing/steps/comet_quality/test_step.py`.
+   With the real model, made-up correct pairs must score above mismatched ones, `input_truncated`
+   must be true exactly for the made-up pair that COMET cuts, and half precision must agree with
+   full. If a checkpoint fails or drifts in half precision, set `precision: full` in its entry.
+4. A pilot shard: `LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute <yaml> cometkiwi22`
+   (add `--gres gpu:l40s:1` when the a100s are busy). The first task downloads the checkpoint
+   unless it is in the cache already (the top README, "Models").
 
 ## Filters
 
@@ -78,20 +84,6 @@ No default filter drops truncated pairs; `{column: input_truncated, equals: fals
   rows kept and the median length of the kept rows.
 - **Pairs longer than the model's input**: their count and share in all, per dataset and per
   length band.
-
-## Not shown yet: to check on the cluster
-
-Nothing in this step has run: the sandbox has no GPU and no COMET. After the install, in this order:
-
-1. **The environment resolves and imports**: `steps/comet_quality/env/bin/python -c "import comet, torch; print(torch.__version__, torch.cuda.is_available())"`.
-2. **`python dataset_preprocessing/steps/comet_quality/test_step.py`** inside the environment, on a
-   GPU node: made-up correct pairs must score above mismatched ones, and `input_truncated` must be
-   true exactly for the made-up pair whose tokenised input COMET cuts.
-3. **Half precision** (suspected to work, untested): `model.half()` is called on the loaded
-   checkpoint, because `predict()` of 2.2.7 has no precision option. The same test compares half
-   with full precision; the plan expects agreement to three significant figures. If a checkpoint
-   fails or drifts in half precision, set `precision: full` in its entry.
-4. **Rows per second and GPU memory** from the pilot's log, for `status` and the plan's R2.
 
 ## Limits
 

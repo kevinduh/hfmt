@@ -1,15 +1,14 @@
-"""Row ids and row lists (features/17_dataset_preprocessing, plan "Terms").
+"""Row ids and row lists.
 
 A row is one sentence pair. Its id is ``(file_id, line)``: the number of its raw corpus file in the
-pipeline yaml and its line number in that file, counted from 1 (so ``sed -n '<line>p'`` on the raw
-file shows it). The id is the same on every machine and in the sample and the full pipeline.
+pipeline yaml and its line number in that file, counted from 1. The id is the same on every machine
+and in the sample and the full pipeline.
 
 A row list is a set of row ids, stored as a Parquet file with the columns ``file_id`` and ``line``.
-Every filter and every subset is a row list; ``all`` is every ingested row. Steps take row lists as
-input and filters give them as output.
+Every filter and every subset is a row list; ``all`` is every ingested row.
 
-In memory a row id is one 64-bit integer, the **row key** ``file_id * 2**32 + line``, so that sets of
-rows are sorted integer arrays and set operations are numpy calls.
+In memory a row id is one 64-bit integer, the **row key** ``file_id * 2**32 + line``, so sets of rows
+are sorted integer arrays.
 """
 
 from __future__ import annotations
@@ -22,14 +21,14 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from dataset_preprocessing.core.atomic import atomic_write_parquet
-from dataset_preprocessing.core.config import ALL_ROWS, SUBSET_PREFIX
+from dataset_preprocessing.core.config import ALL_ROWS, SUBSET_PREFIX, PipelineError
 
 _LINE_BITS = 32
 _LINE_MASK = (1 << _LINE_BITS) - 1
 _LARGEST = 2**31 - 1  # file ids and line numbers are stored as 32-bit integers in the Parquet files
 
 
-class RowListError(Exception):
+class RowListError(PipelineError):
     """A row list that cannot be read, or a name that resolves to none."""
 
 
@@ -65,11 +64,7 @@ def keys_of_table(table: pa.Table) -> np.ndarray:
 
 
 def sorted_unique(keys: np.ndarray) -> np.ndarray:
-    """The keys sorted and without repeats. Keys that are already so are returned as they are.
-
-    Row lists are written sorted, so the check (one pass) nearly always saves the sort, which on
-    27 million keys takes seconds.
-    """
+    """The keys sorted and without repeats. Keys that are already so (the usual case) are returned as they are."""
     keys = np.asarray(keys, dtype=np.int64)
     if keys.size < 2 or bool(np.all(keys[1:] > keys[:-1])):
         return keys
@@ -78,7 +73,7 @@ def sorted_unique(keys: np.ndarray) -> np.ndarray:
 
 def write_row_list(path: str, keys: Iterable[int]) -> int:
     """Write a row list to ``path`` (sorted, without repeats, atomically). Returns the number of rows."""
-    unique_keys = sorted_unique(np.asarray(list(keys) if not isinstance(keys, np.ndarray) else keys, dtype=np.int64))
+    unique_keys = sorted_unique(keys if isinstance(keys, np.ndarray) else list(keys))
     atomic_write_parquet(path, row_table(unique_keys))
     return int(unique_keys.size)
 
@@ -94,8 +89,7 @@ def read_row_list(path: str) -> np.ndarray:
 def contains(sorted_keys: np.ndarray, keys: np.ndarray) -> np.ndarray:
     """For each of ``keys``: whether it is in ``sorted_keys``, a sorted row list without repeats.
 
-    A binary search per key. ``np.isin`` sorts both arrays together, which for one shard against a
-    row list of 24 million rows took 12 seconds where this takes 10 milliseconds.
+    A binary search per key: far faster than ``np.isin`` for one shard against a long row list.
     """
     keys = np.asarray(keys, dtype=np.int64)
     if sorted_keys.size == 0:
@@ -116,9 +110,8 @@ def intersect(row_lists: Sequence[np.ndarray]) -> np.ndarray:
 
 
 def row_list_path(name: str, work_folder) -> Optional[str]:
-    """The file behind a row-list name, or None for ``all`` (which has no file of its own).
+    """The file behind a row-list name (``<step>/<filter name>`` or ``subsets/<name>``), or None for ``all``.
 
-    ``<step>/<filter name>`` is the output of a filter; ``subsets/<name>`` is a subset.
     ``work_folder`` is a ``store.WorkFolder``.
     """
     if name == ALL_ROWS:
@@ -132,10 +125,9 @@ def row_list_path(name: str, work_folder) -> Optional[str]:
 
 
 def resolve_row_list(names: Union[str, Sequence[str]], work_folder) -> np.ndarray:
-    """The rows named by one row-list name or by several (then: the rows that are in every one).
+    """The sorted row keys of one row-list name, or of several (the rows that are in every one).
 
-    Returns sorted row keys. Fails with the name when a filter has not been run or a subset has not
-    been built yet.
+    Fails with the name when a filter has not been run or a subset has not been built yet.
     """
     names = [names] if isinstance(names, str) else list(names)
     if not names:

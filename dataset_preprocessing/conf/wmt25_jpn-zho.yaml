@@ -1,4 +1,4 @@
-# The preprocessing pipeline for the WMT25 Japanese-Chinese training parts (features/17_dataset_preprocessing).
+# The preprocessing pipeline for the WMT25 Japanese-Chinese training parts.
 # Run with: bash dataset_preprocessing/launch.sh <command> dataset_preprocessing/conf/wmt25_jpn-zho.yaml
 
 name: wmt25_jpn-zho
@@ -13,7 +13,6 @@ shard_size: 250000
 sample: {fraction: 0.001, minimum_rows_per_corpus: 200, seed: 1, shard_size: 5000}
 
 report:
-  sample_rows: 20                             # sample rows per group in a report; 0 writes no text
   length_bands: [10, 20, 40, 80, 160, 320]    # characters; band edges of the quality steps' reports
 
 # Resources of ingest, filter, report and subset (one job each).
@@ -50,18 +49,16 @@ ignore:
   - ".valid.*"
   - "*.meta.jsonl.gz"
 
-# Steps are added here as they are built (todo groups F to O). One step is launched at a time, by
-# name. Every step names its input rows and the Slurm resources of one array task; compute splits
-# the pending shards over array_tasks tasks. Starting values:
+# One step is launched at a time, by name. Every step names its input rows and the Slurm resources
+# of one array task; compute splits the pending shards over array_tasks tasks. Starting values:
 #   a CPU step:    slurm: {partition: cpu, time: "4:00:00", mem_gb: 16, cpus: 4}
 #   a model step:  slurm: {partition: gpu, gres: "gpu:a100:1", time: "24:00:00", mem_gb: 32, cpus: 4}
 #                  array_tasks: 4 at most, the per-user GPU limit. The GPU type of one launch is
 #                  changed on the command line: --gres gpu:l40s:1
 steps:
-  # The first step: which datasets (corpora) are used at all. It stores the dataset of every row, and
-  # its filter leaves whole datasets out by file_id (files: above). Every later step works on what
-  # `selected` keeps: deduplicate takes it as its input, and the other filters follow from there.
-  # CPU, no model.
+  # Which datasets (corpora) are used at all. It stores the dataset of every row, and its filter
+  # leaves whole datasets out by file_id (files: above). deduplicate takes `selected` as its input
+  # and the other filters follow from there. CPU, no model.
   - name: dataset_selection
     type: dataset_selection
     input: all
@@ -70,7 +67,7 @@ steps:
     filters:
       selected:
         input: all
-        # Left out (3,393,865 rows, 12.4 %): datasets whose rows are not sentences, or not in the
+        # Left out (3,257,133 rows, 11.9 %): datasets whose rows are not sentences, or not in the
         # register of the task. No score can judge a title, and the other steps would keep or drop
         # such rows close to arbitrarily.
         #   19, 20          wikititles, xlent: titles and entity names (3,057,399 rows)
@@ -91,9 +88,8 @@ steps:
     filters:
       # The strictest filter the step's columns allow: a row stays only if no earlier row has the
       # same source and none has the same target, and neither side is a line of the dev or the
-      # test set, all as loose text (digits alike; punctuation, symbols and spaces ignored). Loose
-      # includes exact and normalised copies, and a copy of the pair is a copy of both sides, so
-      # the first line follows from the next two. What it costs: README.md of the step.
+      # test set, all as loose text (digits alike; punctuation, symbols and spaces ignored). The
+      # first line follows from the next two. What it costs: README.md of the step.
       strict:
         input: dataset_selection/selected
         keep:
@@ -109,17 +105,15 @@ steps:
     slurm: {partition: cpu, time: "1:00:00", mem_gb: 8, cpus: 1}
     array_tasks: 8
     filters:
-      # Rows that are wrong whatever the use, of the rows deduplicate/strict keeps. Length, ratio
-      # and junk-rule limits are added as further filters once the report shows the distributions
-      # (README.md of the step).
+      # Rows that are wrong whatever the use, of the rows deduplicate/strict keeps. No other
+      # filter reads it: strict holds the same two conditions.
       basic:
         input: deduplicate/strict
         keep:
           - {column: has_empty_side, equals: false}
           - {column: source_equals_target, equals: false}
       # Precision first, for a training set of under a million rows: a rule that also drops good
-      # rows costs nothing when 1 row in 27 is kept. Starting values, to be tried on the step's
-      # report page (README.md of the step says where each comes from).
+      # rows costs nothing when 1 row in 27 is kept (README.md of the step).
       strict:
         input: deduplicate/strict
         keep:
@@ -147,9 +141,8 @@ steps:
     slurm: {partition: cpu, time: "2:00:00", mem_gb: 8, cpus: 1}
     array_tasks: 8
     filters:
-      # A Japanese source and a Mandarin target without kana, of the rows length_statistics/strict
-      # keeps. Stricter rules (kana required in the source, a probability threshold) are conditions
-      # to add once the report shows what they cost (README.md of the step).
+      # A Japanese source (label, probability, kana and Han characters) and a Mandarin target
+      # without kana, of the rows length_statistics/strict keeps (README.md of the step).
       jpn_cmn:
         input: length_statistics/strict
         include_traditional: false    # true keeps the rows whose target is Traditional Chinese
@@ -163,9 +156,9 @@ steps:
           - {column: language_id.target_kana_characters, at_most: 0}
           - {column: language_id.target_script, in: ["simplified", "undetermined"]}
 
-  # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1); none runs until
-  # then. Their input is what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that
-  # passed deduplicate/strict, length_statistics/basic and strict, and jpn_cmn itself.
+  # The model steps. Each is launched by name, a pilot shard first (LIMIT_SHARDS=1). Their input is
+  # what the CPU steps' filters keep: language_id/jpn_cmn holds the rows that passed
+  # dataset_selection/selected, deduplicate/strict, length_statistics/strict and jpn_cmn itself.
 
   # CometKiwi 2022 (0.6B parameters): the quality score of every row the CPU steps keep.
   - name: cometkiwi22

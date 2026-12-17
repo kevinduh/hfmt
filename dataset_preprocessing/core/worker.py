@@ -1,4 +1,4 @@
-"""One task of a compute launch (features/17_dataset_preprocessing, plan §5).
+"""One task of a compute launch.
 
 Started by ``dataset_preprocessing/job.sh`` inside the step's environment, as one task of an sbatch
 array or with ``LOCAL=1``:
@@ -14,10 +14,10 @@ of its shards the worker
     2. reads the text of those rows and calls the step's ``compute``,
     3. merges the new values into the shard's column file and writes the marker.
 
-A task whose launch asked Slurm for a GPU (the step's ``slurm.gres`` in the pipeline yaml, or
-``--gres``; it is in the plan) first waits until that GPU is usable. GPUs in exclusive-process mode make tasks that start at the same moment
-race for GPUs, and a loser fails with "CUDA-capable device(s) is/are busy or unavailable"; Slurm
-does not retry a task that failed on its own. ``egs/job.sh`` waits for the same reason.
+A task whose launch asked Slurm for a GPU (``slurm.gres`` or ``--gres``; it is in the plan) first
+waits until that GPU is usable: with GPUs in exclusive-process mode, tasks that start at the same
+moment race for them, the loser fails with "CUDA-capable device(s) is/are busy or unavailable", and
+Slurm does not retry a task that failed on its own. ``egs/job.sh`` waits for the same reason.
 
 A shard that fails gets a ``.failed.json`` marker and the traceback goes to the log; the task goes on
 with its next shard and exits with an error at the end. The log holds counts and times, never text.
@@ -34,14 +34,13 @@ import traceback
 from dataclasses import dataclass
 from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
-from dataset_preprocessing.core import rows as rows_module
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, ConfigError, PipelineConfig, load_pipeline
-from dataset_preprocessing.core.runner import RunnerError, input_row_keys, read_plan, rows_to_compute
-from dataset_preprocessing.core.step import ShardRows, Step, StepError, load_step
+from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, PipelineConfig, PipelineError, load_pipeline
+from dataset_preprocessing.core.runner import input_row_keys, read_plan, rows_to_compute
+from dataset_preprocessing.core.step import ShardRows, Step, load_step
 from dataset_preprocessing.core.store import STALE, StoreError, WorkFolder, clear_failure, write_columns, write_failure
 
 
-class WorkerError(Exception):
+class WorkerError(PipelineError):
     """A task that cannot start: no such task in the plan, or a pipeline yaml that changed since the launch."""
 
 
@@ -194,7 +193,7 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
     task = options.task if options.task is not None else int(os.environ.get("SLURM_ARRAY_TASK_ID") or 0)
     try:
         summary = run_task(read_plan(options.plan_file), task)
-    except (ConfigError, RunnerError, WorkerError, StoreError, StepError, rows_module.RowListError) as error:
+    except PipelineError as error:
         print(f"worker: {error}", file=sys.stderr)
         return 1
     return 1 if summary.shards_failed else 0

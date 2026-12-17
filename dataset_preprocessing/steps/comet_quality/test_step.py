@@ -1,4 +1,4 @@
-"""Tests for steps/comet_quality (features/17_dataset_preprocessing, todo K2).
+"""Tests for steps/comet_quality.
 
 Two parts. The first replaces COMET and torch by made-up modules, so it runs anywhere (the CPU
 environment, the sandbox): what the step hands the model, where the scores go, the token counts and

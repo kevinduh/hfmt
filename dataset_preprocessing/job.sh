@@ -1,24 +1,23 @@
 #!/bin/bash
-# One job of a dataset_preprocessing launch (feature 17):
+# One job of a dataset_preprocessing launch:
 #
 #   bash dataset_preprocessing/job.sh <environment folder> <module> [arguments...]
 #
 # Started by launch.sh: as one task of an sbatch array (compute), as a single sbatch job (ingest,
 # filter, report, subset) or directly with LOCAL=1. It puts the environment's bin/ folder first on
-# PATH (the environment is used by path: it has no name), then runs
+# PATH, then runs
 #
 #   python -m dataset_preprocessing.core.<module> [arguments...]
-#
-# It runs in the repo folder, which is simply the folder it is started in: launch.sh starts it there
-# (sbatch --chdir). It does not read HFMT_ROOT, so a value left in a shell profile for another
-# checkout cannot make a job run that checkout's code. By hand: cd to the repo folder first.
 #
 #   worker <plan file>      the shards of this array task ($SLURM_ARRAY_TASK_ID, 0 when run by hand)
 #   ingest | filtering | report | subset <pipeline yaml> ...
 #
+# It runs in the folder it is started in, which must be the repo folder (launch.sh passes
+# sbatch --chdir). It does not read HFMT_ROOT, so a value left in a shell profile for another
+# checkout cannot make a job run that checkout's code.
+#
 # A requeued task (node failure, preemption) starts again from the top: the worker skips the shards
-# that are done and redoes at most the one it was on. A task whose launch asked Slurm for a GPU
-# (slurm.gres in the pipeline yaml) waits for it to be usable inside the worker (core/worker.py).
+# that are done. Waiting for a GPU happens inside the worker (core/worker.py).
 set -eo pipefail
 
 if [ "$#" -lt 2 ]; then

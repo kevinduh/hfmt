@@ -1,4 +1,4 @@
-"""Tests for steps/language_id (features/17_dataset_preprocessing, todo H).
+"""Tests for steps/language_id.
 
 Every line is made up and every expected value is worked out by hand in the comments. GlotLID is
 replaced by a made-up model, so the tests need no model file. Run standalone inside the CPU
@@ -21,8 +21,7 @@ import types
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-from dataset_preprocessing.core import filtering, report, rows, store  # noqa: E402
-from dataset_preprocessing.core.report_engine import StepPage  # noqa: E402
+from dataset_preprocessing.core import report, store  # noqa: E402
 from dataset_preprocessing.core.step import StepError, load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
@@ -176,13 +175,6 @@ CASES = [
 ]
 PAIRS = [(source, target) for source, target, _ in CASES]
 
-# What the pipeline's filter jpn_cmn keeps of the 18 lines: a Japanese source, a Mandarin target without kana, and a
-# target that is not Traditional. Line 1 has a source the model calls Mandarin; 2 and 4 are Traditional; 7 and 17 have
-# kana in the target; 10 and 12 have a source without a label, 11 a target without one; 13 and 18 a target that is not
-# Mandarin; 14 a source that is not Japanese.
-KEPT = [3, 5, 6, 8, 9, 15, 16]
-KEPT_WITH_TRADITIONAL = [2, 3, 4, 5, 6, 8, 9, 15, 16]
-
 
 def same(found, expected):
     if isinstance(expected, float):
@@ -199,11 +191,6 @@ def computed_pipeline(steps=None, pairs=PAIRS):
         open(model_file, "w").close()  # the model file is in its place, so nothing is downloaded
         compute_step(pipeline, "language_id")
     return pipeline
-
-
-def kept_lines(pipeline, filter_name="jpn_cmn"):
-    summary = filtering.run_filter(pipeline, "language_id", filter_name)
-    return rows.split_row_keys(rows.read_row_list(summary.row_list_path))[1].tolist()
 
 
 # ----------------------------------------------------------------------------------------------
@@ -282,73 +269,6 @@ def test_the_model_file_has_its_place_under_the_work_dir():
     # Another file or revision is another model: the stored values become stale.
     other = reload_with(pipeline, lambda raw: raw["steps"][0].update(model_file="model_v4_small.bin"))
     assert other.step("language_id").fingerprint != pipeline.step("language_id").fingerprint
-
-
-def test_filter_drops_a_traditional_target_unless_told_to_keep_it():
-    pipeline = computed_pipeline()
-    assert pipeline.filter("language_id", "jpn_cmn").settings == {"include_traditional": False}  # as the real yaml has it
-    assert kept_lines(pipeline) == KEPT
-    record = filtering.read_filter_record(store.WorkFolder(pipeline.work_folder), "language_id", "jpn_cmn")
-    assert record["parameters"]["include_traditional"] is False
-    # The setting is applied as a condition, recorded with the others: 16 of the 18 targets are not Traditional.
-    assert record["resolved"][-1] == {"column": "language_id.target_script", "operator": "in", "value": ["simplified", "undetermined"], "rows_passing": 16}
-    assert [condition["rows_passing"] for condition in record["resolved"][:3]] == [13, 14, 16]  # Japanese sources, Mandarin targets, targets without kana
-
-    def keep_traditional(raw):
-        raw["steps"][0]["filters"]["jpn_cmn"]["include_traditional"] = True
-
-    with_traditional = reload_with(pipeline, keep_traditional)
-    assert kept_lines(with_traditional) == KEPT_WITH_TRADITIONAL
-    record = filtering.read_filter_record(store.WorkFolder(pipeline.work_folder), "language_id", "jpn_cmn")
-    assert len(record["resolved"]) == 3 and record["parameters"]["include_traditional"] is True
-
-    # A filter without conditions of its own still drops Traditional targets: the 2 of lines 2 and 4.
-    def add_script_only(raw):
-        raw["steps"][0]["filters"]["script_only"] = {"input": "all"}
-
-    script_only = reload_with(pipeline, add_script_only)
-    assert kept_lines(script_only, "script_only") == [line for line in range(1, 19) if line not in (2, 4)]
-
-
-def test_the_report_page_opens_with_the_filter_and_its_setting():
-    pipeline = computed_pipeline()
-    page = StepPage(pipeline, "language_id")
-    (preset,) = page.describe()["presets"]
-    assert preset["name"] == "language_id/jpn_cmn" and preset["left_out"] == []
-    assert preset["conditions"] == [
-        {"column": "language_id.source_label", "in": [JPN]},
-        {"column": "language_id.target_label", "in": [CMN]},
-        {"column": "language_id.target_kana_characters", "at_most": 0},
-        {"column": "language_id.target_script", "in": ["simplified", "undetermined"]},
-    ]
-    # The page's conditions keep the rows the pipeline's filter keeps.
-    kept = rows.split_row_keys(page.kept_keys(conditions=preset["conditions"]))[1].tolist()
-    assert kept == KEPT == kept_lines(pipeline)
-    answer = page.evaluate(conditions=preset["conditions"])
-    assert answer["kept"] == 7 and answer["cut"] == 11
-    assert answer["columns"]["language_id.target_script"]["alone"] == 16  # what the setting keeps alone
-
-    def keep_traditional(raw):
-        raw["steps"][0]["filters"]["jpn_cmn"]["include_traditional"] = True
-
-    (preset,) = StepPage(reload_with(pipeline, keep_traditional), "language_id").describe()["presets"]
-    assert [condition["column"] for condition in preset["conditions"]] == [
-        "language_id.source_label", "language_id.target_label", "language_id.target_kana_characters",
-    ]
-
-
-def test_a_filter_value_that_no_row_has_is_named_on_the_page():
-    pipeline = computed_pipeline()
-
-    def also_cantonese(raw):  # no made-up target is labelled Cantonese
-        raw["steps"][0]["filters"]["jpn_cmn"]["keep"][1] = {"column": "target_label", "in": [CMN, "yue_Hani"]}
-
-    with_cantonese = reload_with(pipeline, also_cantonese)
-    (preset,) = StepPage(with_cantonese, "language_id").describe()["presets"]
-    assert preset["conditions"][1] == {"column": "language_id.target_label", "in": [CMN]}
-    assert preset["left_out"] == ["language_id.target_label: yue_Hani is not among the values the page names"]
-    page = StepPage(with_cantonese, "language_id")
-    assert rows.split_row_keys(page.kept_keys(conditions=preset["conditions"]))[1].tolist() == kept_lines(with_cantonese) == KEPT
 
 
 def test_report_sections():

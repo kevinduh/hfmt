@@ -1,4 +1,4 @@
-"""Tests for steps/laser_similarity (features/17_dataset_preprocessing, todo N).
+"""Tests for steps/laser_similarity.
 
 Two parts. The first replaces ``laser_encoders`` by a made-up module, so it runs anywhere: the
 cosine against values worked out by hand, what the encoder is asked and how its batches are set,

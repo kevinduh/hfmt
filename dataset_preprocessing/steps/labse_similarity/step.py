@@ -1,12 +1,10 @@
-"""The cosine similarity of the two sides' LaBSE embeddings
-(features/17_dataset_preprocessing, plan §4; evidence 3.5).
+"""The cosine similarity of the two sides' LaBSE embeddings.
 
 LaBSE is the encoder the Japanese-Chinese papers filter with, and it did not mine CCMatrix and
 WikiMatrix as LASER did. It reads at most 256 tokens per side; ``input_truncated`` says that a side
 is longer, so its end was not read.
 
-The step runs in its own environment (``environment.yaml``: ``sentence-transformers`` and torch),
-which is imported inside ``compute``: filters and reports of this step run in the CPU environment.
+The step runs in its own environment (``environment.yaml``: ``sentence-transformers`` and torch).
 See README.md.
 """
 
@@ -57,14 +55,8 @@ class LabseSimilarityStep(Step):
         return scoring.token_counts(model.tokenizer, texts, special_tokens=True) > int(model.max_seq_length)
 
     def compute(self, rows: ShardRows) -> Dict[str, Sequence]:
-        with_text = scoring.positions_with_text(rows)
-        cosines: List[float] = []
-        if with_text:
-            source = self.embeddings([rows.source[position] for position in with_text])
-            target = self.embeddings([rows.target[position] for position in with_text])
-            cosines = scoring.paired_cosine(source, target).tolist()
         return {
-            "cosine": scoring.scores_of_rows(len(rows), with_text, cosines),
+            "cosine": scoring.cosine_of_rows(rows, self.embeddings),
             "input_truncated": self.side_truncated(rows.source) | self.side_truncated(rows.target),
         }
 

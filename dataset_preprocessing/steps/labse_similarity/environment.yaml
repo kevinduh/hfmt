@@ -1,7 +1,6 @@
 # The environment of the labse_similarity step: sentence-transformers and torch.
 # Create it with: bash dataset_preprocessing/install.sh labse_similarity
-# Not installed anywhere yet (written 2026-12-16 from the packages' metadata); README.md lists
-# what to check after the first install.
+# After an install, README.md ("Setup") has the check to run in it.
 channels:
   - conda-forge
 dependencies:

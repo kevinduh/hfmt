@@ -1,4 +1,4 @@
-"""The work folder: where shards, columns, markers and row lists live (features/17_dataset_preprocessing, plan §2).
+"""The work folder: where shards, columns, markers and row lists live.
 
 Everything a pipeline writes goes under ``$HFMT_PREPROCESS_WORK_DIR/<pipeline name>/``:
 
@@ -13,15 +13,14 @@ Everything a pipeline writes goes under ``$HFMT_PREPROCESS_WORK_DIR/<pipeline na
     steps/<step>/logs/                              per launch: the plan (compute-<launch>.json) and the logs
     steps/<step>/filters/<filter>/kept.parquet      pass 2: the row list (file_id, line)
     steps/<step>/filters/<filter>/filter.yaml       input, parameters, resolved thresholds, counts
-    report/statistics.json  sections.json  figures/  the numbers of every column, and what the steps add to their report pages
+    report/statistics.json  sections.json  figures/   the numbers of every column, and what the steps add to their pages
     subsets/<subset>/                               training files, kept.parquet
 
 **Columns are computed once.** A step's file for a shard holds the rows that have a value, with
 their ``file_id`` and ``line``, in the shard's row order. It may hold only some of the shard's rows:
-a later run on more rows merges the new rows in. Which rows have a value is read from the file; the
-``.done.json`` marker beside it says what produced them (the step's fingerprint) and how long the
-last write took. A file without a marker, or whose marker has another fingerprint, holds no values
-as far as the pipeline is concerned.
+a later run on more rows merges the new rows in. The ``.done.json`` marker beside it says what
+produced the values (the step's fingerprint). A file without a marker, or whose marker has another
+fingerprint, holds no values as far as the pipeline is concerned.
 """
 
 from __future__ import annotations
@@ -47,6 +46,7 @@ from dataset_preprocessing.core.config import (
     GIT_REVISION_NAME,
     PIPELINE_YAML_NAME,
     PipelineConfig,
+    PipelineError,
     load_pipeline,
 )
 
@@ -60,7 +60,7 @@ STALE = "stale"  # it holds values made by another fingerprint (another checkpoi
 MISSING = "missing"  # there is no finished file for the shard
 
 
-class StoreError(Exception):
+class StoreError(PipelineError):
     """A file in the work folder that is absent, misaligned or made by something else."""
 
 
@@ -109,6 +109,19 @@ class Table:
 def shard_name(shard: int) -> str:
     """``shard-00000`` for shard 0."""
     return f"shard-{shard:05d}"
+
+
+def read_lines(path: str) -> List[str]:
+    """The lines of a text file, without the line breaks.
+
+    Lines are split on the line feed only, as ingest wrote them. ``str.splitlines`` would also
+    split at a carriage return or a Unicode line separator inside a sentence and shift every later row.
+    """
+    with open(path, encoding="utf-8", newline="\n") as handle:
+        lines = handle.read().split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()  # the split leaves one empty string after the last line feed
+    return lines
 
 
 class WorkFolder:
@@ -209,20 +222,11 @@ class WorkFolder:
         return rows_module.keys_of_table(pq.read_table(path, columns=list(ROW_ID_COLUMNS)))
 
     def read_shard_text(self, shard: int, language: str) -> List[str]:
-        """One side of a shard as a list of lines, one per row, without the line breaks.
-
-        Lines are split on the line feed only, as ingest wrote them: a carriage return or another
-        Unicode line separator inside a sentence stays inside it. (``str.splitlines`` would split
-        there and shift every later row.)
-        """
+        """One side of a shard as a list of lines, one per row, without the line breaks."""
         path = self.shard_text(shard, language)
         if not os.path.isfile(path):
             raise StoreError(f"Shard {shard} has no text for '{language}' (no {path}).")
-        with open(path, encoding="utf-8", newline="\n") as handle:
-            lines = handle.read().split("\n")
-        if lines and lines[-1] == "":
-            lines.pop()  # every line ends with a line feed, so the split leaves one empty string at the end
-        return lines
+        return read_lines(path)
 
     def all_row_keys(self) -> np.ndarray:
         """Every ingested row: the row list ``all`` (sorted row keys)."""
@@ -264,13 +268,17 @@ class WorkFolder:
 # ----------------------------------------------------------------------------------------------
 
 
-def read_marker(work_folder: WorkFolder, step: str, shard: int) -> Optional[dict]:
-    """The ``.done.json`` marker of a (step, shard), or None when there is none."""
-    path = work_folder.marker(step, shard)
+def _read_json(path: str) -> Optional[dict]:
+    """The content of a JSON file, or None when there is no such file."""
     if not os.path.isfile(path):
         return None
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def read_marker(work_folder: WorkFolder, step: str, shard: int) -> Optional[dict]:
+    """The ``.done.json`` marker of a (step, shard), or None when there is none."""
+    return _read_json(work_folder.marker(step, shard))
 
 
 def shard_state(work_folder: WorkFolder, step: str, shard: int, fingerprint: str) -> str:
@@ -300,11 +308,7 @@ def write_failure(work_folder: WorkFolder, step: str, shard: int, error: BaseExc
 
 def read_failure(work_folder: WorkFolder, step: str, shard: int) -> Optional[dict]:
     """The failure marker of a (step, shard), or None when its last attempt did not fail."""
-    path = work_folder.failure(step, shard)
-    if not os.path.isfile(path):
-        return None
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    return _read_json(work_folder.failure(step, shard))
 
 
 def clear_failure(work_folder: WorkFolder, step: str, shard: int) -> None:
@@ -317,7 +321,7 @@ def clear_failure(work_folder: WorkFolder, step: str, shard: int) -> None:
 
 def _positions_in_shard(shard_keys: np.ndarray, keys: np.ndarray, what: str) -> np.ndarray:
     """Where each of ``keys`` sits in the shard. Fails if one is not a row of the shard."""
-    if keys.size == shard_keys.size and np.array_equal(keys, shard_keys):  # every row of the shard, in its order: the usual case
+    if keys.size == shard_keys.size and np.array_equal(keys, shard_keys):  # the usual case: every row of the shard
         return np.arange(keys.size, dtype=np.int64)
     order = np.argsort(shard_keys, kind="stable")
     sorted_shard_keys = shard_keys[order]
@@ -361,7 +365,7 @@ def read_columns(
         return None
     if fingerprint is not None and marker.get("fingerprint") != fingerprint:
         return None
-    wanted = None if columns is None else list(ROW_ID_COLUMNS) + [name for name in columns]
+    wanted = None if columns is None else [*ROW_ID_COLUMNS, *columns]
     try:
         table = pq.read_table(path, columns=wanted)
     except (pa.ArrowInvalid, KeyError) as error:
@@ -392,9 +396,8 @@ def write_columns(
 ) -> dict:
     """Write a step's values for some rows of a shard, merged into what the shard's file already holds.
 
-    Rows already in the file keep their values unless they are given again. The file is written
-    under a temporary name and renamed, and the marker is written last, so a job killed at any point
-    leaves the previous file and marker. Returns the marker.
+    Rows already in the file keep their values unless they are given again. The marker is written
+    last, so a job killed at any point leaves the previous file and marker. Returns the marker.
 
     ``replace`` discards the existing file (used to recompute a stale shard). Without it, merging
     into a file made by another fingerprint is refused: the two halves would not be comparable.
@@ -525,7 +528,7 @@ def load_table(
                 present_of[name] = present[selected]
         return shard_keys[selected], values_of, present_of
 
-    # The shards are read side by side (reading Parquet does not hold up the other threads) and joined in their order.
+    # The shards are read in threads (reading Parquet releases the GIL) and joined in their order.
     with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
         shard_parts = [part for part in pool.map(read_shard, work_folder.shard_indices()) if part is not None]
     key_parts: List[np.ndarray] = [part[0] for part in shard_parts]

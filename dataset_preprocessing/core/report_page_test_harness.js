@@ -67,7 +67,7 @@ async function runPage(scenario) {
             stops: report.info().columns.map(function (column, k) { return column.kind === "number" ? report.stops(k) : null; }),
             steps: get("steps").children.map(function (child) { return [child.tag, child.textContent, child.href || ""]; }),
             rows_list: get("rows-list").value, rows_lists: options("rows-list").map(function (option) { return option[0]; }),
-            extra_step: get("extra-step").value, extra_steps: options("extra-step"), left_out: get("left-out").textContent,
+            left_out: get("left-out").textContent,
             datasets: report.datasets.map(function (entry) { return [entry.chip.children[1].textContent, entry.tick.checked, entry.chip.className]; }),
             datasets_note: get("datasets-note").textContent, selected: Array.from(report.selected()),
             active_controls: report.controls.filter(function (control) { return control.box.className.indexOf("active") >= 0; }).length,
@@ -139,7 +139,6 @@ async function runPage(scenario) {
   await report.settled();
   Object.assign(shown, state());
   if (scenario.rows_list) { get("rows-list").value = scenario.rows_list; get("rows-list").fire("change"); shown.visited = visited.slice(); }
-  if (scenario.extra_step) { get("extra-step").value = scenario.extra_step; get("extra-step").fire("change"); shown.visited = visited.slice(); }
   if ("hover" in scenario) {
     // the pointer over a bar: at once its counts, then its rows; then over the chart's background; then gone
     get("chart").fire("mousemove", {target: {getAttribute: function () { return String(scenario.hover); }}, clientX: 300, clientY: 200});

@@ -1,5 +1,4 @@
-"""A quality score per pair from a COMET checkpoint that needs no reference
-(features/17_dataset_preprocessing, plan §4; evidence 3.4).
+"""A quality score per pair from a COMET checkpoint that needs no reference.
 
 One step directory for all COMET checkpoints: the pipeline yaml has one entry per checkpoint
 (``cometkiwi22``, ``cometkiwi23_xl``, ``xcomet_xl``, ``xcomet_xxl``), each naming its ``model``.
@@ -12,9 +11,7 @@ have without the cut, and ``input_truncated`` says that tokens were lost: such a
 without the end of its source.
 
 The step runs in its own environment (``environment.yaml``): ``unbabel-comet`` cannot share one
-with the rest (it needs ``numpy<2`` and ``transformers<5``). ``comet`` and ``torch`` are imported
-inside ``compute``, because filters and reports of this step run in the CPU environment.
-See README.md.
+with the rest (it needs ``numpy<2`` and ``transformers<5``). See README.md.
 """
 
 from __future__ import annotations

@@ -20,8 +20,13 @@ parameters, Apache 2.0, not gated). Background: `features/17_dataset_preprocessi
 ## Setup
 
 1. `bash dataset_preprocessing/install.sh labse_similarity`
-2. A pilot shard: `LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute <yaml> labse_similarity`.
-   The first task downloads the checkpoint into the Hugging Face cache (`HF_HOME`).
+2. Check the install on a GPU node:
+   `dataset_preprocessing/steps/labse_similarity/env/bin/python dataset_preprocessing/steps/labse_similarity/test_step.py`.
+   With the real model, made-up correct pairs must score above mismatched ones, and
+   `input_truncated` must be true only for the made-up long line.
+3. A pilot shard: `LIMIT_SHARDS=1 bash dataset_preprocessing/launch.sh compute <yaml> labse_similarity`.
+   The first task downloads the checkpoint into the Hugging Face cache (`HF_HOME`) unless it is
+   there already (the top README, "Models").
 
 ## Filters
 
@@ -40,16 +45,6 @@ at_least_half:
 `launch.sh report` adds the same sections as for `comet_quality`, for `cosine`: the cosine by
 length band, its rank correlation with length, what each run filter keeps per band, thresholds
 with the length of what they keep, and the pairs with a side longer than the model's input.
-
-## Not shown yet: to check on the cluster
-
-Nothing in this step has run: the sandbox has no GPU and no torch. After the install:
-
-1. **The environment imports**: `steps/labse_similarity/env/bin/python -c "import sentence_transformers, torch; print(torch.cuda.is_available())"`.
-2. **`python dataset_preprocessing/steps/labse_similarity/test_step.py`** inside the environment:
-   made-up correct pairs must score above mismatched ones, and `input_truncated` must be true only
-   for the made-up long line.
-3. Rows per second from the pilot's log.
 
 ## Limits
 

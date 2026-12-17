@@ -1,4 +1,4 @@
-"""Tests for core/store.py and core/atomic.py (features/17_dataset_preprocessing, todo B3).
+"""Tests for core/store.py and core/atomic.py.
 
 Made-up rows and values only. Run standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/core/test_store.py

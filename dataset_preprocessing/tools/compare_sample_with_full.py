@@ -20,9 +20,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from dataset_preprocessing.core import rows as rows_module  # noqa: E402
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, ConfigError, load_pipeline  # noqa: E402
-from dataset_preprocessing.core.step import StepError, load_step  # noqa: E402
-from dataset_preprocessing.core.store import StoreError, load_table  # noqa: E402
+from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, PipelineError, load_pipeline  # noqa: E402
+from dataset_preprocessing.core.step import load_step  # noqa: E402
+from dataset_preprocessing.core.store import load_table  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -113,7 +113,7 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
             comparison = compare(arguments[0], step_name)
             print(format_comparison(comparison, sample_name, full_name))
             same = same and comparison.same
-    except (ConfigError, StoreError, StepError, rows_module.RowListError) as error:
+    except PipelineError as error:
         print(f"compare_sample_with_full: {error}", file=sys.stderr)
         return 1
     return 0 if same else 1

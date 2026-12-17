@@ -1,4 +1,4 @@
-"""A made-up step for testing the pipeline itself (features/17_dataset_preprocessing, todo D1).
+"""A made-up step for testing the pipeline itself.
 
 It needs no model: the score of a pair is a number between 0 and 1 derived from a hash of its text,
 so the same pair always gets the same score. It also records every ``compute`` call in

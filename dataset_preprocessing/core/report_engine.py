@@ -1,4 +1,4 @@
-"""Exact filtering on all rows, for the pages of the report server (features/17_dataset_preprocessing, plan §7).
+"""Exact filtering on all rows, for the pages of the report server.
 
 A step's page shows the step's columns, lets conditions be set on them and datasets (corpora) be
 selected, and shows what is kept and cut. This module answers the page's questions on all rows of
@@ -22,8 +22,7 @@ does. ``test_report_engine.py`` checks the kept rows against the pipeline's filt
 The rows a page is about are those of a row list: the step's input, or the input of one of its
 filters, since the step has values for those rows and for no others. A row list is a mask on all
 rows. A step's columns are read and binned once, when a page first shows them (``ColumnStore``),
-and every page that shows them shares them: the page of another step whose filter uses them, or
-this step's page opened again, reads nothing a second time.
+and every page that shows them shares them.
 
 The chart of a number follows the rows it shows. Every row is put once into one of about 4,000 fine
 bins of equal width (whole numbers: of the same count of values) that cover all but the 0.01 % most
@@ -51,7 +50,7 @@ import pyarrow.parquet as pq
 
 from dataset_preprocessing.core import filtering
 from dataset_preprocessing.core import rows as rows_module
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR, PipelineConfig
+from dataset_preprocessing.core.config import ALL_ROWS, DEFAULT_STEPS_DIR, PipelineConfig, PipelineError
 from dataset_preprocessing.core.report import (
     LABELS_SHOWN,
     OTHER_VALUES,
@@ -62,7 +61,6 @@ from dataset_preprocessing.core.report import (
 from dataset_preprocessing.core.step import FLAG, LABEL, NUMBER, Step, load_step
 from dataset_preprocessing.core.store import StoreError, Table, WorkFolder, load_table
 
-ALL_ROWS = "all"
 ALL_VALUES_UP_TO = 2000  # a numeric column with at most this many distinct values offers every one of them as a threshold
 GRID_POINTS = 200  # otherwise: evenly spaced candidate thresholds, before the extra ones in the tails
 TAIL_SHARES = (1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3)  # extra candidates this far from each end
@@ -80,7 +78,7 @@ SECTIONS_FILE = "sections.json"
 ROW_LIST_SEPARATOR = ","  # between the names of an input that names several row lists
 
 
-class EngineError(Exception):
+class EngineError(PipelineError):
     """A request the engine cannot answer: an unknown step, column, dataset or row list, or a step without values."""
 
 
@@ -89,27 +87,22 @@ class EngineError(Exception):
 # ----------------------------------------------------------------------------------------------
 
 
-def candidate_thresholds(sorted_numbers: np.ndarray, also: Sequence[Any] = ()) -> np.ndarray:
+def candidate_thresholds(sorted_numbers: np.ndarray) -> np.ndarray:
     """The thresholds a slider can stop at.
 
     ``sorted_numbers`` are the column's values, sorted, without NaN. A column with up to
     ``ALL_VALUES_UP_TO`` distinct values (a length, a run) offers all of them; otherwise the
     candidates sit at evenly spaced ranks, with extra ones close to each end, where outlier cuts
-    are made. ``also`` adds thresholds that must be among them (those of the configured filters).
+    are made.
     """
     count = sorted_numbers.size
     if count == 0:
-        grid = sorted_numbers
-    else:
-        first_of_each = np.concatenate(([True], sorted_numbers[1:] != sorted_numbers[:-1]))
-        if int(first_of_each.sum()) <= ALL_VALUES_UP_TO:
-            grid = sorted_numbers[first_of_each]
-        else:
-            shares = np.concatenate((np.linspace(0.0, 1.0, GRID_POINTS + 1), TAIL_SHARES, 1.0 - np.asarray(TAIL_SHARES)))
-            grid = np.unique(sorted_numbers[np.round(shares * (count - 1)).astype(np.int64)])
-    if len(also):
-        grid = np.unique(np.concatenate((grid, np.asarray(also, dtype=sorted_numbers.dtype))))
-    return grid
+        return sorted_numbers
+    first_of_each = np.concatenate(([True], sorted_numbers[1:] != sorted_numbers[:-1]))
+    if int(first_of_each.sum()) <= ALL_VALUES_UP_TO:
+        return sorted_numbers[first_of_each]
+    shares = np.concatenate((np.linspace(0.0, 1.0, GRID_POINTS + 1), TAIL_SHARES, 1.0 - np.asarray(TAIL_SHARES)))
+    return np.unique(sorted_numbers[np.round(shares * (count - 1)).astype(np.int64)])
 
 
 def plain(value: Any) -> Any:
@@ -392,10 +385,10 @@ class RowList:
 class ColumnStore:
     """The columns of a pipeline's steps for all rows, prepared for the pages and shared by them.
 
-    Reading a step's columns and putting every row into its bin takes seconds on 27 million rows,
-    so it is done once per step: the first page that shows a column of a step reads all the columns
-    that step shows in reports, and they stay in memory. What does not depend on the conditions is
-    counted once per row list and column, whichever page asks.
+    Reading and binning a step's columns takes seconds on 27 million rows, so it is done once per
+    step: the first page that shows a column of a step reads all the columns that step shows in
+    reports, and they stay in memory. What does not depend on the conditions is counted once per
+    row list and column.
     """
 
     def __init__(self, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> None:
@@ -453,7 +446,7 @@ class ColumnStore:
                 name, owner, short, declared.description, declared.kind, table.columns[name], table.present[name], table.present[name]
             ) if has_values else None
         prepare = {NUMBER: _number_column, FLAG: _flag_column, LABEL: _label_column}
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # sorting and binning 27 million values per column: numpy does it outside the lock
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # sorting and binning: numpy releases the GIL
             list(pool.map(lambda column: prepare[column.kind](column), [column for column in read.values() if column is not None]))
         self._columns.update(read)
 
@@ -581,7 +574,7 @@ class StepPage:
             return found
         row_list = self.store.row_list(name)
         columns = list(self.columns.values())
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:  # counted once per row list and column, for every page
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             counted = list(pool.map(lambda column: self.store.counts(row_list, column), columns))
         found = Population(
             name, row_list.mask, row_list.rows_per_corpus,
@@ -680,14 +673,17 @@ class StepPage:
 
     # -- conditions ------------------------------------------------------------------------------
 
+    def _column(self, name: Optional[str]) -> ColumnData:
+        if name not in self.columns:
+            raise EngineError(f"The page has no column '{name}'.")
+        return self.columns[name]
+
     def _conditions(self, conditions: Sequence[Dict[str, Any]]) -> Dict[str, List[Tuple[str, Any]]]:
         """The conditions of a request by column, checked: ``{column, at_least | at_most | equals | in}`` each."""
         by_column: Dict[str, List[Tuple[str, Any]]] = {}
         for condition in conditions:
             name = condition.get("column")
-            if name not in self.columns:
-                raise EngineError(f"The page has no column '{name}'.")
-            column = self.columns[name]
+            column = self._column(name)
             allowed = {NUMBER: (filtering.AT_LEAST, filtering.AT_MOST), FLAG: ("equals",), LABEL: ("in",)}[column.kind]
             operators = [key for key in condition if key != "column"]
             if not operators or any(key not in allowed for key in operators):
@@ -809,15 +805,17 @@ class StepPage:
     def kept_keys(self, rows: Optional[str] = None, datasets: Optional[Sequence[str]] = None, conditions: Sequence[Dict[str, Any]] = ()) -> np.ndarray:
         """The row keys the conditions keep (for comparing with the pipeline's filter)."""
         state = self.evaluation(rows, datasets, conditions)
-        kept = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
-        kept[state.cut_index] = False
-        return self.keys[kept]
+        return self.keys[self._without(state, state.cut_index)]
+
+    def _without(self, state: Evaluation, cut: np.ndarray) -> np.ndarray:
+        """For every row: whether it is among the page's rows and not at one of the positions ``cut``."""
+        keep = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
+        keep[cut] = False
+        return keep
 
     def _others_keep(self, state: Evaluation, column: str) -> np.ndarray:
         """For every row: whether it is among the page's rows and no condition on another column cuts it."""
-        keep = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
-        keep[state.cut_index[state.cut_by_others(column)]] = False
-        return keep
+        return self._without(state, state.cut_index[state.cut_by_others(column)])
 
     def _row(self, position: int, state: Evaluation) -> Dict[str, Any]:
         values: Dict[str, Any] = {}
@@ -854,22 +852,16 @@ class StepPage:
         if which == "cut":
             positions = state.cut_index
         elif which == "only":
-            if only not in self.columns:
-                raise EngineError(f"The page has no column '{only}'.")
-            positions = state.cut_index[state.only_cut_by(only)]
+            positions = state.cut_index[state.only_cut_by(self._column(only).name)]
         elif which == "kept":
-            kept = np.ones(self.size, dtype=bool) if state.base is None else state.base.copy()
-            kept[state.cut_index] = False
-            positions = np.flatnonzero(kept)
+            positions = np.flatnonzero(self._without(state, state.cut_index))
         else:
             raise EngineError(f"which: expected cut, kept or only, got {which!r}.")
         offset, limit = max(0, int(offset)), max(0, min(int(limit), ROWS_LISTED))
         if sort is None:
             chosen = (positions[::-1] if descending else positions)[offset:offset + limit]
         else:
-            if sort not in self.columns:
-                raise EngineError(f"The page has no column '{sort}'.")
-            column = self.columns[sort]
+            column = self._column(sort)
             needed = offset + limit
             if needed <= SORTED_IN_PART_UP_TO:
                 chosen = positions[first_sorted(self._ranks(column, positions), needed, descending)[offset:]]
@@ -881,7 +873,7 @@ class StepPage:
                 if order is None:
                     order = first_sorted(self._ranks(column, positions), positions.size, descending)
                     with self._lock:
-                        state.orders.clear()  # one order per state: the 27 million positions of another would only take memory
+                        state.orders.clear()  # one order per state: a second one would only take memory
                         state.orders[key] = order
                 chosen = positions[order[offset:needed]]
         return {"matching": int(positions.size), "offset": offset, "rows": self._with_text(chosen, state)}
@@ -898,9 +890,7 @@ class StepPage:
     ) -> Dict[str, Any]:
         """A few rows of one bar of a column's chart (its ``slots``, first and last): in the bar and kept by the conditions
         on other columns. The same ones every time."""
-        if column not in self.columns:
-            raise EngineError(f"The page has no column '{column}'.")
-        data = self.columns[column]
+        data = self._column(column)
         if len(slots) != 2 or not 0 <= slots[0] <= slots[1] < data.slots:
             raise EngineError(f"Column '{column}' has no bar of the slots {list(slots)}.")
         state = self.evaluation(rows, datasets, conditions)

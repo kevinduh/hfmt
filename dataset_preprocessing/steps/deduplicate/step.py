@@ -1,5 +1,4 @@
-"""Rows whose text is equal to an earlier row's, or to a held-out line
-(features/17_dataset_preprocessing, plan §4; evidence 3.2 and A5).
+"""Rows whose text is equal to an earlier row's, or to a held-out line.
 
 For each row the step stores, per comparison, how many rows before it have the same text: of the
 pair, the source or the target, each as ``exact``, ``normalised`` or ``loose`` text. The first row
@@ -30,7 +29,7 @@ from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.atomic import atomic_write_json
 from dataset_preprocessing.core.filtering import row_list_digest
 from dataset_preprocessing.core.step import Column, ShardRows, Step, StepError
-from dataset_preprocessing.core.store import WorkFolder
+from dataset_preprocessing.core.store import WorkFolder, read_lines
 
 if TYPE_CHECKING:
     from dataset_preprocessing.core.report import CorpusIndex, ReportContext, ReportSection
@@ -80,18 +79,14 @@ def normalised_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
 
 
-def loose_text(text: str) -> str:
-    """The normalised text with every digit replaced by 0 and punctuation, symbols, control characters and whitespace removed.
-
-    This is the cc_net normalisation that text-dedup ships, plus the removal of whitespace, which
-    neither Japanese nor Chinese uses between words. Numbers written in kanji are ordinary
-    characters and stay as they are.
-    """
-    return normalised_text(text).translate(_LOOSE_CHARACTERS)
-
-
 def text_levels(text: str) -> Tuple[str, str, str]:
-    """One side at the three levels, in the order of ``TEXT_LEVELS``."""
+    """One side at the three levels, in the order of ``TEXT_LEVELS``.
+
+    The loose level is the normalised text with every digit replaced by 0 and punctuation, symbols,
+    control characters and whitespace removed: the cc_net normalisation that text-dedup ships, plus
+    the removal of whitespace, which neither Japanese nor Chinese uses between words. Numbers
+    written in kanji are ordinary characters and stay as they are.
+    """
     normalised = normalised_text(text)
     return text, normalised, normalised.translate(_LOOSE_CHARACTERS)
 
@@ -196,15 +191,6 @@ class AllRows:
                 "among the input in the pipeline yaml, so the step cannot be launched with other rows (--rows)."
             )
         return positions
-
-
-def read_lines(path: str) -> List[str]:
-    """The lines of a text file, split on the line feed only, as the shards are."""
-    with open(path, encoding="utf-8", newline="\n") as handle:
-        lines = handle.read().split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    return lines
 
 
 def _columns() -> Dict[str, Column]:

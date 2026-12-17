@@ -1,7 +1,7 @@
-"""Atomic file writes (features/17_dataset_preprocessing, plan §2).
+"""Atomic file writes.
 
-Every file the pipeline writes is written to a temporary name in the same folder and then renamed,
-so a job killed at any moment leaves either the old file or the new one, never half of one.
+Every file the pipeline writes goes to a temporary name in the same folder and is then renamed, so
+a job killed at any moment leaves the old file or the new one, never half of one.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Tests for core/rows.py (features/17_dataset_preprocessing, todo B2). Made-up row ids only.
+"""Tests for core/rows.py. Made-up row ids only.
 
 Run standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/core/test_rows.py

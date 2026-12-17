@@ -1,12 +1,10 @@
-"""Lengths, the length ratio, empty and identical sides, and junk-rule columns
-(features/17_dataset_preprocessing, plan §4; evidence 3.1).
+"""Lengths, the length ratio, empty and identical sides, and junk-rule columns.
 
 Lengths are counted in characters, on the text as it is. The junk-rule columns find rows that are
 not sentences (lists of numbers, markup, repeated characters). They are computed on a Unicode NFKC
 copy of each side, which turns full-width digits, brackets and punctuation into the ordinary ones.
 
-The step needs no model and runs in the shared CPU environment. Its filters are the default ones
-(conditions on columns); see README.md for the columns and their limits.
+No model; it runs in the shared CPU environment. See README.md for the columns and their limits.
 """
 
 from __future__ import annotations

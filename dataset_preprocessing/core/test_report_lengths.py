@@ -1,5 +1,4 @@
-"""Tests for core/report_lengths.py: the length statistics in the reports of the scoring steps
-(features/17_dataset_preprocessing, todo K1).
+"""Tests for core/report_lengths.py: the length statistics in the reports of the scoring steps.
 
 Every row is made up: a source of n times one character, a target of m times another, and a score
 written into the store by hand. Every expected number is worked out by hand in the comments.
@@ -55,7 +54,7 @@ def made_up_pipeline(filters=None, lengths_step=True, lengths_computed=True):
     raw = {
         "name": "made_up", "raw_dir": raw_dir, "work_dir": tempfile.mkdtemp(prefix="work_"),
         "source_language": "jpn", "target_language": "zho", "shard_size": 4,
-        "report": {"sample_rows": 0, "length_bands": list(BANDS)},
+        "report": {"length_bands": list(BANDS)},
         "single_job_slurm": dict(CPU),
         "files": [
             {"file_id": 1, "corpus": "alpha", "source": "alpha.jpn", "target": "alpha.zho"},
@@ -89,7 +88,7 @@ def context_of(pipeline):
     steps = [load_step(step_config, pipeline) for step_config in pipeline.steps]
     table = store.load_table(pipeline, [name for step in steps for name in step.report_columns()])
     quality = next(step for step in steps if step.name == "quality")
-    return report.ReportContext(pipeline, quality, table, store.WorkFolder(pipeline.work_folder).report_dir)
+    return report.ReportContext(pipeline, quality, table)
 
 
 def close(found, expected):

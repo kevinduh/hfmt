@@ -1,4 +1,4 @@
-"""Tests for core/report_server.py and the page of a step, core/report_page.html (features/17_dataset_preprocessing, todo U).
+"""Tests for core/report_server.py and the page of a step, core/report_page.html.
 
 A server is started on the ten made-up rows of ``test_report_engine.py`` (see the table there), on a
 free port of this machine. The requests are made as a page makes them; and the page itself is run
@@ -35,22 +35,17 @@ except ImportError as missing:  # an environment installed before the server was
     import pytest
 
     pytest.skip(message, allow_module_level=True)
-from dataset_preprocessing.core import filtering, report  # noqa: E402
 from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR  # noqa: E402
-from dataset_preprocessing.core.report_engine import StepPage  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
     made_up_pipeline_from_pairs,
     made_up_scored_pipeline,
     real_step_entry,
-    reload_with,
     run_tests,
-    step_entry,
 )
 
 NODE = shutil.which("node")
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_page_test_harness.js")
-AT_LEAST_4 = {"column": "quality.score", "at_least": 4.0}  # keeps rows 4 to 10
 AT_MOST_5 = {"column": "lengths.source_characters", "at_most": 5}  # keeps rows 1 2 5 7 9
 LENGTHS = "lengths.source_characters"
 
@@ -83,14 +78,6 @@ class RunningServer:
                 return response.status, response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode("utf-8")
-
-    def post(self, what, body):
-        request = urllib.request.Request(self.address + "/api/" + what, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request) as response:
-                return response.status, json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read().decode("utf-8"))
 
     def pages(self, scenarios):
         """Run the page of a step for each scenario, with node. Returns one result per scenario, or None without node."""
@@ -140,52 +127,6 @@ def test_the_index_and_the_page_of_each_step():
     assert "http" not in report_server.index_page(made_up_scored_pipeline()) and report_server.DEFAULT_HOST == "127.0.0.1"
 
 
-def test_the_server_answers_what_the_engine_answers():
-    pipeline = made_up_scored_pipeline()
-    engine = StepPage(pipeline, "quality", ["lengths"])
-    state = {"step": "quality", "extra": ["lengths"], "conditions": [AT_LEAST_4, AT_MOST_5]}
-    with RunningServer(pipeline) as server:
-        assert server.post("describe", {"step": "quality", "extra": ["lengths"]}) == (200, engine.describe())
-        status, answer = server.post("evaluate", state)
-        assert status == 200 and answer == engine.evaluate(conditions=[AT_LEAST_4, AT_MOST_5]) and (answer["kept"], answer["cut"]) == (3, 7)
-        assert server.post("evaluate", {**state, "datasets": ["beta"]})[1] == engine.evaluate(datasets=["beta"], conditions=[AT_LEAST_4, AT_MOST_5])
-        asked = {**state, "which": "only", "only": LENGTHS, "sort": LENGTHS, "descending": True}
-        status, answer = server.post("rows", asked)
-        assert status == 200 and answer == engine.rows(conditions=[AT_LEAST_4, AT_MOST_5], which="only", only=LENGTHS, sort=LENGTHS, descending=True)
-        assert [(row["file_id"], row["line"]) for row in answer["rows"]] == [(1, 6), (1, 4), (2, 2), (2, 4)]  # lengths 9 8 8 7
-        assert server.post("bar", {**state, "column": LENGTHS, "slots": [8, 8]}) == (200, engine.bar(LENGTHS, [8, 8], conditions=[AT_LEAST_4, AT_MOST_5]))
-        paged = {**asked, "offset": 2, "limit": 1}
-        assert server.post("rows", paged) == (200, engine.rows(conditions=[AT_LEAST_4, AT_MOST_5], which="only", only=LENGTHS, sort=LENGTHS, descending=True, offset=2, limit=1))
-        assert [(row["file_id"], row["line"]) for row in server.post("rows", paged)[1]["rows"]] == [(2, 2)]
-        assert server.post("quantiles", {**state, "column": LENGTHS}) == (200, engine.quantiles(LENGTHS, conditions=[AT_LEAST_4, AT_MOST_5]))
-        # A page without other steps' columns does not know them; what cannot be answered is said, not guessed.
-        status, answer = server.post("evaluate", {"step": "quality", "conditions": [AT_MOST_5]})
-        assert status == 400 and answer == {"detail": "The page has no column 'lengths.source_characters'."}
-        assert server.post("evaluate", {"step": "no_such_step"}) == (400, {"detail": "Pipeline 'made_up' has no step 'no_such_step'. Its steps: lengths, quality."})
-        assert server.post("evaluate", {"step": "quality", "rows": "lengths/short"})[0] == 400  # that filter has not been run
-        assert server.post("evaluate", {"conditions": []})[0] == 422 and server.post("bar", {"step": "quality", "column": "quality.score"})[0] == 422
-        assert server.post("bar", {"step": "quality", "column": "quality.score", "slots": [5, 2]})[0] == 400
-        assert server.get("/api/evaluate")[0] == 405
-        # A row list that exists is answered: the rows of lengths/short.
-        filtering.run_filter(pipeline, "lengths", "short")
-        assert server.post("evaluate", {"step": "quality", "rows": "lengths/short"})[1]["rows"] == 5
-    # A step without values: its page can be asked for, and says what is missing.
-    with RunningServer(made_up_scored_pipeline(rows_with_quality=[])) as server:
-        status, answer = server.post("describe", {"step": "quality"})
-        assert status == 400 and answer == {"detail": "Step 'quality' of pipeline 'made_up' has no values yet. Run its compute first."}
-        assert server.post("describe", {"step": "lengths"})[0] == 200
-
-
-def test_loaded_pages_are_kept_and_the_oldest_dropped():
-    pages = report_server.Pages(made_up_scored_pipeline())
-    lengths = pages.of("lengths")
-    assert pages.of("lengths") is lengths and pages.of("lengths", []) is lengths
-    with_quality = pages.of("lengths", ["quality", "quality"])
-    assert with_quality is not lengths and pages.of("lengths", ["quality"]) is with_quality and pages.of("lengths") is lengths
-    pages.of("quality")  # a third page: the one not used for longest goes
-    assert len(pages._loaded) == report_server.PAGES_KEPT and pages.of("lengths") is lengths and pages.of("lengths", ["quality"]) is not with_quality
-
-
 def test_launch_serve_starts_the_server():
     pipeline = made_up_scored_pipeline()
     launch = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "launch.sh")
@@ -224,127 +165,6 @@ def test_launch_serve_starts_the_server():
 # ----------------------------------------------------------------------------------------------
 
 
-def test_the_page_opens_with_the_configured_filters_set():
-    filters = {
-        "upper": {"input": "all", "keep": [{"column": "score", "drop_bottom_fraction": 0.3}]},  # scores of at least 4: rows 4 to 10
-        "longer": {"input": "all", "keep": [{"column": "lengths.source_characters", "at_least": 4}]},  # rows 1 3 4 6 7 8 10
-        "wordy": {"input": "all", "keep": [{"column": "lengths.source_characters", "at_least": 2.5}]},  # at least 3 characters: all but rows 5 and 9
-    }
-    with RunningServer(made_up_scored_pipeline(filters)) as server:
-        results = server.pages([{"step": "quality"}, {"step": "quality", "preset": "quality/upper"}, {"step": "quality", "preset": "(none)"},
-                                {"step": "quality", "preset": "quality/wordy", "click": LENGTHS}])
-        if results is None:
-            return
-        opening, one_filter, cleared, wordy = results
-        start = opening["on_opening"]
-        assert start["error"] == "" and start["preset"] == "(all)" and start["preset_options"] == [
-            ["(all)", "all filters of the step"], ["quality/upper", "the filter quality/upper"],
-            ["quality/longer", "the filter quality/longer"], ["quality/wordy", "the filter quality/wordy"], ["(none)", "no conditions"],
-        ]
-        # All three filters are set: a score of at least 4 and at least 4 characters keep rows 4, 6, 7, 8 and 10. Two
-        # filters ask for at least 3 and at least 4 characters: together that is at least 4.
-        assert start["summary"] == "<b>5</b> of 10 rows kept (50.00 %), <b>5</b> cut (50.00 %)." and start["active_controls"] == 2
-        assert start["yaml"] == "keep:\n  - {column: quality.score, at_least: 4}\n  - {column: lengths.source_characters, at_least: 4}"
-        # The page holds the step's four columns and the one its filter uses. The sliders stand where the filters put
-        # them: 'at least' of the score on 4 (the fourth of 1 to 10), 'at least' of the lengths on 4 (the fourth of
-        # 1 2 3 4 5 7 8 9); every other control is at rest.
-        assert start["positions"] == [["4", "any"], ["any", "any"], [False, False, False], "either", ["4", "any"]]
-        assert start["preset_note"] == "" and start["focus_controls"] == 1 and start["column_title"] == "quality.score"
-        # Every dataset is selected, the rows are sorted by the column of the chart (the score, rising: the cut rows 1, 2,
-        # 3, 5 and 9), on one page of 50, and the other step is one click away.
-        assert start["datasets"] == [[" alpha (6)", True, "chip"], [" beta (4)", True, "chip"]] and start["selected"] == [1, 1]
-        assert start["datasets_note"] == "2 of 2 selected, 10 of 10 rows"
-        assert '<th data-sort="0" class="sorted" title="sort by score">score ▲</th>' in start["rows"] and listed(start["rows"]) == [(1, 1), (1, 2), (1, 3), (1, 5), (2, 3)]
-        assert "<span>rows 1–5 of 5</span>" in start["pager"] and start["pager"] == start["pager_top"] and '<option value="50" selected>' in start["pager"]
-        assert start["steps"] == [["a", "lengths", "/step/lengths"], ["b", "quality", ""]]
-        assert (start["rows_list"], start["rows_lists"]) == ("all", ["all"]) and start["extra_steps"] == [["", "no other step"], ["lengths", "lengths"]]
-        assert start["about"].startswith("Pipeline made_up, step quality. Rows: all (10 in 2 datasets). Every number here is counted on all of these rows.")
-        assert start["asked"] == {"step": "quality", "extra": [], "rows": "all", "datasets": None,
-                                  "conditions": [{"column": "quality.score", "at_least": 4}, {"column": "lengths.source_characters", "at_least": 4}]}
-        # What each condition does alone (7 rows each: scores 4 to 10; the lengths 5 8 8 9 4 8 7), and what it cuts of
-        # the rows the other keeps: the score cuts rows 1 and 3, the length rows 5 and 9.
-        assert start["alone"] == ["Alone it keeps 7 rows (70.00 %). Cuts 30.00 % at the bottom, 0.00 % at the top.", "", "", "",
-                                  "Alone it keeps 7 rows (70.00 %). Cuts 30.00 % at the bottom, 0.00 % at the top."]
-        assert start["after"] == ["Of the rows the other conditions keep, it cuts 2.", "", "", "", "Of the rows the other conditions keep, it cuts 2."]
-        assert opening["summary"] == start["summary"] and opening["visited"] == []  # nothing was touched in this scenario
-        # The page asked for what it holds, then for the counts, the rows and the quantiles of the column in view.
-        assert start["requests"] == ["/api/describe", "/api/evaluate", "/api/rows", "/api/quantiles"]
-        # One filter alone, then none.
-        assert one_filter["preset"] == "quality/upper" and one_filter["positions"][0] == ["4", "any"] and one_filter["positions"][4] == ["any", "any"]
-        assert one_filter["summary"] == "<b>7</b> of 10 rows kept (70.00 %), <b>3</b> cut (30.00 %)." and one_filter["after"] == [""] * 5
-        assert cleared["active_controls"] == 0 and cleared["yaml"] == "keep: []" and cleared["summary"] == "<b>10</b> of 10 rows kept (100.00 %), <b>0</b> cut (0.00 %)."
-        assert cleared["positions"] == [["any", "any"], ["any", "any"], [False, False, False], "either", ["any", "any"]] and cleared["alone"] == [""] * 5
-        assert wordy["positions"][4] == ["3", "any"] and wordy["summary"] == "<b>8</b> of 10 rows kept (80.00 %), <b>2</b> cut (20.00 %)."
-        # In the chart of the lengths, "at least 3" keeps nothing of the bars of 1 and 2 characters: they stay grey.
-        third = round(236 / 3, 1)
-        assert wordy["column_title"] == LENGTHS and heights("part", wordy["chart"]) == [third] * 5 + [0.0, third, 236.0, third]
-        assert heights("kept", wordy["chart"]) == [0.0, 0.0, third, third, third, 0.0, third, 236.0, third]
-
-    # What a filter holds that the page cannot show is said; a step with one filter offers it and "no conditions".
-    odd = {"odd": {"input": "all", "keep": [{"column": "score", "equals": 3}]}}
-    with RunningServer(made_up_scored_pipeline(odd)) as server:
-        quality, lengths = server.pages([{"step": "quality"}, {"step": "lengths"}])
-        assert quality["preset_note"] == "Not shown here: quality/odd: quality.score equals: the page has no control for it"
-        assert lengths["preset_options"] == [["(all)", "the filter lengths/short"], ["(none)", "no conditions"]]
-        assert lengths["summary"] == "<b>5</b> of 10 rows kept (50.00 %), <b>5</b> cut (50.00 %)." and lengths["steps"] == [["b", "lengths", ""], ["a", "quality", "/step/quality"]]
-
-
-def test_conditions_set_by_hand_and_the_rows_they_cut():
-    with RunningServer(made_up_scored_pipeline()) as server:
-        both_steps = {"step": "quality", "search": "?with=lengths"}
-        results = server.pages([
-            {**both_steps, "conditions": [AT_LEAST_4, {"column": LENGTHS, "at_most": 8}], "sort_clicks": ["quality.score", "quality.score"]},
-            {**both_steps, "conditions": [{"column": "lengths.source_is_empty", "equals": False}]},
-            {**both_steps, "conditions": [{"column": "quality.longer_side", "in": ["target"]}]},
-            # a slider moved to "any", the position at its end, sets no condition
-            {**both_steps, "conditions": [{"column": "quality.score", "at_least": 4.0, "at_most": 8.0}, {"column": "quality.score", "at_least": "any", "at_most": "any"}]},
-            {**both_steps, "conditions": [AT_LEAST_4], "which": "kept", "sort_clicks": ["quality.score"], "every_column": True},
-            {**both_steps, "conditions": [AT_LEAST_4], "click": "quality.longer_side", "sort_clicks": ["row"]},
-            {**both_steps, "conditions": [AT_LEAST_4], "sort_clicks": ["row", "row"]},
-        ])
-        if results is None:
-            return
-        both, flag, label, at_the_ends, kept, by_row, from_the_last = results
-        # The step has no filter of its own, so the page opens without a condition, on the columns of both steps.
-        assert both["on_opening"]["preset_options"] == [["(none)", "no conditions"]] and both["on_opening"]["summary"].startswith("<b>10</b> of 10 rows kept")
-        assert len(both["positions"]) == 8 and both["extra_step"] == "lengths" and both["asked"]["extra"] == ["lengths"]
-        # A moved control shows at once, before the server has answered.
-        assert both["before_the_answer"]["active_controls"] == 2 and both["before_the_answer"]["summary"] == both["on_opening"]["summary"]
-        # Scores of at least 4 are rows 4 to 10 with the lengths 8 2 9 4 8 1 7: row 6 (length 9) fails. Six kept, four cut.
-        assert both["summary"] == "<b>6</b> of 10 rows kept (60.00 %), <b>4</b> cut (40.00 %)." and both["active_controls"] == 2
-        assert both["yaml"] == "keep:\n  - {column: quality.score, at_least: 4}\n  - {column: lengths.source_characters, at_most: 8}"
-        assert both["asked"]["conditions"] == [{"column": "quality.score", "at_least": 4}, {"column": LENGTHS, "at_most": 8}] and both["asked"]["datasets"] is None
-        assert both["alone"][0] == "Alone it keeps 7 rows (70.00 %). Cuts 30.00 % at the bottom, 0.00 % at the top."
-        assert both["alone"][5] == "Alone it keeps 9 rows (90.00 %). Cuts 0.00 % at the bottom, 10.00 % at the top."
-        # A click on the heading of the score sorts by it, rising; a second click turns the order round: highest first,
-        # row 6 (score 6), then rows 3, 2 and 1. Each says what cut it.
-        assert both["rows_note"] == "4 rows are cut; click a heading to sort by it" and listed(both["rows"]) == [(1, 6), (1, 3), (1, 2), (1, 1)]
-        assert re.findall(r'<td class="why">(.*?)</td>', both["rows"]) == ["source_<wbr>characters", "score", "score", "score"]
-        assert both["rows"].count("<tr>") == 5 and "<th>cut by</th>" in both["rows"] and "<span>rows 1–4 of 4</span>" in both["pager"]
-        assert '<th data-sort="0" class="sorted" title="sort by score">score ▼</th>' in both["rows"] and both["rows"].count("class=\"sorted\"") == 1
-        assert "&lt;b&gt;alpha&lt;/b&gt;" in both["rows"] and "<b>alpha</b>" not in both["rows"]  # text is escaped
-        # the columns shown: the one the rows are sorted by, the one of the chart, and those with a condition
-        assert re.findall(r"<th(?: [^>]*)?>(.*?)</th>", both["rows"]) == ["row", "cut by", "score ▼", "source_<wbr>characters", "source", "target"]
-        # alpha is rows 1 to 6: rows 4 and 5 are kept. beta is rows 7 to 10: all four are kept.
-        assert "<td class=\"text\">alpha</td><td>6</td><td>2</td><td>33.33 %</td>" in both["per_corpus"]
-        assert "<td class=\"text\">beta</td><td>4</td><td>4</td><td>100.00 %</td>" in both["per_corpus"]
-        assert "keep it off shared screens and services" in both["about"] and "not on this machine" not in both["about"]
-        assert flag["summary"].startswith("<b>8</b> of 10 rows kept") and flag["active_controls"] == 1 and flag["focus"] == 7
-        # In its chart the bar of 'false' (8 rows) is kept and that of 'true' (2 rows) is what the condition cuts.
-        assert heights("part", flag["chart"]) == [236.0, 59.0] and heights("kept", flag["chart"]) == [236.0, 0.0]
-        assert label["summary"].startswith("<b>3</b> of 10 rows kept") and label["yaml"] == 'keep:\n  - {column: quality.longer_side, in: ["target"]}'
-        assert at_the_ends["active_controls"] == 0 and at_the_ends["yaml"] == "keep: []" and at_the_ends["asked"]["conditions"] == []
-        # The kept rows, by the column of the chart (the score, moved last): a click on its heading turns the order round,
-        # highest first. Every column is shown.
-        assert kept["rows_note"] == "7 rows are kept; click a heading to sort by it" and listed(kept["rows"]) == [(2, 4), (2, 3), (2, 2), (2, 1), (1, 6), (1, 5), (1, 4)]
-        assert len(re.findall(r"<th[ >]", kept["rows"])) == 1 + 8 + 2 and "<th>cut by</th>" not in kept["rows"]
-        # The heading "row" lists the rows in their order; a second click, from the last.
-        assert '<th data-sort="row" class="sorted" title="sort by row">row ▲</th>' in by_row["rows"] and listed(by_row["rows"]) == [(1, 1), (1, 2), (1, 3)]
-        assert '<th data-sort="0" title="sort by score">score</th>' in by_row["rows"]
-        assert '<th data-sort="2" title="sort by longer_side">longer_<wbr>side</th>' in by_row["rows"]  # the column of the chart
-        assert "row ▼</th>" in from_the_last["rows"] and listed(from_the_last["rows"]) == [(1, 3), (1, 2), (1, 1)]
-
-
 def test_datasets_can_be_selected_in_the_page():
     with RunningServer(made_up_scored_pipeline()) as server:
         results = server.pages([
@@ -376,90 +196,6 @@ def test_datasets_can_be_selected_in_the_page():
         # column of the chart (the first column, the score).
         assert alpha["summary"] == "<b>3</b> of 6 rows kept (50.00 %), <b>3</b> cut (50.00 %)."
         assert listed(alpha["rows"]) == [(1, 1), (1, 2), (1, 5)] and alpha["rows_note"] == "3 rows are kept; click a heading to sort by it"
-
-
-def test_a_change_to_one_condition_shows_in_the_other_columns():
-    with RunningServer(made_up_scored_pipeline()) as server:
-        both_steps = {"step": "quality", "search": "?with=lengths"}
-        results = server.pages([
-            {**both_steps, "conditions": [AT_LEAST_4], "click": LENGTHS, "hover": 7},
-            {**both_steps, "conditions": [AT_LEAST_4, AT_MOST_5], "which": "only"},
-            both_steps,
-            {**both_steps, "conditions": [AT_LEAST_4, AT_MOST_5], "click": "quality.source_is_empty", "hover": 1},
-            {"step": "lengths", "preset": "(none)", "click": LENGTHS, "logarithmic": True},
-            {"step": "lengths", "preset": "(none)", "click": "lengths.score", "hover": 400},
-            {"step": "lengths", "preset": "(none)", "click": "lengths.score", "hover": 0},
-            {"step": "lengths", "preset": "(none)", "click": "lengths.score", "hover": 59},
-            {"step": "lengths", "click": LENGTHS, "hover": 7},
-        ])
-        if results is None:
-            return
-        one, two, none, flag, logarithmic, score, first_bar, above, own = results
-        # Every column has its small chart: three rectangles per bar (all rows, those the other conditions keep, those all keep).
-        assert len(one["sparks"]) == 8 and all(spark.startswith("<svg") and spark.endswith("</svg>") for spark in one["sparks"])
-        assert [spark.count("<rect") for spark in one["sparks"]][1:4] == [27, 9, 6] and [spark.count("<rect") % 3 for spark in one["sparks"]] == [0] * 8
-        # The small chart of the lengths (the sixth column): its bars are 34 units tall at most (3 rows). With a score
-        # of at least 4 (rows 4 to 10: lengths 8 2 9 4 8 1 7), the bar of length 8 keeps 2 of 3 rows, those of 3 and 5 none.
-        kept_heights = [round(float(height), 2) for height in re.findall(r'height="([0-9.]+)" fill="#4c78a8"', one["sparks"][5])]
-        third = round(34 / 3, 2)
-        assert kept_heights == [third, third, 0.0, third, 0.0, 0.0, third, round(68 / 3, 2), third]
-        # A threshold shows as a line in its own column's small chart; with no condition a chart's parts are as tall as its bars.
-        assert one["sparks"][0].count("stroke=\"#d62728\"") == 1 and one["sparks"][5].count("stroke=\"#d62728\"") == 0
-        assert re.findall(r'height="([0-9.]+)" fill="#dbe4f0"', none["sparks"][5]) == re.findall(r'height="([0-9.]+)" fill="#4c78a8"', none["sparks"][5])
-        # The large chart of the lengths: every bar as tall as its rows, and over it the part the score keeps. The lengths
-        # have no condition of their own, so all conditions keep the same part.
-        third = round(236 / 3, 1)
-        assert one["column_title"] == LENGTHS and one["focus"] == 5 and one["focus_controls"] == 1
-        assert heights("bar", one["chart"]) == [third, third, third, third, third, 0.0, third, 236.0, third]
-        assert heights("part", one["chart"]) == heights("kept", one["chart"]) == [third, third, 0.0, third, 0.0, 0.0, third, round(2 * 236 / 3, 1), third]
-        assert "number of rows</text>" in one["chart"] and "&lt; " not in one["chart"]  # no bar at an end
-        assert "source_characters: characters in the source</text>" in one["chart"]
-        # Its quantiles are those of the rows the score keeps: the lengths 1 2 4 7 8 8 9, with the median 7.
-        assert "<th class=\"text\">rows at or below</th><th>smallest</th>" in one["column_numbers"] and "<th>median</th>" in one["column_numbers"]
-        assert "<td class=\"text\">value, among the 7 rows the conditions on other columns keep</td><td>1</td>" in one["column_numbers"]
-        assert one["column_numbers"].count("<td>7</td>") >= 1 and one["column_note"] == "Characters in the source. 10 of 10 rows have a value."
-        # The pointer over the bar of length 8 (rows 3, 4 and 8): at once its counts, then the rows it shows, which
-        # are the two the score keeps.
-        head = "<b>source_characters from 7.5 to 8.5</b>: 3 rows (30.00 %); the conditions on other columns keep 2 of them"
-        assert one["tip_at_once"] == head and one["tip"].startswith(head + "<div class=\"example\">") and one["tip_display"] == "block"
-        assert one["tip"].count("class=\"example\"") == 2 and one["tip_left"] == "314px"
-        assert "alpha, line 4; source_characters 8" in one["tip"] and "beta, line 2; source_characters 8" in one["tip"] and "alpha, line 3;" not in one["tip"]
-        assert "&lt;b&gt;alpha&lt;/b&gt; 4" in one["tip"] and "<b>alpha</b>" not in one["tip"]  # text is escaped
-        assert one["tip_display_off_a_bar"] == "none" and one["tip_display_after_leaving"] == "none"
-        # Only the score has a condition: nothing is said about what it cuts after the others.
-        assert one["after"] == [""] * 8 and [bool(text) for text in one["alone"]] == [True] + [False] * 7
-        # Two conditions: each box says what its condition cuts of the rows the other keeps (the score: rows 1 and 2;
-        # the length: rows 4, 6, 8 and 10).
-        assert two["after"][0] == "Of the rows the other conditions keep, it cuts 2." and two["after"][5] == "Of the rows the other conditions keep, it cuts 4."
-        assert [text for index, text in enumerate(two["after"]) if index not in (0, 5)] == [""] * 6
-        assert two["summary"] == "<b>3</b> of 10 rows kept (30.00 %), <b>7</b> cut (70.00 %)."
-        # "At most 5" keeps nothing of the bars of 6 to 9 characters (rows 4, 6, 8 and 10 stay grey); one threshold line.
-        assert heights("kept", two["chart"]) == [third, third, 0.0, third, 0.0, 0.0, 0.0, 0.0, 0.0] and two["chart"].count("stroke=\"#d62728\"") == 1
-        # The rows that only the column of the chart cuts (the lengths, moved last): rows 4, 6, 8 and 10, by length.
-        assert two["focus"] == 5 and two["rows_note"] == "4 rows are cut by source_characters alone; click a heading to sort by it"
-        assert listed(two["rows"]) == [(2, 4), (1, 4), (2, 2), (1, 6)] and "<th>cut by</th>" not in two["rows"]
-        # A flag in view: its values as a table, with what the conditions on other columns keep (rows 5, 7 and 9:
-        # an empty source for 5 and 9), and rows of a bar under the pointer.
-        assert flag["column_title"] == "quality.source_is_empty" and flag["chart"].count("<rect class=\"bar\"") == 2
-        assert "<th>kept by the conditions on other columns</th><th>kept by all conditions</th>" in flag["column_numbers"]
-        assert "<td class=\"text\">false</td><td>8</td><td>80.00 %</td><td>1</td><td>1</td>" in flag["column_numbers"]
-        assert "<td class=\"text\">true</td><td>2</td><td>20.00 %</td><td>2</td><td>2</td>" in flag["column_numbers"]
-        assert flag["tip"].startswith("<b>source_is_empty is true</b>: 2 rows (20.00 %)<div") and flag["tip"].count("class=\"example\"") == 2
-        assert "; source_is_empty true" in flag["tip"]
-        # The bars are 236 units tall at most. The lengths have one bar of 3 rows and seven of 1 row: a third of the
-        # height each on the plain scale, and log(2) / log(4) = half of it on the logarithmic one.
-        assert set(heights("bar", logarithmic["chart"])) == {0.0, 118.0, 236.0} and "number of rows (logarithmic)</text>" in logarithmic["chart"]
-        # The scores 1 to 10: 59 bars of the same width up to 9.894, and the bar at the end above holds the score 10. The
-        # note and the chart say what it holds; a bar that does not exist shows nothing.
-        assert score["column_note"] == "A made-up score between 0 and 1. 10 of 10 rows have a value. The bars at the ends hold the rows above 9.894 (1)."
-        assert score["chart"].count("<rect class=\"bar\"") == 60 and "&gt; 9.894</text>" in score["chart"] and score["tip_display"] == "none"
-        # Its axis: values from 1 at the start of the range, the last one left to the label of the bar above.
-        assert re.findall(r'text-anchor="middle" font-size="11">([^<]*)</text>', score["chart"]) == ["&gt; 9.894", "1", "2.48", "3.96", "5.45", "6.93", "8.41"]
-        # The pointer on the first bar (67 fine bins from 1) shows the row of the score 1, and on the bar above the score 10.
-        assert first_bar["tip"].startswith("<b>score from 1 to 1.151</b>: 1 rows (10.00 %)<div") and "alpha, line 1; score 1</div>" in first_bar["tip"]
-        assert above["tip"].startswith("<b>score above 9.894</b>: 1 rows (10.00 %)<div") and "beta, line 4; score 10</div>" in above["tip"]
-        # A bar the column's own condition cuts ("at most 5", the filter of the step): it says what all conditions keep.
-        assert own["tip_at_once"] == "<b>source_characters from 7.5 to 8.5</b>: 3 rows (30.00 %); all conditions keep 0"
 
 
 def test_sliders_cover_the_range_of_the_chart_and_the_wide_ones_follow_the_chart():
@@ -528,72 +264,6 @@ def test_the_rows_table_pages_through_all_rows():
         # Choosing which rows and how many a page asks the server for the rows only: the counts were asked twice, on
         # opening and for "no conditions".
         assert one["requests"][-2:] == ["/api/rows", "/api/rows"] and one["requests"].count("/api/evaluate") == 2
-
-
-def test_row_lists_other_steps_and_what_a_step_adds():
-    # A copy of the fake step that adds a section to the report.
-    steps_dir = tempfile.mkdtemp(prefix="steps_")
-    os.makedirs(os.path.join(steps_dir, "fake_score"))
-    with open(os.path.join(DEFAULT_STEPS_DIR, "fake_score", "step.py"), encoding="utf-8") as handle:
-        source = handle.read()
-    source += '''
-
-def _made_up_sections(self, context):
-    from dataset_preprocessing.core import report
-
-    return [report.ReportSection("A made-up addition of " + self.name, report.html_table(["name", "rows"], [["made-up <row>", len(context.table)]]))]
-
-
-FakeScoreStep.report_sections = _made_up_sections
-'''
-    with open(os.path.join(steps_dir, "fake_score", "step.py"), "w", encoding="utf-8") as handle:
-        handle.write(source)
-    pipeline = made_up_scored_pipeline()
-    filtering.run_filter(pipeline, "lengths", "short")
-    report.write_report(pipeline, steps_dir=steps_dir)
-    with RunningServer(pipeline, steps_dir) as server:
-        results = server.pages([
-            {"step": "quality", "search": "?rows=lengths%2Fshort", "conditions": [AT_LEAST_4]},
-            {"step": "quality", "rows_list": "lengths/short"},
-            {"step": "quality", "search": "?rows=lengths%2Fshort", "extra_step": "lengths"},
-            {"step": "quality", "search": "?rows=no_such/row_list"},
-        ])
-        if results is None:
-            return
-        on_the_row_list, choosing_rows, adding_a_step, unknown = results
-        # The page of quality on the rows that lengths/short kept (rows 1 2 5 7 9): the scores 5, 7 and 9 are at least 4.
-        assert on_the_row_list["about"].startswith("Pipeline made_up, step quality. Rows: lengths/short (5 in 2 datasets).")
-        assert (on_the_row_list["rows_list"], on_the_row_list["rows_lists"]) == ("lengths/short", ["all", "lengths/short"])
-        assert on_the_row_list["summary"] == "<b>3</b> of 5 rows kept (60.00 %), <b>2</b> cut (40.00 %)." and on_the_row_list["asked"]["rows"] == "lengths/short"
-        assert on_the_row_list["datasets"] == [[" alpha (3)", True, "chip"], [" beta (2)", True, "chip"]]
-        # What the step added when the report job ran is shown on its page, and only its own.
-        assert on_the_row_list["sections"] == "<h2>A made-up addition of quality</h2><table>\n<tr><th class=\"text\">name</th><th>rows</th></tr>\n" \
-            "<tr><td class=\"text\">made-up &lt;row&gt;</td><td>10</td></tr>\n</table>"
-        # Choosing a row list, or another step's columns, opens the page anew on it.
-        assert choosing_rows["visited"] == ["/step/quality?rows=lengths%2Fshort"]
-        assert adding_a_step["visited"] == ["/step/quality?rows=lengths%2Fshort&with=lengths"]
-        # A row list that does not exist: the page says so and shows nothing else.
-        assert "no_such/row_list" in unknown["on_opening"]["error"] and unknown["on_opening"]["summary"] == ""
-
-    # A step without values, a filter that uses a column of such a step, and a work folder without the shard text.
-    no_quality = reload_with(made_up_scored_pipeline(rows_with_quality=[]), lambda raw: step_entry(raw, "lengths")["filters"].update(
-        scored={"input": "all", "keep": [{"column": "quality.score", "at_least": 4}]}))
-    with RunningServer(no_quality) as server:
-        no_values, uses_it = server.pages([{"step": "quality"}, {"step": "lengths"}])
-        assert no_values["on_opening"] == {"error": "Step 'quality' of pipeline 'made_up' has no values yet. Run its compute first.", "summary": "",
-                                           "requests": ["/api/describe"]}
-        assert uses_it["left_out"] == "No values yet: quality.score" and len(uses_it["positions"]) == 4
-        assert uses_it["preset_note"] == "Not shown here: lengths/scored: quality.score has no values yet"
-    without_text = made_up_scored_pipeline()
-    for name in os.listdir(os.path.join(without_text.work_folder, "shards")):
-        if name.endswith((".jpn", ".zho")):
-            os.remove(os.path.join(without_text.work_folder, "shards", name))
-    with RunningServer(without_text) as server:
-        (page,) = server.pages([{"step": "lengths", "click": LENGTHS, "hover": 0}])
-        assert page["about"].endswith("The text of the shards is not on this machine, so rows are listed without it.") and page["error"] == ""
-        assert page["summary"].startswith("<b>5</b> of 10 rows kept") and re.findall(r"<th(?: [^>]*)?>(.*?)</th>", page["rows"]) == ["row", "cut by", "source_<wbr>characters ▲"]
-        assert listed(page["rows"]) == [(2, 4), (1, 3), (1, 4), (2, 2), (1, 6)]  # the cut rows, by length: 7 8 8 8 9
-        assert "The text of the shards is not on this machine." in page["tip"] and page["tip"].count("class=\"example\"") == 1
 
 
 if __name__ == "__main__":

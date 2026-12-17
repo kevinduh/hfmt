@@ -1,4 +1,4 @@
-"""Tests for steps/labse_similarity (features/17_dataset_preprocessing, todo O).
+"""Tests for steps/labse_similarity.
 
 Two parts. The first replaces sentence-transformers and torch by made-up modules, so it runs
 anywhere: the cosine and the truncation flag against values worked out by hand, what the encoder

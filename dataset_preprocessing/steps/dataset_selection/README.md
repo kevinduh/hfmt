@@ -2,8 +2,7 @@
 
 The first step of the pipeline: which datasets (corpora) are used at all. It stores the dataset of
 every row, and its filter leaves whole datasets out by file id. No model and no text is looked at:
-it runs in the shared CPU environment. Written on 2026-12-17; no test file yet, and not run on the
-sample or the data.
+it runs in the shared CPU environment. It has no test file yet.
 
 ## Column
 
@@ -28,8 +27,8 @@ A filter names the files to leave out by their `file_id` in the pipeline yaml:
       exclude_file_ids: [15, 19, 20]    # php and the two title corpora
 ```
 
-The pipeline yaml leaves out ten files (2026-12-17): the two title corpora (19, 20), the software
-interface strings (13 to 18) and scripture (11, 12), 3,393,865 rows or 12.4 %. Its comment says why.
+The pipeline yaml leaves out eight files: the two title corpora (19, 20) and the software interface
+strings (13 to 18). Its comment says why.
 
 - `exclude_file_ids` becomes the condition "`dataset` is one of the others". A value that is not a
   `file_id` of the pipeline's `files` stops the filter with the value in the message, and so does a
@@ -45,8 +44,8 @@ In the pipeline yaml the selection is the input of `deduplicate` and of its filt
 The other filters follow from `strict`, so everything after works on the selected datasets:
 
 ```
-dataset_selection/selected -> deduplicate/strict -> length_statistics/basic -> length_statistics/strict
-    -> language_id/jpn_cmn -> the model steps
+dataset_selection/selected -> deduplicate/strict -> length_statistics/strict -> language_id/jpn_cmn
+    -> the model steps
 ```
 
 Run the step and its filter before `deduplicate`:

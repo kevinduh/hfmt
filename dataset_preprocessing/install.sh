@@ -1,18 +1,19 @@
 #!/bin/bash
-# Create one conda environment of the dataset preprocessing pipeline (feature 17).
+# Create one conda environment of the dataset preprocessing pipeline.
 #
 #   bash dataset_preprocessing/install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
 #
-# cpu: the environment shared by the CPU steps (length_statistics, deduplicate, language_id) and by
-#      ingest, filter, report and subset. Defined in core/environment.yaml.
+# cpu: the environment shared by the CPU steps and by ingest, filter, report, serve and subset.
+#      Defined in core/environment.yaml.
 # comet_quality, laser_similarity, labse_similarity: one environment per GPU step, defined in
 #      steps/<name>/environment.yaml.
 #
-# The environment is created in the env/ folder next to its environment.yaml (git-ignored). The
-# pipeline uses environments by this path, so they have no names to collide or to remember.
+# The environment is created in the env/ folder next to its environment.yaml (git-ignored); the
+# pipeline uses environments by this path. It needs the conda command, and refuses an unknown name
+# and a folder that already exists: to reinstall, remove that folder.
 #
-# It needs the conda command (run it from a shell in which conda works), and refuses an unknown
-# name and a folder that already exists; to reinstall, remove that folder.
+# The install sees only the new environment, as job.sh does: pip counts a package in ~/.local or on
+# PYTHONPATH as installed and leaves it out of the environment, where a job then cannot import it.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,8 +63,18 @@ fi
 echo "Creating the environment '$name' from $definition"
 echo "  in $target"
 mkdir -p "$(dirname "$target")"
+# Only the environment's own packages, as in job.sh.
+unset PYTHONPATH
+export PYTHONNOUSERSITE=1
 if ! conda env create --prefix "$target" --file "$definition"; then
     echo "The install failed. Remove $target before trying again." >&2
+    exit 1
+fi
+
+# A job starts by importing the worker: it must import with the environment's packages alone.
+if ! (cd "$here/.." && "$target/bin/python" -c "import dataset_preprocessing.core.worker"); then
+    echo "The environment was created, but the core does not import in it (error above):" >&2
+    echo "a package of core/requirements.txt is missing. Remove $target before trying again." >&2
     exit 1
 fi
 

@@ -37,8 +37,7 @@ has 0, the second 1, and so on. There is one column per comparison, nine in all:
 
 The filters are the default ones: conditions on columns. Keeping one row of every group is
 `at_most: 0` on a count; keeping three is `at_most: 2`. The pipeline yaml has one, `strict`, the
-strictest the columns allow (chosen on 2026-12-17; until then `exact_pair`: one row of every exact
-pair, and no exact held-out line):
+strictest the columns allow:
 
 ```yaml
 strict:
@@ -61,10 +60,8 @@ strict:
   goes for its source and the third for its target, although T2 is in no row that stays.
 - **`loose` merges rows that are not copies**: sentences that differ only in their digits, and
   rows of punctuation or symbols only (one row of all of them stays).
-- **What it costs is not measured.** On all rows (sandbox, 2026-12-15, hashes only) the source as
-  exact text alone removed 22.3 % and the target alone 18.6 %; the loose pair removed 9.5 %. Both
-  sides as loose text remove more than either. The step's page opens with `strict` set and gives
-  the count in total and per dataset.
+- **What it costs** is on the step's page: it opens with `strict` set and gives the rows it cuts
+  in total and per dataset.
 
 The step's report page has a control per comparison. Moving one (say `source_loose_earlier_copies`
 back to any) shows what that condition alone cuts, per dataset and row by row; "rows that only the
@@ -87,8 +84,7 @@ bash $launch compute $pipeline deduplicate
 bash $launch filter  $pipeline deduplicate strict                    # then the filters after it, in order
 ```
 
-Values stored before 2026-12-17 were counted among all ingested rows. They stay valid as long as
-the input holds every row (`exclude_file_ids: []`). The step cannot be launched with `--rows`.
+The step cannot be launched with `--rows`.
 
 ## Report
 

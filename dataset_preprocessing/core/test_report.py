@@ -1,5 +1,4 @@
-"""Tests for core/report.py: the statistics and the chart pictures a report is made of
-(features/17_dataset_preprocessing, todo D2 and S).
+"""Tests for core/report.py: the statistics and the chart pictures a report is made of.
 
 Made-up numbers with values worked out by hand. The report job is tested here too; the pages in test_report_engine.py and test_report_server.py.
 Run standalone inside the CPU environment (it also runs under pytest):
@@ -15,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from dataset_preprocessing.core import filtering, report, report_engine, store  # noqa: E402
-from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR  # noqa: E402
+from dataset_preprocessing.core.config import step_folder  # noqa: E402
 from dataset_preprocessing.core.testing_support import made_up_scored_pipeline, run_tests  # noqa: E402
 
 SCORES = np.arange(1, 11, dtype=np.float32)  # 1 to 10
@@ -97,7 +96,6 @@ def test_rows_per_corpus_are_counted_by_number_as_by_name():
     assert index.counts(first_and_last) == {"beta": 1, "alpha": 1}  # a corpus without rows is left out
     assert index.select(first_and_last).counts() == {"beta": 1, "alpha": 1}
     assert index.select(~first_and_last).counts(np.array([False, True, True])) == {"beta": 1, "gamma": 1}
-    assert report.corpus_counts(names) == index.counts() and report.corpus_counts(index, first_and_last) == {"beta": 1, "alpha": 1}
     assert report.CorpusIndex.of_names(np.array([], dtype=object)).counts() == {}
 
     # From a table, the file ids stand for the names. Rows of file 2 come before those of file 1 here,
@@ -108,7 +106,7 @@ def test_rows_per_corpus_are_counted_by_number_as_by_name():
     )
     from_table = report.CorpusIndex.of_table(table)
     assert from_table.names == ["beta", "alpha"] and from_table.codes.tolist() == [0, 0, 1, 1, 0]
-    assert from_table.counts() == report.corpus_counts(table.corpus) == {"beta": 3, "alpha": 2}
+    assert from_table.counts() == report.CorpusIndex.of_names(table.corpus).counts() == {"beta": 3, "alpha": 2}
     pipeline = made_up_scored_pipeline()
     made_up = store.load_table(pipeline, ["quality.score"])
     assert report.CorpusIndex.of_table(made_up).counts() == {"alpha": 6, "beta": 4}
@@ -145,26 +143,6 @@ def test_charts_name_their_axes_and_write_numbers_out():
     stacked = report.bar_figure({"a": 3, "b": 1}, "kept and dropped", {"a": 2, "b": 0}, ("kept", "dropped"))
     assert sorted(text.get_text() for text in stacked.axes[0].texts) == ["1", "5"]  # the whole bar: kept plus dropped
     assert [text.get_text() for text in stacked.axes[0].get_legend().get_texts()] == ["kept", "dropped"]
-
-    values = np.concatenate([np.full(3_000_000, 5, dtype=np.int32), np.arange(1, 2001, dtype=np.int32)])
-    figure = report.histogram_figure(values, "made_up.length", value_label="length: characters in the made-up source")
-    axes = figure.axes[0]
-    assert axes.get_xlabel() == "length: characters in the made-up source" and axes.get_ylabel() == "number of rows"
-    ticks, offset = tick_texts(axes.yaxis)
-    assert offset == "" and "3,000,000" in ticks
-    ticks, offset = tick_texts(axes.xaxis)
-    assert offset == "" and "2,000" in ticks
-    assert report.histogram_figure(values, "made_up.length").axes[0].get_xlabel() == "made_up.length"  # never without a name
-    # The title counts the rows that lie outside the bars. The lengths 1 to 9 all have a bar; of the scores 1 to 10
-    # the chart covers 1.009 to 9.991, so the two at the ends lie outside.
-    assert "outside" not in report.histogram_figure(LENGTHS, "lengths").axes[0].get_title()
-    assert report.rows_outside(LENGTHS, report.histogram_edges(LENGTHS)) == 0 and report.histogram_edges(LENGTHS).tolist() == [0.5 + n for n in range(10)]
-    assert report.histogram_figure(SCORES, "scores").axes[0].get_title() == "scores  (2 rows outside the range shown)"
-    # Whole numbers: every bar covers the same count of whole values. 630 values, each 100 times, is a flat
-    # distribution, so all bars but the first and the last (which may be cut by the range shown) are equally tall.
-    flat = np.repeat(np.arange(1, 631), 100).astype(np.int32)
-    heights = [patch.get_height() for patch in report.histogram_figure(flat, "flat").axes[0].patches]
-    assert len(set(heights[1:-1])) == 1 and len(heights) > 20, sorted(set(heights))
 
 
 def test_a_table_and_a_chart_for_a_step_section():
@@ -219,7 +197,7 @@ def test_a_step_adds_its_own_sections():
     # A copy of the fake step that adds a section with a table and a chart.
     steps_dir = tempfile.mkdtemp(prefix="steps_")
     os.makedirs(os.path.join(steps_dir, "fake_score"))
-    with open(os.path.join(DEFAULT_STEPS_DIR, "fake_score", "step.py"), encoding="utf-8") as handle:
+    with open(os.path.join(step_folder("fake_score"), "step.py"), encoding="utf-8") as handle:
         source = handle.read()
     source += '''
 

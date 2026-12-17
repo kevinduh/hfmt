@@ -1,4 +1,4 @@
-"""Tests for core/runner.py and core/worker.py (features/17_dataset_preprocessing, todo E).
+"""Tests for core/runner.py and core/worker.py.
 
 Ten made-up rows in three shards of 4, 4 and 2 rows (``testing_support.MADE_UP_ROWS``):
 

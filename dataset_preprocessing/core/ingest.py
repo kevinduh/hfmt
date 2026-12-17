@@ -1,18 +1,12 @@
-"""Ingest: copy the raw corpus files into shards (features/17_dataset_preprocessing, plan §3).
+"""Ingest: copy the raw corpus files into shards.
 
 Run once per pipeline, as one CPU job:
 
     python -m dataset_preprocessing.core.ingest <pipeline yaml> [--sample]     (or SAMPLE=1)
 
-It reads every file pair the pipeline yaml lists, in the yaml's order, and writes
-
-    shards/shard-00000.<source language>  .<target language>   the text, unchanged
-    shards/shard-00000.parquet                                   file_id and line of each row
-    shards/files.tsv                                             what each file_id is
-    shards/manifest.json                                         sizes, times, counts, shard layout
-
-A row id is ``(file_id, line)`` with the line counted from 1 in the raw file. Lines are split on the
-line feed only, so a carriage return inside a sentence cannot shift the alignment of the two sides.
+It reads every file pair the pipeline yaml lists, in the yaml's order, and writes the ``shards/``
+folder (``core/store.py`` lists its files). Lines are split on the line feed only, so a carriage
+return inside a sentence cannot shift the alignment of the two sides.
 
 It stops, before writing anything, on a file in the raw folder that the yaml neither lists nor
 ignores, on a listed file that is absent, and on a pair whose two sides have different line counts.
@@ -24,6 +18,7 @@ order), so a sampled row keeps the row id it has in the full data.
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import fnmatch
 import json
@@ -38,14 +33,21 @@ import numpy as np
 
 from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.atomic import atomic_write_bytes, atomic_write_json
-from dataset_preprocessing.core.config import ConfigError, CorpusFile, PipelineConfig, load_pipeline, save_resolved
+from dataset_preprocessing.core.config import (
+    CorpusFile,
+    PipelineConfig,
+    PipelineError,
+    command_parser,
+    run_command,
+    save_resolved,
+)
 from dataset_preprocessing.core.store import CorpusFileRecord, WorkFolder
 
 SHARD_COUNT_WARNING = 2000  # above this, the work folder passes about 40,000 files once the steps have run
 _READ_BLOCK = 16 * 1024 * 1024
 
 
-class IngestError(Exception):
+class IngestError(PipelineError):
     """The raw folder does not match the pipeline yaml, or an ingest is already there."""
 
 
@@ -189,7 +191,7 @@ class _ShardWriter:
 
 
 def check_can_ingest(pipeline: PipelineConfig) -> None:
-    """The checks that cost nothing: no ingest is there already, and the raw folder matches the yaml.
+    """The cheap checks: no ingest is there already, and the raw folder matches the yaml.
 
     ``ingest`` runs them first; the launcher runs them before it submits the job.
     """
@@ -231,7 +233,7 @@ def ingest(pipeline: PipelineConfig) -> IngestSummary:
             source_lines = _selected_lines(os.path.join(pipeline.raw_dir, corpus_file.source), wanted)
             target_lines = _selected_lines(os.path.join(pipeline.raw_dir, corpus_file.target), wanted)
             for (number, source), (_, target) in zip(source_lines, target_lines):
-                for side, name, text in (("source", corpus_file.source, source), ("target", corpus_file.target, target)):
+                for name, text in ((corpus_file.source, source), (corpus_file.target, target)):
                     try:
                         text.decode("utf-8")
                     except UnicodeDecodeError as error:
@@ -323,22 +325,14 @@ def format_summary(pipeline: PipelineConfig, summary: IngestSummary) -> str:
 
 
 def main(arguments: Optional[Sequence[str]] = None) -> int:
-    """``python -m dataset_preprocessing.core.ingest <pipeline yaml>``."""
-    arguments = list(sys.argv[1:] if arguments is None else arguments)
-    sample = True if "--sample" in arguments else None  # None: SAMPLE=1 in the environment decides
-    arguments = [argument for argument in arguments if argument != "--sample"]
-    if len(arguments) != 1:
-        print("Usage: python -m dataset_preprocessing.core.ingest <pipeline yaml> [--sample]   (or SAMPLE=1)", file=sys.stderr)
-        return 2
-    try:
-        pipeline = load_pipeline(arguments[0], sample=sample)
+    """``python -m dataset_preprocessing.core.ingest <pipeline yaml> [--sample]``."""
+
+    def run(pipeline: PipelineConfig, options: argparse.Namespace) -> None:
         summary = ingest(pipeline)
-    except (ConfigError, IngestError) as error:
-        print(f"ingest: {error}", file=sys.stderr)
-        return 1
-    save_resolved(pipeline)
-    print(format_summary(pipeline, summary))
-    return 0
+        save_resolved(pipeline)
+        print(format_summary(pipeline, summary))
+
+    return run_command("ingest", command_parser("ingest"), arguments, run)
 
 
 if __name__ == "__main__":

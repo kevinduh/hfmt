@@ -1,4 +1,4 @@
-"""Tests for core/ingest.py (features/17_dataset_preprocessing, todo C). Made-up files and sentences only.
+"""Tests for core/ingest.py. Made-up files and sentences only.
 
 Run standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/core/test_ingest.py
@@ -53,7 +53,7 @@ def pipeline_for(raw_dir, corpora=CORPORA, use_sample=False, shard_size=4, **cha
         "target_language": "zho",
         "shard_size": shard_size,
         "sample": {"fraction": 0.1, "minimum_rows_per_corpus": 2, "seed": 1, "shard_size": 3},
-        "report": {"sample_rows": 0, "length_bands": [10]},
+        "report": {"length_bands": [10]},
         "single_job_slurm": {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1},
         "files": [
             {"file_id": file_id, "corpus": corpus, "source": source, "target": target}
@@ -328,7 +328,7 @@ def test_command_line():
     path = os.path.join(tempfile.mkdtemp(), "made_up.yaml")
     raw = config.to_plain(pipeline)
     document = {key: raw[key] for key in ("name", "raw_dir", "work_dir", "source_language", "target_language", "shard_size")}
-    document["report"] = {"sample_rows": 0, "length_bands": [10]}
+    document["report"] = {"length_bands": [10]}
     document["single_job_slurm"] = raw["single_job_slurm"]
     document["single_job_slurm"].pop("gres")
     document["files"] = raw["files"]
@@ -342,7 +342,7 @@ def test_command_line():
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             assert ingest.main([path]) == 0
             assert ingest.main([path]) == 1  # already ingested
-            assert ingest.main([]) == 2
+            expect_error(SystemExit, lambda: ingest.main([]), "2")  # no pipeline yaml: argparse exits with 2
     finally:
         if before is not None:
             os.environ["SAMPLE"] = before

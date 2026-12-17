@@ -1239,6 +1239,22 @@ the selection was changed both the check before a launch and the job stop. No te
 existing tests were not run (those of `deduplicate` may be stale), nothing run on the sample or
 the data.
 
+### W3. The report page, asked for on 2026-12-17
+
+- [x] A dataset without rows in the page's row list (a filter left it out) is not ticked and cannot
+      be; "all" ticks the others; the count beside it is of the datasets with rows.
+- [x] "with the columns of" (one other step's columns on a page) is removed from the page, the
+      server and the engine. A page still holds the columns of other steps that its filters name.
+- [x] The rows box offers only the step's input and the inputs of its filters, since the step has
+      values for no other rows: `all` only when the step was asked for all rows. The page opens on
+      the filters' input when they share one, else on the step's input.
+- [ ] `core/test_report_engine.py`, `core/test_report_server.py` and the page harness still expect
+      the other-step option and the old list of row lists: not updated, not run.
+
+**Result (2026-12-17).** The page's script parses and the server module imports. On the made-up
+three-corpus pipeline the `deduplicate` page offers `dataset_selection/selected` alone and opens on
+it; the `dataset_selection` page offers `all`. Not looked at in a browser.
+
 ### Done when (W2)
 - [ ] On made-up rows in three corpora: the column holds each row's corpus; `exclude_file_ids`
       keeps exactly the rows of the other files, alone and with a `keep:` condition; `[]` keeps

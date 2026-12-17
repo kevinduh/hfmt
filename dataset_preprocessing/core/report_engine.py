@@ -19,10 +19,11 @@ Conditions are applied with the pipeline's own function (``filtering.passes_cond
 without a value in a column that has a condition is dropped, as a filter with ``missing: drop``
 does. ``test_report_engine.py`` checks the kept rows against the pipeline's filter.
 
-The rows a page is about are those of a row list (``all`` by default); a row list is a mask on all
+The rows a page is about are those of a row list: the step's input, or the input of one of its
+filters, since the step has values for those rows and for no others. A row list is a mask on all
 rows. A step's columns are read and binned once, when a page first shows them (``ColumnStore``),
-and every page that shows them shares them: the page of another step "with the columns of" this
-one, or this step's page opened again, reads nothing a second time.
+and every page that shows them shares them: the page of another step whose filter uses them, or
+this step's page opened again, reads nothing a second time.
 
 The chart of a number follows the rows it shows. Every row is put once into one of about 4,000 fine
 bins of equal width (whole numbers: of the same count of values) that cover all but the 0.01 % most
@@ -76,6 +77,7 @@ SEED = 0
 EVALUATIONS_KEPT = 4  # the last few evaluated states are kept, so that the rows and bars of a state need no second pass
 WORKERS = min(8, os.cpu_count() or 1)
 SECTIONS_FILE = "sections.json"
+ROW_LIST_SEPARATOR = ","  # between the names of an input that names several row lists
 
 
 class EngineError(Exception):
@@ -465,7 +467,7 @@ class ColumnStore:
             mask = None
         else:
             try:
-                wanted = rows_module.resolve_row_list(name, self.work_folder)
+                wanted = rows_module.resolve_row_list(name.split(ROW_LIST_SEPARATOR), self.work_folder)
             except rows_module.RowListError as error:
                 raise EngineError(str(error)) from error
             mask = rows_module.contains(wanted, self.keys)
@@ -505,28 +507,23 @@ class StepPage:
         self,
         pipeline: PipelineConfig,
         step_name: str,
-        extra_steps: Sequence[str] = (),
         steps_dir: str = DEFAULT_STEPS_DIR,
         store: Optional[ColumnStore] = None,
     ) -> None:
         self.pipeline = pipeline
         self.work_folder = WorkFolder(pipeline.work_folder)
         names = [step.name for step in pipeline.steps]
-        for name in (step_name, *extra_steps):
-            if name not in names:
-                raise EngineError(f"Pipeline '{pipeline.name}' has no step '{name}'. Its steps: {', '.join(names)}.")
+        if step_name not in names:
+            raise EngineError(f"Pipeline '{pipeline.name}' has no step '{step_name}'. Its steps: {', '.join(names)}.")
         self.store = store if store is not None else ColumnStore(pipeline, steps_dir)
         self.steps: Dict[str, Step] = self.store.steps
         self.step = self.steps[step_name]
-        self.extra_steps = [name for name in dict.fromkeys(extra_steps) if name != step_name]
 
-        # The page's columns: the step's own, those of other steps that its filters use, and those of the steps added to the page.
+        # The page's columns: the step's own, and those of other steps that its filters use.
         wanted = list(self.step.report_columns())
         for filter_config in self.step.config.filters.values():
             if type(self.step).filter is Step.filter:
                 wanted += [self.step.column_name(condition.column) for condition in self.step.filter_conditions(filter_config)]
-        for name in self.extra_steps:
-            wanted += self.steps[name].report_columns()
         wanted = list(dict.fromkeys(wanted))
         for name in wanted:
             owner, _, short = name.partition(".")
@@ -550,22 +547,31 @@ class StepPage:
     # -- the rows a page is about ----------------------------------------------------------------
 
     def row_lists(self) -> List[str]:
-        """The row lists that exist: ``all``, and every configured filter that has been run."""
-        found = [ALL_ROWS]
-        for step in self.pipeline.steps:
-            for filter_name in step.filters:
-                if os.path.isfile(self.work_folder.filter_row_list(step.name, filter_name)):
-                    found.append(f"{step.name}/{filter_name}")
+        """The row lists a page of this step can be about: the step's input, then the input of each of its filters.
+
+        The step has values for the rows of its input and for no others, so no other row list is
+        offered: ``all`` is among them only when the step itself was asked for all rows. A filter's
+        input is offered when its row lists exist (the filters before it have been run). An input
+        that names several row lists (the rows in every one) is written with commas.
+        """
+        step_input = ROW_LIST_SEPARATOR.join(self.step.config.input)
+        found = [step_input]
+        for filter_config in self.step.config.filters.values():
+            name = ROW_LIST_SEPARATOR.join(filter_config.input)
+            if name in found or (name == ALL_ROWS and step_input != ALL_ROWS):
+                continue
+            paths = [rows_module.row_list_path(one, self.work_folder) for one in filter_config.input]
+            if all(path is None or os.path.isfile(path) for path in paths):
+                found.append(name)
         return found
 
     def default_rows(self) -> str:
-        """The row list a page opens on: the input of the step's filters when they all have the same one, else ``all``."""
-        inputs = {tuple(filter_config.input) for filter_config in self.step.config.filters.values()}
-        if len(inputs) == 1:
-            (names,) = inputs
-            if len(names) == 1 and names[0] in self.row_lists():
-                return names[0]
-        return ALL_ROWS
+        """The row list a page opens on: the input of the step's filters when they all have the same one, else the step's input."""
+        offered = self.row_lists()
+        inputs = {ROW_LIST_SEPARATOR.join(filter_config.input) for filter_config in self.step.config.filters.values()}
+        if len(inputs) == 1 and next(iter(inputs)) in offered:
+            return next(iter(inputs))
+        return offered[0]
 
     def population(self, name: Optional[str]) -> Population:
         name = name or self.default_rows()
@@ -661,7 +667,6 @@ class StepPage:
             "pipeline": self.pipeline.name,
             "step": self.step.name,
             "steps": [step.name for step in self.pipeline.steps],
-            "extra_steps": self.extra_steps,
             "rows": population.name,
             "row_lists": self.row_lists(),
             "rows_in": int(population.rows_per_corpus.sum()),

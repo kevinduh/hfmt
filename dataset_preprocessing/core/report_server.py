@@ -12,7 +12,7 @@ with ``sync.sh``), and serves:
                       (``core/report_engine.py`` answers them on all rows)
 
 A step's columns are read into memory when a page first shows them (seconds for 27 million rows)
-and stay there for every page: another step's page "with the columns of" it reads nothing again.
+and stay there for every page: the page of another step whose filter uses them reads nothing again.
 
 The pages show rows of the data. The server therefore answers this machine only unless ``--host``
 says otherwise, loads nothing from outside, and writes no row to its log.
@@ -48,10 +48,9 @@ REQUEST_ERRORS = (EngineError, FilterError, StoreError, StepError, ConfigError, 
 
 
 class State(BaseModel):
-    """What a page is looking at: a step (with the columns of other steps added to it), a row list, datasets, conditions."""
+    """What a page is looking at: a step, a row list, datasets, conditions."""
 
     step: str
-    extra: List[str] = []
     rows: Optional[str] = None  # None: the row list the step's page opens on
     datasets: Optional[List[str]] = None  # None: all of them
     conditions: List[Dict[str, Any]] = []
@@ -81,18 +80,17 @@ class Pages:
     def __init__(self, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> None:
         self.pipeline, self.steps_dir = pipeline, steps_dir
         self.store = ColumnStore(pipeline, steps_dir)
-        self._loaded: "OrderedDict[Tuple[str, Tuple[str, ...]], StepPage]" = OrderedDict()
+        self._loaded: "OrderedDict[str, StepPage]" = OrderedDict()
         self._lock = threading.Lock()
 
-    def of(self, step: str, extra: Sequence[str] = ()) -> StepPage:
-        key = (step, tuple(dict.fromkeys(extra)))
+    def of(self, step: str) -> StepPage:
         with self._lock:  # one page is loaded at a time; a second request for it waits and finds it
-            if key not in self._loaded:
-                self._loaded[key] = StepPage(self.pipeline, step, key[1], self.steps_dir, store=self.store)
+            if step not in self._loaded:
+                self._loaded[step] = StepPage(self.pipeline, step, self.steps_dir, store=self.store)
                 while len(self._loaded) > PAGES_KEPT:
                     self._loaded.popitem(last=False)
-            self._loaded.move_to_end(key)
-            return self._loaded[key]
+            self._loaded.move_to_end(step)
+            return self._loaded[step]
 
 
 def index_page(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> str:
@@ -124,7 +122,7 @@ def create_app(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> 
 
     def answer(request: State, ask) -> Dict[str, Any]:
         try:
-            return ask(pages.of(request.step, request.extra))
+            return ask(pages.of(request.step))
         except REQUEST_ERRORS as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 

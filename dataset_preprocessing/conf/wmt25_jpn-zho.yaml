@@ -123,18 +123,20 @@ steps:
       strict:
         input: length_statistics/basic
         keep:
-          - {column: source_characters, at_least: 10}     # about 5 tokens, the minimum several WMT systems use
-          - {column: target_characters, at_least: 8}
-          - {column: source_characters, at_most: 1000}    # longer than any quality model reads
-          - {column: target_characters, at_most: 1000}
-          - {column: length_ratio, at_least: 0.33}        # the 1st and the 99th percentile of all rows
-          - {column: length_ratio, at_most: 3.75}
-          - {column: source_non_letter_share, at_most: 0.5}
-          - {column: target_non_letter_share, at_most: 0.5}
-          - {column: numbers_match, equals: true}
-          - {column: brackets_match, equals: true}
-          - {column: source_longest_repeated_run, at_most: 6}    # 6 is a double ellipsis; 7 and more is junk
-          - {column: target_longest_repeated_run, at_most: 6}
+          - {column: length_statistics.source_characters, at_least: 10}
+          - {column: length_statistics.source_characters, at_most: 50}
+          - {column: length_statistics.target_characters, at_least: 8}
+          - {column: length_statistics.target_characters, at_most: 30}
+          - {column: length_statistics.length_ratio, at_least: 0.99}
+          - {column: length_statistics.length_ratio, at_most: 1.68}
+          - {column: length_statistics.source_equals_target, equals: false}
+          - {column: length_statistics.has_empty_side, equals: false}
+          - {column: length_statistics.source_non_letter_share, at_most: 0.5}
+          - {column: length_statistics.target_non_letter_share, at_most: 0.5}
+          - {column: length_statistics.numbers_match, equals: true}
+          - {column: length_statistics.brackets_match, equals: true}
+          - {column: length_statistics.source_longest_repeated_run, at_most: 6}
+          - {column: length_statistics.target_longest_repeated_run, at_most: 6}
 
   # Per side: GlotLID's label and its probability, kana and Han character counts; for the target, the
   # script (Simplified, Traditional or undetermined) by its characters. CPU; the model file is

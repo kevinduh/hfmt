@@ -25,7 +25,7 @@ h3 { font-size: 0.95em; margin: 1em 0 0.3em; }
 .control .alone { color: #444; margin-top: 0.25em; font-size: 0.92em; }
 button, select { font-size: 0.9em; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.2em 0.9em; font-size: 0.85em; margin: 0.2em 0 0.6em; }
-.chip { white-space: nowrap; cursor: pointer; } .chip.off { color: #999; }
+.chip { white-space: nowrap; cursor: pointer; } .chip.off { color: #999; } .chip.empty { color: #bbb; cursor: default; }
 table { border-collapse: collapse; font-size: 0.85em; margin: 0.3em 0 0.8em; }
 th, td { border: 1px solid #d0d0d0; padding: 0.2em 0.5em; text-align: right; vertical-align: top; }
 th { background: #f0f0f0; } td.text, th.text { text-align: left; }
@@ -67,7 +67,6 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
 <div class="bar-line">
 <span id="steps"></span>
 <label>rows <select id="rows-list"></select></label>
-<label>with the columns of <select id="extra-step"></select></label>
 <span id="left-out" class="note"></span>
 </div>
 </header>
@@ -126,7 +125,6 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   const get = function (id) { return document.getElementById(id); };
   const stepName = decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop() || "");
   const query = new URLSearchParams(window.location.search);
-  const extra = (query.get("with") || "").split(",").filter(Boolean);
 
   let info = null;               // what the server says the page holds (columns, datasets, filters)
   let conditions = [];           // per column: {atLeast, atMost} as threshold values (null: none), {equals}, or {isIn: [label positions]}
@@ -217,8 +215,8 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       else one.in = condition.isIn.map(function (index) { return column.labels[index]; });
       list.push(one);
     });
-    const every = selected.every(function (one) { return one === 1; });
-    return {step: stepName, extra: extra, rows: info.rows,
+    const every = info.corpora.every(function (corpus, index) { return selected[index] === 1 || corpus.rows === 0; });
+    return {step: stepName, rows: info.rows,
             datasets: every ? null : info.corpora.filter(function (corpus, index) { return selected[index]; }).map(function (corpus) { return corpus.name; }),
             conditions: list};
   }
@@ -277,10 +275,9 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     return mine;
   }
   function changed() { page = 0; showControls(); if (latest) drawCharts(); schedule(); }
-  function reload(rows, withStep) {
+  function reload(rows) {
     const parameters = new URLSearchParams();
     if (rows) parameters.set("rows", rows);
-    if (withStep) parameters.set("with", withStep);
     const text = parameters.toString();
     window.location.assign("/step/" + encodeURIComponent(stepName) + (text ? "?" + text : ""));
   }
@@ -300,17 +297,14 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     });
     info.row_lists.forEach(function (name) { addOption(get("rows-list"), name, name); });
     get("rows-list").value = info.rows;
-    get("rows-list").addEventListener("change", function () { reload(get("rows-list").value, get("extra-step").value); });
-    addOption(get("extra-step"), "", "no other step");
-    info.steps.forEach(function (name) { if (name !== info.step) addOption(get("extra-step"), name, name); });
-    get("extra-step").value = info.extra_steps.length ? info.extra_steps[0] : "";
-    get("extra-step").addEventListener("change", function () { reload(info.rows, get("extra-step").value); });
+    get("rows-list").addEventListener("change", function () { reload(get("rows-list").value); });
     get("left-out").textContent = info.left_out_columns.length ? "No values yet: " + info.left_out_columns.join(", ") : "";
 
-    selected = info.corpora.map(function () { return 1; });
+    // A dataset that has no row in the row list (a filter left it out) is not ticked and cannot be.
+    selected = info.corpora.map(function (corpus) { return corpus.rows > 0 ? 1 : 0; });
     info.corpora.forEach(function (corpus, index) {
       const chip = element("label", "chip");
-      const tick = element("input"); tick.type = "checkbox"; tick.checked = true;
+      const tick = element("input"); tick.type = "checkbox"; tick.checked = corpus.rows > 0; tick.disabled = corpus.rows === 0;
       tick.addEventListener("change", function () { selected[index] = tick.checked ? 1 : 0; changed(); });
       chip.appendChild(tick);
       chip.appendChild(element("span", "", " " + corpus.name + " (" + number(corpus.rows) + ")"));
@@ -318,7 +312,10 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       datasets.push({chip: chip, tick: tick});
     });
     const selectEvery = function (value) {
-      datasets.forEach(function (entry, index) { entry.tick.checked = value; selected[index] = value ? 1 : 0; });
+      datasets.forEach(function (entry, index) {
+        const ticked = value && info.corpora[index].rows > 0;
+        entry.tick.checked = ticked; selected[index] = ticked ? 1 : 0;
+      });
       changed();
     };
     get("datasets-all").addEventListener("click", function () { selectEvery(true); });
@@ -468,7 +465,9 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       entry.box.className = "control" + (conditionIsActive(column, condition) ? " active" : "") + (k === focus ? " focus" : "");
     });
     placeSliders();
-    datasets.forEach(function (entry, index) { entry.chip.className = "chip" + (selected[index] ? "" : " off"); });
+    datasets.forEach(function (entry, index) {
+      entry.chip.className = "chip" + (info.corpora[index].rows === 0 ? " empty" : selected[index] ? "" : " off");
+    });
   }
 
   // ---- sliders -----------------------------------------------------------------------------------
@@ -535,7 +534,8 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   function drawCounts() {
     const rows = latest.rows, kept = latest.kept;
     const chosen = selected.reduce(function (sum, one) { return sum + one; }, 0);
-    get("datasets-note").textContent = number(chosen) + " of " + number(info.corpora.length) + " selected, " + number(rows) + " of " + number(info.rows_in) + " rows";
+    const withRows = info.corpora.filter(function (corpus) { return corpus.rows > 0; }).length;
+    get("datasets-note").textContent = number(chosen) + " of " + number(withRows) + " selected, " + number(rows) + " of " + number(info.rows_in) + " rows";
     let summary = "<b>" + number(kept) + "</b> of " + number(rows) + " rows kept (" + share(kept, rows) + "), <b>" +
       number(latest.cut) + "</b> cut (" + share(latest.cut, rows) + ").";
     if (chosen === 0) summary = "No dataset is selected.";
@@ -801,7 +801,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
 
   // ---- start ----------------------------------------------------------------------------------
   get("summary").textContent = "Reading the columns of step " + stepName + " ...";
-  const ready = ask("describe", {step: stepName, extra: extra, rows: query.get("rows")}).then(function (answer) {
+  const ready = ask("describe", {step: stepName, rows: query.get("rows")}).then(function (answer) {
     info = answer;
     build();
     usePreset();

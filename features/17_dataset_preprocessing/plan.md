@@ -932,6 +932,8 @@ Its appearance has not been seen by Claude.
 **Limits.**
 - Relative conditions are not set by the sliders; each box shows what share of the rows its
   condition cuts at each end, which is the fraction to write.
+- (Changed on 2026-12-17: the other step's columns on request are removed, and the rows box offers
+  only the step's input and its filters' inputs. What follows describes the page before that.)
 - A page holds one step's columns, plus one other step's when asked. More than two steps at once
   need `load_table` in a notebook (below) or a change here.
 - A step's columns are read once, when a page first shows them, and stay in memory for every page

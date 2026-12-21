@@ -14,7 +14,7 @@ Everything a pipeline writes goes under ``$HFMT_PREPROCESS_WORK_DIR/<pipeline na
     steps/<step>/filters/<filter>/kept.parquet      pass 2: the row list (file_id, line)
     steps/<step>/filters/<filter>/filter.yaml       input, parameters, resolved thresholds, counts
     report/statistics.json  sections.json  figures/   the numbers of every column, and what the steps add to their pages
-    subsets/<subset>/                               training files, kept.parquet
+    exports/<step>.<filter>/                        training files of a row list: its rows as text, export.yaml
 
 **Columns are computed once.** A step's file for a shard holds the rows that have a value, with
 their ``file_id`` and ``line``, in the shard's row order. It may hold only some of the shard's rows:
@@ -58,6 +58,8 @@ _SHARD_ROWS_PATTERN = re.compile(r"^shard-(\d{5,})\.parquet$")
 DONE = "done"  # the shard's file holds values made by the current fingerprint
 STALE = "stale"  # it holds values made by another fingerprint (another checkpoint or precision)
 MISSING = "missing"  # there is no finished file for the shard
+
+EXPORT_RECORD_NAME = "export.yaml"  # in an export's folder, written last: what the two text files hold
 
 
 class StoreError(PipelineError):
@@ -195,11 +197,21 @@ class WorkFolder:
     def filter_yaml(self, step: str, filter_name: str) -> str:
         return os.path.join(self.filter_dir(step, filter_name), "filter.yaml")
 
-    def subset_dir(self, subset: str) -> str:
-        return os.path.join(self.root, "subsets", subset)
+    @property
+    def exports_dir(self) -> str:
+        return os.path.join(self.root, "exports")
 
-    def subset_row_list(self, subset: str) -> str:
-        return os.path.join(self.subset_dir(subset), "kept.parquet")
+    def export_dir(self, row_list: str) -> str:
+        """The folder of a row list's export: ``exports/<step>.<filter name>`` (``exports/all`` for every row)."""
+        return os.path.join(self.exports_dir, row_list.replace("/", "."))
+
+    def export_text(self, row_list: str, language: str) -> str:
+        """One side of an export, e.g. ``exports/language_id.jpn_cmn/language_id.jpn_cmn.jpn``."""
+        folder = self.export_dir(row_list)
+        return os.path.join(folder, f"{os.path.basename(folder)}.{language}")
+
+    def export_record(self, row_list: str) -> str:
+        return os.path.join(self.export_dir(row_list), EXPORT_RECORD_NAME)
 
     # -- shards --------------------------------------------------------------------------------
 
@@ -477,8 +489,8 @@ def load_table(
     ``pipeline``: a pipeline yaml path, a loaded ``PipelineConfig``, or a ``WorkFolder``. With a config,
     values made by a checkpoint other than the configured one are left out (the shard is stale).
     ``columns``: names of the form ``<step>.<column>``.
-    ``rows``: None for every ingested row, a row-list name or several (``all``, ``<step>/<filter>``,
-    ``subsets/<name>``; several means the rows in every one), or an array of row keys.
+    ``rows``: None for every ingested row, a row-list name or several (``all``, ``<step>/<filter>``;
+    several means the rows in every one), or an array of row keys.
 
     The table is in ingest order and always carries ``file_id``, ``line`` and the corpus name.
     """

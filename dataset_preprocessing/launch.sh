@@ -7,7 +7,7 @@
 # command line prints their summary (USAGE in core/runner.py).
 #
 # How it works: core/runner.py checks the request and prints the sbatch options and the arguments of
-# job.sh; this script submits them and returns. compute, filter, report, ingest and subset are
+# job.sh; this script submits them and returns. compute, filter, report, ingest and export are
 # jobs; status and serve run here. Machine-specific settings (HFMT_PREPROCESS_*) come from the untracked
 # dataset_preprocessing/local_setting.sh (copy local_setting.sh.example).
 set -eo pipefail

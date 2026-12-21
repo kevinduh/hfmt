@@ -179,11 +179,14 @@ def test_report_sections():
     cpu = {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1}
     lengths = {"name": "length_statistics", "type": "length_statistics", "input": "all", "slurm": cpu}
     context, _ = made_up_comet()
-    pipeline = made_up_pipeline_from_pairs(PAIRS, [lengths, real_step_entry(STEP)], shard_size=4)  # length bands: up to 10, 11 to 20, over 20
+    # A filter of the test's own: the yaml's entry of the step need not have one.
+    upper_half = {"input": "all", "keep": [{"column": "score", "drop_bottom_fraction": 0.5}]}
+    scored = dict(real_step_entry(STEP), filters={"upper_half": upper_half})
+    pipeline = made_up_pipeline_from_pairs(PAIRS, [lengths, scored], shard_size=4)  # length bands: up to 10, 11 to 20, over 20
     compute_step(pipeline, "length_statistics")
     with context:
         compute_step(pipeline, STEP)
-    # The yaml's filter drops the lower half. Four rows have a score: 0.045 (line 6), 0.25 (1), 0.35 (3), 0.368 (2).
+    # The filter drops the lower half. Four rows have a score: 0.045 (line 6), 0.25 (1), 0.35 (3), 0.368 (2).
     # Half of 4 is 2 rows: the threshold is 0.35, and lines 2 and 3 are kept.
     assert filtering.run_filter(pipeline, STEP, "upper_half").rows_kept == 2
     out_dir = report.write_report(pipeline)

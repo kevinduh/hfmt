@@ -2,7 +2,7 @@
 
 ``dataset_preprocessing/launch.sh`` calls this module on the login node, in the CPU environment:
 
-    python -m dataset_preprocessing.core.runner <ingest|compute|filter|report|subset|status> <pipeline yaml> [...]
+    python -m dataset_preprocessing.core.runner <ingest|compute|filter|report|export|status> <pipeline yaml> [...]
 
 It checks the request against the pipeline yaml and the work folder, so a mistake fails before
 anything is submitted. Human-readable lines go to stderr. For every command but ``status``, stdout is
@@ -21,7 +21,11 @@ Resume is the same command: shards whose input rows all have a value are not in 
 
 **status** prints, per step, the shards done, stale, failed and pending, the rows computed against
 the rows asked for, rows per second and the projected hours left; per filter the rows kept and
-whether it is up to date with its inputs; and any raw file that changed since the ingest.
+whether it is up to date with its inputs; per export its rows and whether its row list is still
+the one it was made from; and any raw file that changed since the ingest.
+
+**export** writes the rows of one row list as training files (``core/export.py``). It is refused
+while the row list's filter, or a filter before it in the chain of inputs, is not up to date.
 
 The environment flags (``SAMPLE``, ``DRYRUN``, ``LIMIT_SHARDS``, ``LOCAL``, ``LOCAL_WORKERS``) are read
 here. ``USAGE`` below is the summary of the commands, their options and the flags that a wrong
@@ -42,7 +46,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from dataset_preprocessing.core import filtering, ingest
+from dataset_preprocessing.core import export, filtering, ingest
 from dataset_preprocessing.core import rows as rows_module
 from dataset_preprocessing.core.atomic import atomic_write_json
 from dataset_preprocessing.core.config import (
@@ -63,6 +67,7 @@ from dataset_preprocessing.core.report import parse_row_list_names
 from dataset_preprocessing.core.step import load_step
 from dataset_preprocessing.core.store import (
     DONE,
+    EXPORT_RECORD_NAME,
     STALE,
     StoreError,
     WorkFolder,
@@ -75,7 +80,7 @@ from dataset_preprocessing.core.store import (
 ARRAY, SINGLE, NOTHING = "array", "single", "none"
 CPU_ENVIRONMENT = "cpu"
 CORE_DIR = os.path.join(PACKAGE_DIR, "core")  # holds the CPU environment's definition and, once installed, its env/
-COMMANDS = ("ingest", "compute", "filter", "report", "subset", "status")
+COMMANDS = ("ingest", "compute", "filter", "report", "export", "status")
 
 
 class RunnerError(PipelineError):
@@ -307,11 +312,11 @@ def require_ingest(pipeline: PipelineConfig) -> WorkFolder:
 
 
 def check_row_lists_exist(names: Sequence[str], work_folder: WorkFolder, where: str) -> None:
-    """Fail when a named row list has no file yet (its filter was not run, its subset not built)."""
+    """Fail when a named row list has no file yet (its filter was not run)."""
     for name in names:
         path = rows_module.row_list_path(name, work_folder)
         if path is not None and not os.path.isfile(path):
-            raise RunnerError(f"{where}: the row list '{name}' does not exist yet (no {path}). Run its filter or build its subset first.")
+            raise RunnerError(f"{where}: the row list '{name}' does not exist yet (no {path}). Run its filter first.")
 
 
 def _pipeline_yaml(pipeline: PipelineConfig) -> str:
@@ -490,7 +495,7 @@ def _environment_for_launch(name: str, steps_dir: str, flags: Flags) -> str:
 
 
 # ----------------------------------------------------------------------------------------------
-# ingest, filter, report: single jobs
+# ingest, filter, report, export: single jobs
 # ----------------------------------------------------------------------------------------------
 
 
@@ -542,11 +547,31 @@ def launch_report(pipeline: PipelineConfig, flags: Flags, rows: Optional[Sequenc
     return _single_job(pipeline, work_folder.pipeline_logs_dir, "report", "report", arguments, flags, steps_dir)
 
 
+def launch_export(pipeline: PipelineConfig, row_list: str, flags: Flags, steps_dir: str = DEFAULT_STEPS_DIR) -> Launch:
+    """Plan ``export <row list>``: the rows of a row list as training files.
+
+    Refused while a filter the row list is made from is not up to date: the files would hold other
+    rows than the pipeline yaml describes.
+    """
+    check_row_list_name(row_list, pipeline.steps, "export")
+    work_folder = require_ingest(pipeline)
+    check_row_lists_exist((row_list,), work_folder, "export")
+    problems = filters_not_up_to_date(pipeline, row_list)
+    if problems:
+        raise RunnerError(
+            f"export: '{row_list}' is made from filters that are not up to date. Run them again, in this order:\n  "
+            + "\n  ".join(problems)
+        )
+    say(f"export of pipeline '{pipeline.name}': the rows of {row_list} into {work_folder.export_dir(row_list)}")
+    return _single_job(pipeline, work_folder.pipeline_logs_dir, "export", "export", [row_list], flags, steps_dir)
+
+
 # ----------------------------------------------------------------------------------------------
 # status
 # ----------------------------------------------------------------------------------------------
 
 NOT_RUN, UP_TO_DATE, OUT_OF_DATE = "not run", "up to date", "out of date"
+NOT_FINISHED = "not finished"
 
 
 @dataclass(frozen=True)
@@ -583,6 +608,17 @@ class StepStatus:
 
 
 @dataclass(frozen=True)
+class ExportStatus:
+    """One export folder: its rows, and whether its row list is still the one it was made from."""
+
+    folder: str
+    state: str  # UP_TO_DATE, OUT_OF_DATE or NOT_FINISHED
+    reason: str = ""
+    row_list: Optional[str] = None
+    rows: Optional[int] = None
+
+
+@dataclass(frozen=True)
 class PipelineStatus:
     """A whole pipeline. Counts only."""
 
@@ -592,11 +628,22 @@ class PipelineStatus:
     shards: int
     changed_raw_files: Tuple[str, ...]
     steps: Tuple[StepStatus, ...]
+    exports: Tuple[ExportStatus, ...] = ()
 
 
 def _plain(value):
     """A value as it comes back from a yaml or json file (tuples become lists)."""
     return json.loads(json.dumps(value))
+
+
+def _current_digest(name: str, work_folder: WorkFolder, digests: Dict[str, Optional[str]]) -> Optional[str]:
+    """The digest of a row list as it is now, or None when it is not there. ``digests`` caches the answers."""
+    if name not in digests:
+        try:
+            digests[name] = filtering.row_list_digest(rows_module.resolve_row_list(name, work_folder))
+        except (rows_module.RowListError, StoreError):
+            digests[name] = None
+    return digests[name]
 
 
 def filter_status(pipeline: PipelineConfig, step_name: str, filter_name: str, digests: Dict[str, Optional[str]]) -> FilterStatus:
@@ -615,14 +662,10 @@ def filter_status(pipeline: PipelineConfig, step_name: str, filter_name: str, di
     if list(recorded) != list(filter_config.input):
         reasons.append("its input in the pipeline yaml changed")
     for name, digest in recorded.items():
-        if name not in digests:
-            try:
-                digests[name] = filtering.row_list_digest(rows_module.resolve_row_list(name, work_folder))
-            except (rows_module.RowListError, StoreError):
-                digests[name] = None
-        if digests[name] is None:
+        current_digest = _current_digest(name, work_folder, digests)
+        if current_digest is None:
             reasons.append(f"its input '{name}' is no longer there")
-        elif digests[name] != digest:
+        elif current_digest != digest:
             reasons.append(f"its input '{name}' changed after it ran")
     if _plain(record.get("parameters")) != _plain(filtering.filter_parameters(filter_config)):
         reasons.append("its parameters in the pipeline yaml changed")
@@ -694,6 +737,50 @@ def step_status(pipeline: PipelineConfig, step: StepConfig, digests: Dict[str, O
     )
 
 
+def filters_not_up_to_date(pipeline: PipelineConfig, row_list: str) -> List[str]:
+    """The filters a row list is made from that are not up to date, each with its state, first input first.
+
+    Those are the row list's own filter, the filters of its inputs, of theirs, and so on. A filter
+    whose input was made again shows as out of date itself, so the whole chain is looked at.
+    """
+    digests: Dict[str, Optional[str]] = {}
+    problems: List[str] = []
+    seen = set()
+
+    def look_at(name: str) -> None:
+        if name == ALL_ROWS or name in seen:
+            return
+        seen.add(name)
+        step_name, _, filter_name = name.partition("/")
+        for input_name in pipeline.filter(step_name, filter_name).input:
+            look_at(input_name)
+        status = filter_status(pipeline, step_name, filter_name, digests)
+        if status.state != UP_TO_DATE:
+            problems.append(f"{name}: {status.state}" + (f" ({status.reason})" if status.reason else ""))
+
+    look_at(row_list)
+    return problems
+
+
+def export_statuses(pipeline: PipelineConfig, digests: Dict[str, Optional[str]]) -> Tuple[ExportStatus, ...]:
+    """Every export folder of the work folder: whether it finished and whether its row list changed since."""
+    work_folder = WorkFolder(pipeline.work_folder)
+    statuses = []
+    for folder, record in export.read_export_records(work_folder):
+        if record is None:
+            statuses.append(ExportStatus(folder, NOT_FINISHED))
+            continue
+        row_list = record["row_list"]
+        current_digest = _current_digest(row_list, work_folder, digests)
+        reason = ""
+        if current_digest is None:
+            reason = f"its row list '{row_list}' is no longer there"
+        elif current_digest != record["row_list_digest"]:
+            reason = f"its row list '{row_list}' changed after the export"
+        statuses.append(ExportStatus(folder, OUT_OF_DATE if reason else UP_TO_DATE, reason, row_list, record["rows"]))
+    return tuple(statuses)
+
+
 def pipeline_status(pipeline: PipelineConfig) -> PipelineStatus:
     """The status of every step and filter of an ingested pipeline."""
     work_folder = require_ingest(pipeline)
@@ -706,6 +793,7 @@ def pipeline_status(pipeline: PipelineConfig) -> PipelineStatus:
         shards=len(work_folder.shard_indices()),
         changed_raw_files=tuple(ingest.changed_raw_files(pipeline)),
         steps=tuple(step_status(pipeline, step, digests) for step in pipeline.steps),
+        exports=export_statuses(pipeline, digests),
     )
 
 
@@ -752,6 +840,15 @@ def format_status(status: PipelineStatus) -> str:
                 lines.append(
                     f"  filter {one_filter.name}: {one_filter.rows_kept:,} kept of {one_filter.rows_in:,}; {one_filter.state}{reason}"
                 )
+    if status.exports:
+        lines.append("")
+        lines.append("Exports")
+    for one_export in status.exports:
+        if one_export.state == NOT_FINISHED:
+            lines.append(f"  {one_export.folder}: not finished (no {EXPORT_RECORD_NAME}); export it again")
+        else:
+            reason = f" ({one_export.reason})" if one_export.reason else ""
+            lines.append(f"  {one_export.row_list}: {one_export.rows:,} rows in {one_export.folder}; {one_export.state}{reason}")
     return "\n".join(lines)
 
 
@@ -767,10 +864,10 @@ USAGE = """bash dataset_preprocessing/launch.sh <command> <pipeline yaml> [...]
   filter  <yaml> <step> <filter name>                    pass 2: the row list of a configured filter
   report  <yaml> [--rows <row list>[,...]]               statistics.json and what each step adds to its report page
   serve   <yaml> [--host <address>] [--port <number>]    the report pages, one per step, served here (not a job)
-  subset  <yaml> <subset yaml>                           training files from row lists
+  export  <yaml> <row list>                              training files: the rows of a row list as text, one row per line
   status  <yaml>                                         what is done, stale, failed and pending
 options of compute:
-  --rows <row list>[,...]   in place of the step's input: all, <step>/<filter name>, subsets/<name>;
+  --rows <row list>[,...]   in place of the step's input: all, <step>/<filter name>;
                             several, separated by commas, mean the rows that are in every one
   --gres gpu:<type>:1       in place of the step's slurm.gres, for this launch
   --rerun-stale             recompute shards made by another checkpoint or precision
@@ -796,8 +893,8 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--rerun-stale", action="store_true")
         if name == "filter":
             command.add_argument("filter_name")
-        if name == "subset":
-            command.add_argument("subset_yaml")
+        if name == "export":
+            command.add_argument("row_list")
     return parser
 
 
@@ -820,7 +917,7 @@ def main(arguments: Optional[Sequence[str]] = None, steps_dir: str = DEFAULT_STE
         elif options.command == "report":
             launch = launch_report(pipeline, flags, rows, steps_dir)
         else:
-            raise RunnerError("subset is not built yet (features/17_dataset_preprocessing/todo.md, group I).")
+            launch = launch_export(pipeline, options.row_list, flags, steps_dir)
     except PipelineError as error:
         say(f"{options.command}: {error}")
         return 1

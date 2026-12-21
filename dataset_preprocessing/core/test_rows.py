@@ -112,23 +112,21 @@ def test_names_resolve_to_row_lists():
     everything = keys_of((1, 1), (1, 2), (1, 3), (2, 1), (2, 2))
     rows.write_row_list(work_folder.filter_row_list("lengths", "basic"), keys_of((1, 1), (1, 3), (2, 2)))
     rows.write_row_list(work_folder.filter_row_list("language", "expected"), keys_of((1, 3), (2, 1), (2, 2)))
-    rows.write_row_list(work_folder.subset_row_list("pool"), keys_of((2, 2), (1, 1)))
+    rows.write_row_list(work_folder.filter_row_list("quality", "pool"), keys_of((2, 2), (1, 1)))
 
     assert rows.row_list_path("all", work_folder) is None
     assert rows.row_list_path("lengths/basic", work_folder).endswith("steps/lengths/filters/basic/kept.parquet")
-    assert rows.row_list_path("subsets/pool", work_folder).endswith("subsets/pool/kept.parquet")
 
     assert rows.resolve_row_list("all", work_folder).tolist() == everything.tolist()
     assert rows.resolve_row_list("lengths/basic", work_folder).tolist() == keys_of((1, 1), (1, 3), (2, 2)).tolist()
-    assert rows.resolve_row_list(["subsets/pool"], work_folder).tolist() == keys_of((1, 1), (2, 2)).tolist()
+    assert rows.resolve_row_list(["quality/pool"], work_folder).tolist() == keys_of((1, 1), (2, 2)).tolist()
     # several names: the rows that are in every one
     both = rows.resolve_row_list(["lengths/basic", "language/expected"], work_folder)
     assert both.tolist() == keys_of((1, 3), (2, 2)).tolist()
-    three = rows.resolve_row_list(["all", "lengths/basic", "language/expected", "subsets/pool"], work_folder)
+    three = rows.resolve_row_list(["all", "lengths/basic", "language/expected", "quality/pool"], work_folder)
     assert three.tolist() == keys_of((2, 2)).tolist()
 
     expect_error(RowListError, lambda: rows.resolve_row_list("lengths/absent", work_folder), "filter has not been run")
-    expect_error(RowListError, lambda: rows.resolve_row_list("subsets/absent", work_folder), "subset has not been built")
     expect_error(RowListError, lambda: rows.resolve_row_list("lengths", work_folder), "not a row-list name")
     expect_error(RowListError, lambda: rows.resolve_row_list("a/b/c", work_folder), "not a row-list name")
     expect_error(RowListError, lambda: rows.resolve_row_list([], work_folder), "No row list")

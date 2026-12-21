@@ -5,7 +5,7 @@ pipeline yaml and its line number in that file, counted from 1. The id is the sa
 and in the sample and the full pipeline.
 
 A row list is a set of row ids, stored as a Parquet file with the columns ``file_id`` and ``line``.
-Every filter and every subset is a row list; ``all`` is every ingested row.
+Every filter is a row list; ``all`` is every ingested row.
 
 In memory a row id is one 64-bit integer, the **row key** ``file_id * 2**32 + line``, so sets of rows
 are sorted integer arrays.
@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from dataset_preprocessing.core.atomic import atomic_write_parquet
-from dataset_preprocessing.core.config import ALL_ROWS, SUBSET_PREFIX, PipelineError
+from dataset_preprocessing.core.config import ALL_ROWS, PipelineError
 
 _LINE_BITS = 32
 _LINE_MASK = (1 << _LINE_BITS) - 1
@@ -110,24 +110,22 @@ def intersect(row_lists: Sequence[np.ndarray]) -> np.ndarray:
 
 
 def row_list_path(name: str, work_folder) -> Optional[str]:
-    """The file behind a row-list name (``<step>/<filter name>`` or ``subsets/<name>``), or None for ``all``.
+    """The file behind a row-list name (``<step>/<filter name>``), or None for ``all``.
 
     ``work_folder`` is a ``store.WorkFolder``.
     """
     if name == ALL_ROWS:
         return None
-    if name.startswith(SUBSET_PREFIX):
-        return work_folder.subset_row_list(name[len(SUBSET_PREFIX):])
     step_name, separator, filter_name = name.partition("/")
     if not separator or not step_name or not filter_name or "/" in filter_name:
-        raise RowListError(f"'{name}' is not a row-list name: use 'all', '<step>/<filter name>' or 'subsets/<name>'.")
+        raise RowListError(f"'{name}' is not a row-list name: use 'all' or '<step>/<filter name>'.")
     return work_folder.filter_row_list(step_name, filter_name)
 
 
 def resolve_row_list(names: Union[str, Sequence[str]], work_folder) -> np.ndarray:
     """The sorted row keys of one row-list name, or of several (the rows that are in every one).
 
-    Fails with the name when a filter has not been run or a subset has not been built yet.
+    Fails with the name when a filter has not been run yet.
     """
     names = [names] if isinstance(names, str) else list(names)
     if not names:
@@ -138,8 +136,7 @@ def resolve_row_list(names: Union[str, Sequence[str]], work_folder) -> np.ndarra
         if path is None:
             row_lists.append(work_folder.all_row_keys())
         elif not os.path.isfile(path):
-            kind = "subset has not been built" if name.startswith(SUBSET_PREFIX) else "filter has not been run"
-            raise RowListError(f"Row list '{name}': the {kind} (no {path}).")
+            raise RowListError(f"Row list '{name}': the filter has not been run (no {path}).")
         else:
             row_lists.append(read_row_list(path))
     return intersect(row_lists)

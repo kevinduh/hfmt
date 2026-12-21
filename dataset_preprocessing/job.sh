@@ -4,13 +4,13 @@
 #   bash dataset_preprocessing/job.sh <environment folder> <module> [arguments...]
 #
 # Started by launch.sh: as one task of an sbatch array (compute), as a single sbatch job (ingest,
-# filter, report, subset) or directly with LOCAL=1. It puts the environment's bin/ folder first on
+# filter, report, export) or directly with LOCAL=1. It puts the environment's bin/ folder first on
 # PATH, then runs
 #
 #   python -m dataset_preprocessing.core.<module> [arguments...]
 #
 #   worker <plan file>      the shards of this array task ($SLURM_ARRAY_TASK_ID, 0 when run by hand)
-#   ingest | filtering | report | subset <pipeline yaml> ...
+#   ingest | filtering | report | export <pipeline yaml> ...
 #
 # It runs in the folder it is started in, which must be the repo folder (launch.sh passes
 # sbatch --chdir). It does not read HFMT_ROOT, so a value left in a shell profile for another

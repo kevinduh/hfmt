@@ -7,7 +7,8 @@ README.md, "Looking at the reports"), and serves:
 
     /                 the steps of the pipeline, with a link to each step's page
     /step/<step>      the page of one step (``report_page.html``): its columns, controls to try
-                      filters, datasets to select, charts, the rows that are cut
+                      filters, datasets to select, charts, the rows that are cut; other steps can
+                      be chosen on it, which adds their columns and their filters
     /api/...          what the page asks: describe, evaluate, rows, bar, quantiles
                       (``core/report_engine.py`` answers them on all rows)
 
@@ -26,7 +27,7 @@ import os
 import sys
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -45,14 +46,15 @@ from dataset_preprocessing.core.step import load_step
 
 PAGE_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_page.html")
 TITLE_PLACEHOLDER = "__REPORT_TITLE__"
-PAGES_KEPT = 2  # the last states of this many pages stay in memory; the columns are kept once, for all pages
+PAGES_KEPT = 2  # the last states of this many pages (a step and the steps chosen on it) stay in memory; the columns are kept once, for all pages
 DEFAULT_HOST, DEFAULT_PORT = "127.0.0.1", 8000
 
 
 class State(BaseModel):
-    """What a page is looking at: a step, a row list, datasets, conditions."""
+    """What a page is looking at: a step, the other steps chosen on it, a row list, datasets, conditions."""
 
     step: str
+    also: List[str] = []
     rows: Optional[str] = None  # None: the row list the step's page opens on
     datasets: Optional[List[str]] = None  # None: all of them
     conditions: List[Dict[str, Any]] = []
@@ -82,17 +84,19 @@ class Pages:
     def __init__(self, pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> None:
         self.pipeline, self.steps_dir = pipeline, steps_dir
         self.store = ColumnStore(pipeline, steps_dir)
-        self._loaded: "OrderedDict[str, StepPage]" = OrderedDict()
+        self._loaded: "OrderedDict[Tuple[str, ...], StepPage]" = OrderedDict()
         self._lock = threading.Lock()
 
-    def of(self, step: str) -> StepPage:
+    def of(self, step: str, also: Sequence[str] = ()) -> StepPage:
+        """The page of a step with the other steps chosen on it."""
+        key = (step, *sorted(set(also) - {step}))
         with self._lock:  # one page is loaded at a time; a second request for it waits and finds it
-            if step not in self._loaded:
-                self._loaded[step] = StepPage(self.pipeline, step, self.steps_dir, store=self.store)
+            if key not in self._loaded:
+                self._loaded[key] = StepPage(self.pipeline, step, self.steps_dir, store=self.store, also=key[1:])
                 while len(self._loaded) > PAGES_KEPT:
                     self._loaded.popitem(last=False)
-            self._loaded.move_to_end(step)
-            return self._loaded[step]
+            self._loaded.move_to_end(key)
+            return self._loaded[key]
 
 
 def index_page(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> str:
@@ -124,7 +128,7 @@ def create_app(pipeline: PipelineConfig, steps_dir: str = DEFAULT_STEPS_DIR) -> 
 
     def answer(request: State, ask) -> Dict[str, Any]:
         try:
-            return ask(pages.of(request.step))
+            return ask(pages.of(request.step, request.also))
         except PipelineError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 

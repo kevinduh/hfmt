@@ -35,9 +35,11 @@ except ImportError as missing:  # an environment installed before the server was
     import pytest
 
     pytest.skip(message, allow_module_level=True)
+from dataset_preprocessing.core import filtering  # noqa: E402
 from dataset_preprocessing.core.config import DEFAULT_STEPS_DIR  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
+    made_up_pipeline_from_corpora,
     made_up_pipeline_from_pairs,
     made_up_scored_pipeline,
     real_step_entry,
@@ -264,6 +266,76 @@ def test_the_rows_table_pages_through_all_rows():
         # Choosing which rows and how many a page asks the server for the rows only: the counts were asked twice, on
         # opening and for "no conditions".
         assert one["requests"][-2:] == ["/api/rows", "/api/rows"] and one["requests"].count("/api/evaluate") == 2
+
+
+def test_steps_are_ticked_and_a_row_list_is_chosen_in_the_page():
+    # quality/good reads lengths/short (rows 1 2 5 7 9, scores 1 2 5 7 9) and keeps a score of at least 4: rows 5 7 9.
+    good = {"good": {"input": "lengths/short", "keep": [{"column": "score", "at_least": 4}]}}
+    pipeline = made_up_scored_pipeline(good)
+    filtering.run_filter(pipeline, "lengths", "short")
+    own = ["lengths.score", "lengths.source_characters", "lengths.longer_side", "lengths.source_is_empty"]
+    added = ["quality.score", "quality.source_characters", "quality.longer_side", "quality.source_is_empty"]
+    with RunningServer(pipeline) as server:
+        results = server.pages([
+            {"step": "lengths", "preset": "(none)", "conditions": [{"column": LENGTHS, "at_most": 8}], "tick": ["quality"], "untick": ["quality"]},
+            {"step": "lengths", "search": "?with=quality", "rows_list": "all"},
+        ])
+        if results is None:
+            return
+        alone, together = results
+        # The page of lengths alone, its slider moved to at most 8 characters (all rows but row 6, which has 9).
+        assert alone["steps"] == [["lengths", True, True], ["quality", False, False]]  # name, ticked, cannot be changed
+        assert alone["columns"] == own and alone["rows_lists"] == ["all"] and alone["address"] == "/step/lengths"
+        assert alone["summary"].startswith("<b>9</b> of 10 rows kept") and alone["positions"][1] == ["any", "8"]
+        # quality ticked: its columns and its filter's condition are added, the slider that was moved stays, and the page
+        # moves to the row list of the more restricted step. Of rows 1 2 5 7 9, the scores 5 7 9 are at least 4.
+        ticked = alone["after_tick"]
+        assert ticked["steps"] == [["lengths", True, True], ["quality", True, False]] and ticked["columns"] == own + added
+        assert ticked["positions"][1] == ["any", "8"] and ticked["positions"][4] == ["4", "any"]
+        assert ticked["rows_list"] == "lengths/short" and ticked["rows_lists"] == ["all", "lengths/short"]
+        assert ticked["summary"] == "<b>3</b> of 5 rows kept (60.00 %), <b>2</b> cut (40.00 %)."
+        assert ticked["yaml"] == "keep:\n  - {column: lengths.source_characters, at_most: 8}\n  - {column: quality.score, at_least: 4}"
+        assert ticked["address"] == "/step/lengths?with=quality" and ticked["about"].startswith("Pipeline made_up, steps lengths, quality. Rows: lengths/short (5 in")
+        # Unticked again: its columns and its condition go, the slider stays, the page is back on all rows.
+        unticked = alone["after_untick"]
+        assert unticked["steps"] == alone["steps"] and unticked["columns"] == own and unticked["positions"] == alone["positions"]
+        assert unticked["rows_list"] == "all" and unticked["address"] == "/step/lengths" and unticked["summary"] == alone["summary"]
+        assert unticked["yaml"] == "keep:\n  - {column: lengths.source_characters, at_most: 8}"
+        # An address that names a step opens with it ticked and both steps' filters set: at most 5 characters, a score of at least 4.
+        assert together["on_opening"]["steps"] == ticked["steps"] and together["on_opening"]["rows_list"] == "lengths/short"
+        assert together["positions"][1] == ["any", "5"] and together["positions"][4] == ["4", "any"] and together["summary"].startswith("<b>3</b> of 5 rows kept")
+        # Another row list from the rows box: the conditions stay, the counts are of its rows, the address names it.
+        on_all = together["after_rows_list"]
+        assert on_all["rows_list"] == "all" and on_all["positions"] == together["positions"] and on_all["address"] == "/step/lengths?with=quality&rows=all"
+        assert on_all["summary"] == "<b>3</b> of 10 rows kept (30.00 %), <b>7</b> cut (70.00 %)." and on_all["yaml"] == together["yaml"]
+    # A step without values has a tick box that cannot be set.
+    with RunningServer(made_up_scored_pipeline(rows_with_quality=[])) as server:
+        (page,) = server.pages([{"step": "lengths"}])
+        assert page["steps"] == [["lengths", True, True], ["quality", False, True]]
+
+
+def test_the_page_of_the_dataset_selection_opens_with_the_left_out_datasets_not_ticked():
+    # Seven made-up rows in three datasets (3, 2 and 2 rows); the filter leaves out file 2, the dataset "second".
+    corpora = {
+        "first": [("一つ目の文", "第一句"), ("二つ目の文", "第二句"), ("三つ目の文", "第三句")],
+        "second": [("四つ目の文", "第四句"), ("五つ目の文", "第五句")],
+        "third": [("六つ目の文", "第六句"), ("七つ目の文", "第七句")],
+    }
+    entry = real_step_entry("dataset_selection")
+    entry["filters"]["selected"]["exclude_file_ids"] = [2]
+    pipeline = made_up_pipeline_from_corpora(corpora, [entry])
+    compute_step(pipeline, "dataset_selection")
+    with RunningServer(pipeline) as server:
+        results = server.pages([{"step": "dataset_selection"}])
+        if results is None:
+            return
+        (page,) = results
+        labels = page["asked"]["conditions"][0]["in"]
+        assert page["columns"] == ["dataset_selection.dataset"] and sorted(labels) == ["first", "third"]
+        assert len(page["positions"][0]) == 3 and sum(page["positions"][0]) == 2  # two of the three values of the column are ticked
+        assert page["summary"] == "<b>5</b> of 7 rows kept (71.43 %), <b>2</b> cut (28.57 %)."
+        assert page["yaml"] == "keep:\n  - {column: dataset_selection.dataset, in: [%s]}" % ", ".join('"%s"' % label for label in labels)
+        assert listed(page["rows"]) == [(2, 1), (2, 2)]  # the rows that are cut are those of the dataset left out
 
 
 if __name__ == "__main__":

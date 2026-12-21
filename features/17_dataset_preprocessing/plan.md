@@ -44,14 +44,63 @@ This file says what will be built. The papers, quotations and measurements behin
 - **The quality steps record when a pair is longer than the model's input.**
 - **The quality models are checked against published human annotations** of WMT24 ja→zh
   translations before the larger models are launched. Nobody here has to read Japanese or Chinese.
-- **Text is never rewritten.** Subsets come out in the format of the raw parts: line-aligned
-  `<name>.jpn` and `<name>.zho`.
-- **Title corpora stay in.** The reports per corpus and per subset decide what happens to them.
+  (Not built: "As built" below.)
+- **Text is never rewritten.** Exports come out in the format of the raw parts: line-aligned
+  `<step>.<filter name>.jpn` and `.zho`.
+- **Title corpora stay in the ingest.** The reports per corpus decide what happens to them: they
+  are left out by `dataset_selection/selected`.
 - **Every run on the data is on the cluster**, CPU steps included. Without Slurm (`LOCAL=1`) the
   pipeline runs only for tests and for developing the CPU steps on a small sample in Claude's
   sandbox. No model step runs off the cluster.
 - **Slurm**: the `gpu` partition (4-day limit) for the model steps and the `cpu` partition (no time
   limit) for everything else. One user runs at most 4 GPUs at once, of type a100, l40s or v100.
+
+## As built (2026-12-21)
+
+Where the code differs from the decisions above and from the sections below. The sections keep
+their first text, for the reasons behind it; each difference is also noted where it stands.
+
+- **Datasets are left out by a step**, `dataset_selection` (a `dataset` column and the filter
+  setting `exclude_file_ids`), not by a `corpus` condition in every filter. The title corpora and
+  the software interface strings are left out by `dataset_selection/selected`.
+- **`deduplicate` counts copies among the selected datasets**, and its filter is `strict`: loose
+  text, the pair and each side on its own, and the loose held-out comparison.
+- **The filters are chained**: `dataset_selection/selected` → `deduplicate/strict` →
+  `length_statistics/strict` → `language_id/jpn_cmn` → the filters on the model scores, which are
+  entries of `xcomet_xxl` with conditions on the other steps' columns (`<step>.<column>`).
+- **`export` replaced the subset recipe** (section 8): the rows of one filter's row list as two
+  text files. No sorting, pool, sample or seed, and no report of its own.
+- **The check against published annotations (section 9) is not built**, and neither are its two
+  tools nor its pipeline yaml. Dropped on 2026-12-21: the developer chose the thresholds on the
+  report pages, with the six model scores side by side.
+- **The reports are pages served from all rows** (section 7), one per step, with other steps'
+  columns added by tick boxes.
+
+Measured on the full data (`status` on the work folder as pulled on 2026-12-21; counts only):
+
+| Filter | Rows in | Rows kept | Kept |
+|---|---|---|---|
+| `dataset_selection/selected` | 27,415,580 | 24,158,447 | 88.1 % |
+| `deduplicate/strict` | 24,158,447 | 17,058,332 | 70.6 % |
+| `length_statistics/strict` | 17,058,332 | 5,516,294 | 32.3 % |
+| `language_id/jpn_cmn` | 5,516,294 | 1,920,792 | 34.8 % |
+
+| Step | Rows per second per task | Rows with a value |
+|---|---|---|
+| `dataset_selection` | 389,337 | 27,415,580 |
+| `deduplicate` (one task) | 20,877 | 24,158,447 |
+| `length_statistics` | 25,477 | 27,415,580 |
+| `language_id` | 3,449 | 27,415,580 |
+| `cometkiwi22` | 1,808 | 1,920,792 |
+| `labse_similarity` | 1,166 | 1,920,792 |
+| `laser_similarity` | 2,725 | 1,920,792 |
+| `cometkiwi23_xl` | 412 | 1,920,792 |
+| `xcomet_xl` | 347 | 1,920,792 |
+| `xcomet_xxl` | 140 | 1,920,792 |
+
+The model steps have a value for the rows that `language_id/jpn_cmn` keeps; their speeds are of
+those runs, one GPU per task, with the precision (half) and the batch sizes of the pipeline yaml.
+The GPU memory each model used and the GPU type of each launch were not recorded.
 
 ## Starting point
 
@@ -163,7 +212,7 @@ settings. What the design takes from it:
 - **Junk rules are cheap and common** (non-letter share, numbers, brackets, repeated characters),
   but their thresholds come from Latin-script data, so they are columns without a default filter.
 - **LLM fine-tuning has been done on anything from 10K to 10M pairs**, and more mined data has hurt
-  ([ALMA24], [NTTSU25]), so subsets are built at several sizes (section 8, R18).
+  ([ALMA24], [NTTSU25]), so training sets are built at several sizes (section 8, R18).
 
 ## Design
 
@@ -171,7 +220,7 @@ settings. What the design takes from it:
 
 - **Row**: one sentence pair. **Row id**: `(file_id, line)`, the number of its raw corpus file and its
   line number in that file, counted from 1 (so `sed -n '<line>p'` on the raw file shows it).
-- **Row list**: a file of row ids. `all` is every ingested row; every filter and every subset is a row
+- **Row list**: a file of row ids. `all` is every ingested row; every filter is a row
   list. Row lists are what steps take as input and what filters give as output.
 - **Shard**: a fixed block of consecutive rows (default 250,000, so about 110 shards), stored as two
   line-aligned text files. Shards are how the work is stored and parallelised; they are not part of a
@@ -180,7 +229,7 @@ settings. What the design takes from it:
   is done once per row. **Pass 2, `filter`**, reads columns and writes a row list. A step never changes
   text.
 - **Work unit**: one (step, shard) of pass 1. It is the unit of tracking, resume and parallelism.
-- **Subset**: a row list written out as training files.
+- **Export**: a row list written out as training files (section 8).
 
 Why pass 1 only adds columns and pass 2 only writes row lists: steps stay independent of each other
 and of their order, a new step never invalidates an old one, every row keeps all its values for
@@ -196,8 +245,8 @@ Every step type implements the same three methods; the core supplies defaults fo
 | `filter(table, parameters)` | 2 | the step's columns (and any other step's) for a row list, plus parameters | which rows are kept | seconds to minutes; repeatable |
 | `report_sections(context)` | when the report job runs | the columns of every step for the report's rows | what the step adds to its report page (tables, charts as pictures, numbers for `statistics.json`) | seconds to minutes |
 
-- **Input is always a row list**: `all`, the output of any filter (`<step>/<filter name>`), a subset
-  (`subsets/<name>`), or several of these, meaning the rows that are in every one of them.
+- **Input is always a row list**: `all`, the output of any filter (`<step>/<filter name>`),
+  or several of these, meaning the rows that are in every one of them.
 - **Filter output is always a row list**: the ids of the rows that are kept.
 - **The default `filter`** applies conditions to columns, so most steps need no filter code:
   - fixed: `equals`, `in`, `at_least`, `at_most`;
@@ -251,6 +300,7 @@ order the work starts in, cheapest first; it may change with what the reports sh
 - **Each step starts small**: a CPU step on the sample (section 6), a GPU step on one pilot shard
   (`LIMIT_SHARDS=1`), then the full data.
 - **The larger models wait for the check against published human annotations** (section 9).
+  Not built: they were run on the rows of `language_id/jpn_cmn` after `cometkiwi22`.
 
 ### Pass 1 results are computed once
 
@@ -264,7 +314,7 @@ order the work starts in, cheapest first; it may change with what the reports sh
 - **A value becomes stale only when what produces it changes**: the step type, the checkpoint or the
   numeric precision. That is the step's fingerprint. Batch size, the input and Slurm settings are not
   part of it. A different checkpoint gets a new step name instead, so both columns exist.
-- **Filters, reports and subsets read columns at the time they run**, so rows scored later by another
+- **Filters and reports read columns at the time they run**, so rows scored later by another
   model show the new column without anything being rewritten.
 - Any other line-aligned file pair (a dev set, an existing training file) can be processed by ingesting
   it as its own pipeline: a yaml with another name and raw folder.
@@ -274,7 +324,7 @@ order the work starts in, cheapest first; it may change with what the reports sh
 ```
 dataset_preprocessing/                 # own top-level folder; nothing under egs/, hfmt/ or conf/ changes
 ├── README.md
-├── launch.sh                          # launch.sh <ingest|compute|filter|report|serve|subset|status> <pipeline yaml> [...]
+├── launch.sh                          # launch.sh <ingest|compute|filter|report|serve|export|status> <pipeline yaml> [...]
 ├── job.sh                             # one job: the step's env first on PATH, then a worker or a single job
 ├── install.sh                         # install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
 ├── local_setting.sh.example           # HFMT_PREPROCESS_{RAW,WORK,HELDOUT}_DIR: the only settings
@@ -293,7 +343,7 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── report_page.html               #   the page of a step (controls, charts, rows to read); it asks the server
 │   ├── runner.py                      # plans a launch (pending work units, sbatch options), status
 │   ├── worker.py                      # one array task: computes its share of the pending shards
-│   ├── ingest.py  subset.py
+│   ├── ingest.py  export.py
 │   ├── requirements.txt               # PyYAML, numpy, pyarrow, matplotlib
 │   ├── environment.yaml               # the shared CPU environment: the above plus GlotLID's fastText
 │   ├── env/                           #   that environment, installed (untracked)
@@ -311,13 +361,9 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 │   ├── laser_similarity/              # the same
 │   └── labse_similarity/              # the same
 ├── tools/
-│   ├── compare_sample_with_full.py    # a step's values for the sampled rows: sample against full pipeline
-│   ├── prepare_wmt24_annotations.py   # section 9: public WMT24 ja→zh annotations -> a raw folder + human scores
-│   └── quality_model_check.py         # each quality model's agreement with the human scores
+│   └── compare_sample_with_full.py    # a step's values for the sampled rows: sample against full pipeline
 └── conf/
     ├── wmt25_jpn-zho.yaml             # the pipeline: files, shard size, sample, steps, inputs, filters
-    ├── wmt24_jpn-zho_annotations.yaml # the small pipeline of section 9: the quality steps only
-    └── subsets/*.yaml                 # subset recipes
 ```
 
 - **A step declares its own yaml keys** in its `step.py`, as three constants: `STEP_SETTINGS` (keys
@@ -333,7 +379,7 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
 - **Four environments.** A step whose directory holds an `environment.yaml` runs in its own
   environment; a step without one runs in the shared CPU environment.
   - `cpu` (`core/environment.yaml`): the core packages plus GlotLID's fastText. Used by
-    `length_statistics`, `deduplicate`, `language_id`, and by `filter`, `report` and `subset`.
+    `length_statistics`, `deduplicate`, `language_id`, and by `filter`, `report` and `export`.
   - `comet_quality`, `laser_similarity`, `labse_similarity`: one each, with its own torch, so a
     dependency problem in one cannot block another.
   - `bash dataset_preprocessing/install.sh <name>` creates an environment in the `env/` folder next
@@ -351,9 +397,9 @@ dataset_preprocessing/                 # own top-level folder; nothing under egs
   is expanded by a small function; an unknown key or a missing variable fails before anything is
   submitted.
   - Top-level keys of a pipeline yaml: `name`, `raw_dir`, `work_dir`, `heldout_dir` (optional),
-    `source_language`, `target_language` (the extensions of the shard and subset files),
+    `source_language`, `target_language` (the extensions of the shard and export files),
     `shard_size`, `sample`, `report` (`sample_rows`, `length_bands`), `single_job_slurm` (the
-    resources of `ingest`, `filter`, `report` and `subset`), `files`, `ignore`, `steps`.
+    resources of `ingest`, `filter`, `report` and `export`), `files`, `ignore`, `steps`.
 
 ### 2. Work folder
 
@@ -375,7 +421,7 @@ logs/ingest-<launch>.log  report-<launch>.log
 steps/<step>/filters/<filter name>/kept.parquet # pass 2: the row list (file_id, line)
 steps/<step>/filters/<filter name>/filter.yaml  #   input, parameters, resolved thresholds, counts
 report/statistics.json  sections.json  figures/ # the report job: numbers, and what the steps add to their pages (section 7)
-subsets/<subset>/                               # training files, kept.parquet
+exports/<step>.<filter>/                        # training files of a row list, export.yaml
 ```
 
 - **Columns are Parquet**, written and read with `pyarrow` (typed columns, compressed, readable with
@@ -724,12 +770,12 @@ A condition may name another step's column as `<step>.<column>`.
 | `report <yaml> [--rows <row list>]` | section 7: writes `report/statistics.json` and what each step adds to its page (`sections.json`) |
 | `serve <yaml> [--host <address>] [--port <number>]` | section 7: the report pages, one per step, served on the machine it is run on until it is stopped; not a job |
 | `filter <yaml> <step> <filter name>` | pass 2: writes the row list of a configured filter |
-| `subset <yaml> <subset yaml>` | section 8 |
+| `export <yaml> <row list>` | section 8 |
 | `status <yaml>` | per step: shards done / stale / failed / pending, rows computed, rows per second, projected hours left; per filter: rows kept, up to date or not |
 
 - All are `bash dataset_preprocessing/launch.sh <command> ...`. `compute` submits one sbatch array per
   step: each task takes its share of the pending shards and works through them, writing a marker per
-  shard. `ingest`, `filter`, `report` and `subset` are single CPU jobs; `status` runs on the login node, and `serve` where the reports are looked at.
+  shard. `ingest`, `filter`, `report` and `export` are single CPU jobs; `status` runs on the login node, and `serve` where the reports are looked at.
 - **A launch is checked before anything is submitted** (`core/runner.py`, in the CPU environment):
   the step, filter and row lists exist, the pipeline is ingested, the step's environment is
   installed, no shard is stale. It then writes a **plan file**,
@@ -771,7 +817,6 @@ A condition may name another step's column as `<step>.<column>`.
   list is a binary search: 10 ms for a 250,000-row shard against a list of 24 million made-up keys
   (numpy's `isin` took 12 s for the same, 22 minutes over 110 shards). `status` on 2 million made-up
   rows with two steps takes 0.2 s. Not yet measured on the full data (group J).
-- `subset` refuses with a message until it is built (group I).
 - **One step is launched at a time**, in parallel over its shards. The tasks of one launch work on
   different shards, so they never write the same file.
 - **Whether a job uses a GPU is said once, by the step's `slurm.gres` in the yaml.** A task whose
@@ -786,7 +831,7 @@ A condition may name another step's column as `<step>.<column>`.
 
 ### 6. Where it runs
 
-- **The cluster runs everything on the data**: ingest, all steps, filters, reports and subsets. CPU
+- **The cluster runs everything on the data**: ingest, all steps, filters, reports and exports. CPU
   steps are sbatch arrays on the `cpu` partition; the GPU steps on `gpu`.
 - **A new step starts small.** `SAMPLE=1` gives a 0.1 % pipeline in its own work folder, which a
   CPU step finishes in seconds. A GPU step runs one pilot shard first (`LIMIT_SHARDS=1`): it shows
@@ -950,34 +995,42 @@ Its appearance has not been seen by Claude.
 - `core.store.load_table(pipeline, columns=[...], rows=...)` returns one table with the named columns
   from any steps, plus `file_id`, `line` and the corpus name, for use in a script or notebook.
 
-### 8. Subsets
+### 8. Export (was "Subsets")
 
-`bash dataset_preprocessing/launch.sh subset <pipeline yaml> <subset yaml>`: one CPU job, or `LOCAL=1`.
-A subset combines filters from several steps, then sorts and samples.
+**As built on 2026-12-21, in place of the subset recipe below.**
+`bash dataset_preprocessing/launch.sh export <pipeline yaml> <row list>`: one CPU job, or `LOCAL=1`.
+It writes the rows of one row list (`<step>/<filter name>`, or `all`) as training files into
+`exports/<step>.<filter name>/`: `<step>.<filter name>.jpn` and `.zho` (text unchanged, in the
+order of the ingest, the format of the raw parts) and `export.yaml` (the row list and its digest,
+the rows per corpus, the files' checksums; written last). It is used for training by listing the
+two files as `data.train` in a dataset yaml (absolute paths).
 
-```yaml
-name: cometkiwi22_top1M
-rows: [length_statistics/basic, deduplicate/exact_pair, language_id/jpn_cmn, cometkiwi22/upper_half]
-sort_by: cometkiwi22.score                     # one column
-pool: 3000000                                  # keep the best 3M after sorting (omit: all input rows)
-take: 1000000                                  # then draw 1M from the pool
-method: random                                 # top (the best `take`) | random (uniform from the pool)
-seed: 1
-```
+- **No recipe and no settings.** A training set is a filter's row list; a smaller or different one
+  is another filter. Sorting, a pool, taking N rows and a seed are not built.
+- **An export is not a row list of its own**: its filter is. `subsets/<name>` is no longer a
+  row-list name, and `--rows` takes `all` or `<step>/<filter name>`.
+- **No report of its own.** The report page of the filter's step opens on that row list;
+  `export.yaml` holds the rows per corpus.
+- **Refused while a filter in the row list's chain of inputs is not up to date**, since the files
+  would hold other rows than the pipeline yaml describes. `status` lists every export and says
+  whether its row list changed after it was written.
+- **A carriage return inside a row stops the export.** Training reads the files with
+  `datasets.load_dataset("text")`, which ends a line at a carriage return too (read in the source
+  of `datasets` 4.8 to 5.2, not run). The raw files hold none ("Starting point"), so this is a
+  safeguard, not a fix.
 
-Writes `subsets/<name>/<name>.jpn` and `<name>.zho` (text unchanged, in row order, the format of the
-raw parts), `kept.parquet` (the row list), a report as in section 7 and a copy of the recipe. A subset is
-a row list like any other: `compute <yaml> xcomet_xxl --rows subsets/<name>` scores it with any model.
-It is used for training by listing its two files as `data.train` in a dataset yaml (absolute paths).
-
-- **Subsets are built at several sizes** (10k, 100k and 1M from the same pool), because published
-  LLM fine-tuning uses anything from 10K to 10M pairs and more mined data has made results worse
-  (`evidence.md` 3.6). The first training comparison includes the base model without fine-tuning.
-- **The subset report compares lengths with the test set's** (WMT25 ja→zh paragraphs: median 37
-  characters, 90th percentile 223; `evidence.md` A4), because quality models score longer segments lower.
-- Worth comparing in the first subsets: the `loose` and one-sided de-duplication variants (R5).
+What the first design held, kept for the reasons behind it: subsets at several sizes (10k, 100k
+and 1M from the same pool), because published LLM fine-tuning uses anything from 10K to 10M pairs
+and more mined data has made results worse (`evidence.md` 3.6); the first training comparison
+includes the base model without fine-tuning; and lengths compared with the test set's (WMT25 ja→zh
+paragraphs: median 37 characters, 90th percentile 223; `evidence.md` A4), because quality models
+score longer segments lower.
 
 ### 9. Checking the quality models against published human annotations
+
+**Not built.** Dropped on 2026-12-21: no tool, pipeline yaml or test of this section exists. The
+thresholds on the model scores were chosen on the report pages instead. The design is kept below
+in case the check is wanted later.
 
 Published results do not show that the larger models rank ja→zh better than `cometkiwi22` (R6).
 This check measures it before GPU time goes into them. **Nobody here reads any text**: for the
@@ -1041,13 +1094,14 @@ before the next step is launched.
    report, filter.
 3. `deduplicate`: the earlier-copies columns, the held-out flags, its filter and its report table.
 4. `language_id` with GlotLID and the character columns.
-5. `subset`. The three CPU steps now run end to end on a sample.
+5. `subset`. The three CPU steps now run end to end on a sample. (Built last, on 2026-12-21, as
+   `export`: section 8.)
 6. On the cluster: the CPU environment is installed; each CPU step runs on the sample, then on all
    27.4M rows, one step at a time. Their reports give the duplicate rates, the language-id results
    and what happens to the title corpora, and their filter parameters are fixed from them.
 7. `comet_quality`, with the length statistics in its report and the truncation columns:
    environment, then a pilot shard of `cometkiwi22` on one GPU.
-8. The check against published annotations (section 9), before any full GPU run: prepare the WMT24
+8. (Not built.) The check against published annotations (section 9), before any full GPU run: prepare the WMT24
    pipeline and score it with all four COMET checkpoints. It is minutes of GPU time, and it is also
    the first load of the larger models (whether `XCOMET-XXL` fits on the card, R2).
 9. `cometkiwi22` on the rows kept by the CPU steps' filters.
@@ -1076,14 +1130,15 @@ Not in the first build. Each can be added without changing what is already compu
   counts were made among other rows. The condition in every filter is not built.
   The same day the yaml's `deduplicate` filter became `strict` in place of `exact_pair`: loose
   text, the pair and each side on its own, and the loose held-out comparison. This is the
-  one-sided `loose` variant that §4 kept as an option; its cost on the data is not measured yet.
+  one-sided `loose` variant that §4 kept as an option; it keeps 17,058,332 of the 24,158,447 selected rows (70.6 %).
 - On the report pages: relative conditions set by a control (the server could resolve them on
   all rows), more than one other step's columns on a page, and typing a threshold that is not a
   slider stop.
 - A cross-step report: the funnel of rows through a list of filters, rank agreement between score
   columns, and composition against the full data. Useful once two quality scores exist.
-- An `export` command writing every step's columns to one Parquet file; `load_table` covers it.
-- Subsets: a per-corpus cap, sorting by several columns (mean of their percentile ranks), and
+- A command writing every step's columns to one Parquet file (not the `export` of section 8);
+  `load_table` covers it.
+- Training sets: a random sample of a pool, a per-corpus cap, sorting by several columns (mean of their percentile ranks), and
   ranking within length bands if the quality reports show a length penalty (`evidence.md` 3.4).
 - `language_id`: the summed probability of the Chinese varieties and the expected-script share
   (I4, I7).
@@ -1091,12 +1146,12 @@ Not in the first build. Each can be added without changing what is already compu
 - Near-duplicate matching as its own step (`evidence.md` A5).
 - Paragraph-level pairs: joining consecutive lines of the corpora that are in document order. The
   test set is paragraphs, and row ids keep the line order that this would need.
-- Converting Traditional targets to Simplified when a subset is written, which five papers do
+- Converting Traditional targets to Simplified when an export is written, which five papers do
   (`evidence.md` A1). It would be the first exception to "text is never rewritten".
 
 **Candidates from the research survey** (`evidence.md` section 4). N1 to N4 are now in the design:
-`labse_similarity`, the junk-rule columns, the check against published annotations, and the truncation
-columns. The others:
+`labse_similarity`, the junk-rule columns, the check against published annotations (designed, not
+built), and the truncation columns. The others:
 
 - Later, if the reports call for them: MetricX-24-QE as a quality step (N5), a near-copy overlap
   column (N6), a source-difficulty score (N7), keeping only rows where the reference beats the base
@@ -1105,7 +1160,11 @@ columns. The others:
 
 ## Risks
 
-- **R1. Environments (verified from metadata, not yet installed; the three `environment.yaml`
+- **R1. Environments. Settled: the four environments are installed and every step has run on the
+  cluster. The installs of 2026-12-17 showed what metadata does not (an install that stopped half
+  way, a pyarrow that refuses numpy 1, a package importing a module it does not declare); the fixes
+  are in the `environment.yaml` files, and the checks to run before a launch are in the README
+  ("Install"). The first text (verified from metadata, not yet installed; the three `environment.yaml`
   files of the model steps were written on 2026-12-16 with torch 2.10.0, as the `hfmt` environment
   has it, and each step's README lists what to check after its first install).** COMET conflicts with the `hfmt`
   env. LASER's fairseq dependency is from 2022 and may not import on the Python the other tools want
@@ -1114,7 +1173,9 @@ columns. The others:
   is known against it, and it is not installed yet. Mitigation: one environment per GPU step, so a
   problem in one cannot block another; each step's phase begins with its install. LASER is an
   initial pass, not a requirement: if its environment cannot be made to work, the step is dropped.
-- **R2. GPU cost is unmeasured.** Wall-clock hours = rows ÷ (GPUs × rows per second per GPU) ÷ 3600.
+- **R2. GPU cost. Measured: "As built" has the rows per second of every step.** `xcomet_xxl`, the
+  slowest, scored the 1,920,792 rows of `language_id/jpn_cmn` at 140 rows per second per task, and
+  it loaded and ran in half precision; the memory it used was not recorded. The first text: wall-clock hours = rows ÷ (GPUs × rows per second per GPU) ÷ 3600.
   For 20M rows on 4 GPUs: 14 h at 100 rows/s per GPU, 4.6 h at 300, 1.4 h at 1000. I have no
   measurement for CometKiwi-22 or xCOMET on these cards, and the three GPU types will differ: the
   pilot shard measures it and `status` projects the rest before each full launch. A task that
@@ -1155,8 +1216,8 @@ columns. The others:
   - They keep wrong-language pairs and copies ([Peter23], [Zouhar24]); the CPU steps remove those first.
   - Mitigation: scores are used for relative cuts, and the quality steps' reports show the score
     by length band (section 4); section 9
-    checks each model on the ja→zh annotations before the larger models are paid for; a subset is judged
-    by a training run, not by its mean score.
+    checks each model on the ja→zh annotations before the larger models are paid for (not built); a
+    training set is judged by a training run, not by its mean score.
 - **R7. LASER is partly circular and cosine is the weak form.** Half the rows were selected by LASER
   margin scores in the first place, so LASER is one more column, not a condition for running any other step. In
   mining, plain cosine was far behind the margin score ([Margin19]), and LASER flagged only 14 to
@@ -1167,15 +1228,15 @@ columns. The others:
   and generic: learned quality metrics "tend to favor shorter translations" ([Length26]). The test
   set is paragraphs, and the current training pairs are already short against the dev segments
   (`analysis/2026-11-25_wmt25_ja-zh/summary.md`). Mitigation: the quality steps' reports show what
-  each cut does to length before a subset is built (section 4); composition in the subset's report;
-  `pool` + `random` exists for this reason, and a per-corpus cap can be added if a corpus takes over.
+  each cut does to length before a training set is exported (section 4), and `export.yaml` holds the
+  rows per corpus. A random sample of a pool and a per-corpus cap are not built ("Left for later").
 - **R9. A sample is not the full data.** A 0.1 % sample has almost no repeated pairs, so it tests that
   de-duplication runs, not how much it removes. The full run of the CPU steps gives the real rates (the counts
-  in section 4 were measured ahead of it).
+  in section 4 were measured ahead of it). Settled: the rates of the full run are in "As built".
 - **R10. Mixed coverage of score columns.** Because any model can be run on any rows, a score column
   can cover an irregular set of rows. Sorting, ranking or de-duplicating by a column only makes sense
-  over rows that all have it: filters and subsets that use a column stop on rows without a value unless
-  told to drop them, and every report prints the coverage.
+  over rows that all have it: filters that use a column stop on rows without a value unless
+  told to drop them (`missing: drop`), and every report prints the coverage.
 - **R11. Slurm details.** Tasks starting together race for GPUs (wait loop); a time limit mid-shard
   loses that shard's work; the a100s can all be busy, so a launch may wait in the queue or be moved
   to another type with `--gres`. Scores from different GPU types can differ in the last digits. One step is launched at a time. Launching the same step a
@@ -1205,7 +1266,7 @@ columns. The others:
   - the label is as good as the character tables, which are not chosen yet;
   - with `true`, a model trained on these rows may output Traditional characters, which
     character-based metrics count as errors. The size of that effect is untested here.
-  - Check on the cluster, counts only, for an existing run's `test0.pred.trg`: whether today's models
+  - (Dropped on 2026-12-21, not run.) Check on the cluster, counts only, for an existing run's `test0.pred.trg`: whether today's models
     already write Traditional. `grep -c -E '這|們|說|對|麼|沒' <file>` against
     `grep -c -E '这|们|说|对|么|没' <file>`.
 
@@ -1215,8 +1276,8 @@ columns. The others:
   strong model and sentence-level data no help in [CommandA25]; [UvA24] saw no clear gain from
   refining the fine-tuning set. Against that, [Marco25] fine-tuned on 10M cleaned pairs per
   direction and ranked near the top. None of these isolates the filtering on ja-zh. Mitigation:
-  subsets at several sizes, a no-fine-tuning control, and reading results per subset before
-  investing in the larger models.
+  training sets at several sizes (the `roughly_...` filters of `xcomet_xxl`), a no-fine-tuning
+  control, and reading the results per training set.
 
 ## Tests
 
@@ -1244,7 +1305,12 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
   `text`, `keep_per_group`, `rank_by`, a missing score, held-out matches on either side; `language_id` character counts,
   `target_script` on made-up Simplified, Traditional, mixed and shared-character lines, and
   `include_traditional` on and off;
-- subsets: intersection of row lists, sort, pool, and the same seed giving the same rows;
+- export: the files hold the text of the row list's rows in ingest order, the record and its
+  checksums, a rerun gives the same files, a carriage return stops it, it is refused while a filter
+  of its chain is out of date, `status` lists it, and `launch.sh export` with `LOCAL=1` and `DRYRUN=1`;
+- `dataset_selection`: the column, `exclude_file_ids` alone and with a condition, wrong file ids;
+  `deduplicate` on a selection: copies counted among the selected datasets, a changed selection
+  stops the launch;
 - end to end through `launch.sh` with `LOCAL=1` and the `fake_score` step: every stored value is
   compared with the value worked out from the row id alone; a run killed after some shards and
   rerun computes only the missing shards; the sample has its own work folder; no log holds text;
@@ -1258,8 +1324,9 @@ Without torch, standalone scripts that also run under pytest (sandbox or login n
   engine's, what it refuses, `launch.sh serve`); the page's script run with node against a
   running server, with stand-ins for the browser's elements; text is escaped; nothing is loaded
   from outside;
-- the check against published annotations: the prepare script on a made-up annotation file (weights,
-  markers removed, one line per translation), and pairwise accuracy against a hand-computed value.
+- (not built) the check against published annotations: the prepare script on a made-up annotation
+  file (weights, markers removed, one line per translation), and pairwise accuracy against a
+  hand-computed value.
 
 Each model step, on a cluster pilot shard:
 - the environment installs and the model loads;
@@ -1271,12 +1338,10 @@ Each model step, on a cluster pilot shard:
 
 ## Docs
 
-- `dataset_preprocessing/README.md`: setup on the cluster, the commands, the starting order of the steps, how to add a
-  step directory, how to write filters and subset recipes, how to train on a subset, and how to run
-  the check against published annotations.
-- A short `README.md` in each step directory: its columns, filter parameters and report.
-- `decisions.md`: one entry when the design is final (two-pass steps, row ids, the environments,
-  plain YAML).
+- `dataset_preprocessing/README.md`: install, the models, the commands in order, the steps, how to
+  write a filter, the export and how to train on it, the report pages, how to add a step.
+- A short `README.md` in each step directory: install, use, its columns, filters, report and limits.
+- `decisions.md`: one entry (2026-12-21) now that the design has held up on the full data.
 - `CLAUDE.md`: no change unless asked.
 
 ## Defaults
@@ -1286,4 +1351,4 @@ Chosen by Claude and confirmed by the developer (2026-12-09); any can be changed
 counted from 1; reports as one HTML file with embedded charts; `include_traditional: false`; OpenCC's
 character tables for the Chinese script; `HFMT_PREPROCESS_HELDOUT_DIR` for the dev and test files;
 the report's `length_bands`; the definitions of the junk-rule columns; the `input_truncated` column
-on `labse_similarity` as well as on `comet_quality`; pairwise accuracy as the measure in section 9.
+on `labse_similarity` as well as on `comet_quality`; pairwise accuracy as the measure in section 9 (not built).

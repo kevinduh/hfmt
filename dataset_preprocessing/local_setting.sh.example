@@ -4,7 +4,7 @@
 
 # The mtdata train-parts folder: one line-aligned file pair per corpus. Read only.
 export HFMT_PREPROCESS_RAW_DIR=/path/to/train-parts
-# Everything the pipeline writes (shards, columns, row lists, reports, subsets) goes under here.
+# Everything the pipeline writes (shards, columns, row lists, reports, exports) goes under here.
 # Reports contain sample rows: keep this folder out of version control.
 export HFMT_PREPROCESS_WORK_DIR=/path/to/preprocess_work
 # The folder that holds wmt24pp/ and wmt_devsets/ (the dev and test sets excluded by deduplicate).

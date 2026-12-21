@@ -5,6 +5,7 @@ standalone inside the CPU environment (it also runs under pytest):
     python dataset_preprocessing/steps/deduplicate/test_step.py
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -12,12 +13,13 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-from dataset_preprocessing.core import store  # noqa: E402
+from dataset_preprocessing.core import filtering, store  # noqa: E402
 from dataset_preprocessing.core.step import StepError, load_step  # noqa: E402
 from dataset_preprocessing.core.testing_support import (  # noqa: E402
     compute_step,
     expect_error,
     load_step_module,
+    made_up_pipeline_from_corpora,
     made_up_pipeline_from_pairs,
     real_step_entry,
     reload_with,
@@ -199,6 +201,83 @@ def test_pairs_that_two_datasets_share():
         {"dataset": "a", "other_dataset": "c", "different_exact_pairs": 1},  # 7
     ]
     assert step_module._shared_between_datasets(step_module.group_rows(np.array([1, 2, 3], dtype=np.uint64)), corpus.select(np.array([True, True, True, False, False, False]))) == []
+
+
+# Seven made-up rows in three datasets, for the step with a selection of datasets as its input:
+#
+#   row        1      2      3       4       5      6      7
+#   dataset    first  first  second  second  third  third  third
+#   pair       hello  test   hello   other   hello  test   other
+#
+# Earlier rows with the same pair, among all seven rows:        0 0 1 0 2 1 1
+# With second left out, among the rows 1 2 5 6 7:               0 0 . . 1 1 0
+# Row 7 is the one that shows it: its only earlier copy is row 4, a row of the dataset that is left out.
+HELLO, TEST, OTHER = ("こんにちは", "你好"), ("テスト", "测试"), ("別の文", "别的句子")
+THREE_DATASETS = {"first": [HELLO, TEST], "second": [HELLO, OTHER], "third": [HELLO, TEST, OTHER]}
+
+
+def selected_pipeline(exclude_file_ids):
+    """The seven rows with ``dataset_selection`` and ``deduplicate`` as the real yaml has them: the second reads the first one's filter."""
+    selection = real_step_entry("dataset_selection")
+    selection["filters"]["selected"]["exclude_file_ids"] = exclude_file_ids
+    entry = step_entry()
+    entry["input"] = "dataset_selection/selected"
+    pipeline = made_up_pipeline_from_corpora(THREE_DATASETS, [selection, entry], shard_size=3, heldout_dir=made_up_heldout_dir())
+    compute_step(pipeline, "dataset_selection")
+    filtering.run_filter(pipeline, "dataset_selection", "selected")
+    return pipeline
+
+
+def test_copies_are_counted_among_the_selected_datasets():
+    pipeline = selected_pipeline(exclude_file_ids=[2])
+    compute_step(pipeline, "deduplicate")
+    names = [f"deduplicate.{name}" for name in step_module.DeduplicateStep.columns]
+    table = store.load_table(pipeline, names)
+    copies = "deduplicate.pair_exact_earlier_copies"
+    # The rows of the dataset that is left out have no value; the others are counted among themselves.
+    assert table.present[copies].tolist() == [True, True, False, False, True, True, True]
+    assert table.columns[copies][table.present[copies]].tolist() == [0, 0, 1, 1, 0]
+    # Every column equals that of the same five rows ingested without the dataset.
+    without = made_up_pipeline_from_corpora(
+        {"first": THREE_DATASETS["first"], "third": THREE_DATASETS["third"]}, [step_entry()], shard_size=3, heldout_dir=made_up_heldout_dir()
+    )
+    compute_step(without, "deduplicate")
+    alone = store.load_table(without, names)
+    for name in names:
+        assert table.present[name].tolist() == table.present[copies].tolist(), name
+        assert table.columns[name][table.present[name]].tolist() == alone.columns[name].tolist(), name
+    # The step's folder says which rows the counts were made among.
+    step_dir = store.WorkFolder(pipeline.work_folder).step_dir("deduplicate")
+    with open(os.path.join(step_dir, step_module.COUNTED_ROWS_FILE), encoding="utf-8") as handle:
+        counted = json.load(handle)
+    assert counted["input"] == ["dataset_selection/selected"] and counted["rows"] == 5
+
+    # Another selection, its filter run again: the stored counts no longer hold, and the step says what to remove.
+    changed = reload_with(pipeline, lambda raw: raw["steps"][0]["filters"]["selected"].update(exclude_file_ids=[3]))
+    filtering.run_filter(changed, "dataset_selection", "selected")
+    check = load_step(changed.step("deduplicate"), changed).check_compute  # what a launch runs before it submits anything
+    message = expect_error(StepError, check, "stored counts were made among other rows", step_dir)
+    assert "4 rows" in message  # first and second: the rows of the input now
+    # The selection it was computed with still passes: nothing is left to compute.
+    filtering.run_filter(pipeline, "dataset_selection", "selected")
+    compute_step(pipeline, "deduplicate")
+
+
+def test_values_stored_without_a_note_of_their_rows_were_counted_among_all_rows():
+    # Values and no counted_rows.json: stored when copies were counted among every ingested row.
+    on_all_rows = made_up_pipeline_from_corpora(THREE_DATASETS, [step_entry()], shard_size=3, heldout_dir=made_up_heldout_dir())
+    compute_step(on_all_rows, "deduplicate")
+    os.remove(os.path.join(store.WorkFolder(on_all_rows.work_folder).step_dir("deduplicate"), step_module.COUNTED_ROWS_FILE))
+    assert load_step(on_all_rows.step("deduplicate"), on_all_rows).input_rows().size == 7  # the input is every row: they hold
+    # The same with an input that leaves a dataset out: they do not hold.
+    pipeline = selected_pipeline(exclude_file_ids=[2])
+    compute_step(pipeline, "deduplicate")
+    os.remove(os.path.join(store.WorkFolder(pipeline.work_folder).step_dir("deduplicate"), step_module.COUNTED_ROWS_FILE))
+    expect_error(StepError, lambda: load_step(pipeline.step("deduplicate"), pipeline).input_rows(), "stored counts were made among other rows")
+    # Nothing stored yet: any input passes, and only a job notes it.
+    fresh = selected_pipeline(exclude_file_ids=[2])
+    step = load_step(fresh.step("deduplicate"), fresh)
+    assert step.input_rows().size == 5 and not os.path.exists(os.path.join(store.WorkFolder(fresh.work_folder).step_dir("deduplicate"), step_module.COUNTED_ROWS_FILE))
 
 
 if __name__ == "__main__":

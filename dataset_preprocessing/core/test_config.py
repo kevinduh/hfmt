@@ -66,7 +66,7 @@ def test_valid_pipeline_is_read():
     assert basic.input == ("all",) and basic.missing == "stop" and basic.settings == {}
     assert [(c.column, c.operator, c.value) for c in basic.conditions] == [("characters", "at_least", 1)]
     upper_half = pipeline.filter("quality", "upper_half")
-    assert upper_half.input == ("lengths/basic", "subsets/pool") and upper_half.missing == "drop"
+    assert upper_half.input == ("lengths/basic", "all") and upper_half.missing == "drop"
     assert upper_half.settings == {"strict": True}
     assert upper_half.conditions[0].operator == "drop_bottom_fraction"
     expect_error(ConfigError, lambda: pipeline.step("absent"), "No step named 'absent'")
@@ -173,14 +173,15 @@ def test_duplicates_unknown_types_and_unknown_inputs_fail():
     expect_error(ConfigError, lambda: parse(with_step(0, type="absent_type")), "absent_type", "step.py")
     expect_error(ConfigError, lambda: parse(with_step(0, name="has.dot")), "has.dot", "not a usable name")
 
-    # an input must be 'all', 'subsets/<name>' or a configured '<step>/<filter>'
+    # an input must be 'all' or a configured '<step>/<filter>'
     expect_error(ConfigError, lambda: parse(with_step(1, input="lengths/absent")), "'lengths/absent' names no row list")
     expect_error(ConfigError, lambda: parse(with_step(1, input="lengths")), "'lengths' names no row list")
     expect_error(ConfigError, lambda: parse(with_step(1, input=[])), "input")
     raw = pipeline_dict()
     raw["steps"][1]["filters"]["upper_half"]["input"] = ["quality/absent"]
     expect_error(ConfigError, lambda: parse(raw), "filters.upper_half.input", "quality/absent")
-    assert parse(with_step(1, input=["all", "subsets/pool", "quality/upper_half"])).steps[1].input[1] == "subsets/pool"
+    expect_error(ConfigError, lambda: parse(with_step(1, input="subsets/pool")), "'subsets/pool' names no row list")
+    assert parse(with_step(1, input=["all", "quality/upper_half"])).steps[1].input == ("all", "quality/upper_half")
 
 
 def test_fingerprint_changes_only_with_what_produces_the_values():

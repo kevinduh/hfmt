@@ -11,6 +11,7 @@ Ten made-up rows with known values (``testing_support.MADE_UP_VALUES``), in inge
 Rows 1 to 6 are lines 1 to 6 of the corpus ``alpha`` (file 1), rows 7 to 10 lines 1 to 4 of ``beta``
 (file 2), in three shards. Both steps, ``lengths`` and ``quality``, hold these columns. ``lengths``
 has one filter in the pipeline yaml, ``short``: a source of at most 5 characters (rows 1, 2, 5, 7, 9).
+A page may hold several steps: the columns of each are then named ``<step>.<column>``.
 
 The engine counts on all rows, so every expected number here is worked out by hand from the table,
 and the rows it keeps are compared with those the pipeline's own filter keeps.
@@ -112,12 +113,12 @@ def test_configured_filters_become_conditions():
     page = StepPage(pipeline, "quality")
     described = page.describe()
     assert described["presets"] == [
-        {"name": "quality/upper", "conditions": [{"column": "quality.score", "at_least": 4.0}], "left_out": []},
-        {"name": "quality/wordy", "conditions": [
+        {"name": "quality/upper", "step": "quality", "conditions": [{"column": "quality.score", "at_least": 4.0}], "left_out": []},
+        {"name": "quality/wordy", "step": "quality", "conditions": [
             {"column": LENGTHS, "at_least": 3}, {"column": LENGTHS, "at_most": 6},
             {"column": "quality.source_is_empty", "equals": False}, {"column": "quality.longer_side", "in": ["source", "equal"]},
         ], "left_out": []},
-        {"name": "quality/odd", "conditions": [{"column": "quality.longer_side", "in": ["target"]}],
+        {"name": "quality/odd", "step": "quality", "conditions": [{"column": "quality.longer_side", "in": ["target"]}],
          "left_out": ["quality.score equals: the page has no control for it"]},
     ]
     # Every threshold of a filter is a stop of its slider: 3 and 6 are, though no row has 6 characters.
@@ -141,7 +142,7 @@ def test_configured_filters_become_conditions():
         scored={"input": "all", "keep": [{"column": "quality.score", "at_least": 4}, {"column": "source_characters", "at_most": 8}]}))
     described = StepPage(uses_quality, "lengths").describe()
     assert described["left_out_columns"] == ["quality.score"]
-    assert described["presets"][1] == {"name": "lengths/scored", "conditions": [{"column": LENGTHS, "at_most": 8}], "left_out": ["quality.score has no values yet"]}
+    assert described["presets"][1] == {"name": "lengths/scored", "step": "lengths", "conditions": [{"column": LENGTHS, "at_most": 8}], "left_out": ["quality.score has no values yet"]}
     expect_error(EngineError, lambda: StepPage(no_quality, "quality"), "has no values yet. Run its compute first.")
 
     # A step whose filter is its own code (as de-duplication's will be) cannot be shown as conditions.
@@ -152,7 +153,7 @@ def test_configured_filters_become_conditions():
     with open(os.path.join(steps_dir, "fake_score", "step.py"), "w", encoding="utf-8") as handle:
         handle.write(source)
     own = StepPage(made_up_scored_pipeline(), "lengths", steps_dir=steps_dir).describe()["presets"]
-    assert own == [{"name": "lengths/short", "conditions": [], "left_out": ["this step decides which rows to keep in its own way"]}]
+    assert own == [{"name": "lengths/short", "step": "lengths", "conditions": [], "left_out": ["this step decides which rows to keep in its own way"]}]
 
 
 def test_the_row_list_a_page_opens_on():
@@ -167,6 +168,62 @@ def test_the_row_list_a_page_opens_on():
     # of the rows 1 2 5 7 9, the scores 5, 7 and 9 are at least 4
     assert kept_lines(page, conditions=[AT_LEAST_4]) == [5, 7, 9] and kept_lines(page, rows="all", conditions=[AT_LEAST_4]) == [4, 5, 6, 7, 8, 9, 10]
     assert StepPage(pipeline, "lengths").default_rows() == "all"
+
+
+def test_the_row_lists_a_page_offers():
+    # A step has values for the rows of its input and for no others. quality was asked for the rows of lengths/short,
+    # so its page is not offered "all", though one of its filters reads all rows.
+    filters = {"good": {"input": "lengths/short", "keep": [{"column": "score", "at_least": 4}]},
+               "any": {"input": "all", "keep": [{"column": "score", "at_least": 1}]}}
+    pipeline = made_up_scored_pipeline(filters, quality_step={"input": "lengths/short"})
+    filtering.run_filter(pipeline, "lengths", "short")
+    assert StepPage(pipeline, "quality").row_lists() == ["lengths/short"] and StepPage(pipeline, "quality").default_rows() == "lengths/short"
+    # lengths was asked for all rows: "all", then the input of its filter (the same).
+    assert StepPage(pipeline, "lengths").row_lists() == ["all"]
+    # Both on one page: not every step was asked for all rows, so "all" is not offered.
+    assert StepPage(pipeline, "lengths", also=["quality"]).row_lists() == ["lengths/short"]
+    # With quality asked for all rows, its filters' inputs are offered after "all", once they exist.
+    on_all = made_up_scored_pipeline(filters)
+    assert StepPage(on_all, "quality").row_lists() == ["all"]  # lengths/short has not been run
+    filtering.run_filter(on_all, "lengths", "short")
+    assert StepPage(on_all, "quality").row_lists() == ["all", "lengths/short"]
+    assert StepPage(on_all, "quality").default_rows() == "all"  # its two filters read different row lists: the step's input
+
+
+def test_several_steps_on_one_page():
+    # quality/good reads what lengths/short keeps (rows 1 2 5 7 9, scores 1 2 5 7 9) and keeps a score of at least 4.
+    filters = {"good": {"input": "lengths/short", "keep": [{"column": "score", "at_least": 4}]}}
+    pipeline = made_up_scored_pipeline(filters)
+    filtering.run_filter(pipeline, "lengths", "short")
+    summary = filtering.run_filter(pipeline, "quality", "good")
+    page = StepPage(pipeline, "lengths", also=["quality"])
+    described = page.describe()
+    assert (described["step"], described["also"]) == ("lengths", ["quality"])
+    assert described["steps"] == [{"name": "lengths", "has_values": True}, {"name": "quality", "has_values": True}]
+    # The columns of the page's own step, then those of the other; and the filters of both, each with its step.
+    names = ["score", "source_characters", "longer_side", "source_is_empty"]
+    assert [column["name"] for column in described["columns"]] == [f"lengths.{name}" for name in names] + [f"quality.{name}" for name in names]
+    assert [(preset["name"], preset["step"]) for preset in described["presets"]] == [("lengths/short", "lengths"), ("quality/good", "quality")]
+    # It opens on the row list of the more restricted step: lengths opens on all rows (10), quality on lengths/short (5).
+    assert described["row_lists"] == ["all", "lengths/short"] and (described["rows"], described["rows_in"]) == ("lengths/short", 5)
+    # The conditions of both filters, on all rows, keep the rows the pipeline's two filters keep one after the other: 5 7 9.
+    conditions = [condition for preset in described["presets"] for condition in preset["conditions"]]
+    assert conditions == [{"column": LENGTHS, "at_most": 5}, {"column": "quality.score", "at_least": 4.0}]
+    assert np.array_equal(page.kept_keys(rows="all", conditions=conditions), rows.read_row_list(summary.row_list_path))
+    assert kept_lines(page, rows="all", conditions=conditions) == [5, 7, 9]
+    # They are written as one keep: list with the steps in the column names; as one filter of the pipeline it keeps the same rows.
+    answer = page.evaluate(rows="all", conditions=conditions)
+    assert answer["yaml"] == "keep:\n  - {column: lengths.source_characters, at_most: 5}\n  - {column: quality.score, at_least: 4}"
+    assert kept_by_the_pipeline(pipeline, answer["yaml"])[0] == [5, 7, 9]
+
+    # The page's own step named again among the others, or the others in another order: the same page.
+    assert StepPage(pipeline, "lengths", also=["lengths"]).describe()["also"] == []
+    assert [step.name for step in StepPage(pipeline, "quality", also=["lengths"]).shown] == ["quality", "lengths"]
+    # A step without values cannot be added, and the page of the other step says it has none; nor can a step the pipeline does not have.
+    no_quality = made_up_scored_pipeline(rows_with_quality=[])
+    expect_error(EngineError, lambda: StepPage(no_quality, "lengths", also=["quality"]), "Step 'quality'", "has no values yet")
+    assert StepPage(no_quality, "lengths").describe()["steps"] == [{"name": "lengths", "has_values": True}, {"name": "quality", "has_values": False}]
+    expect_error(EngineError, lambda: StepPage(pipeline, "lengths", also=["absent"]), "has no step 'absent'")
 
 
 # ----------------------------------------------------------------------------------------------

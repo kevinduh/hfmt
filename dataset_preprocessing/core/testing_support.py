@@ -71,7 +71,7 @@ def pipeline_dict(work_dir: str = "/made/up/work", raw_dir: str = "/made/up/raw"
                 "array_tasks": 4,
                 "filters": {
                     "upper_half": {
-                        "input": ["lengths/basic", "subsets/pool"],
+                        "input": ["lengths/basic", "all"],
                         "keep": [{"column": "score", "drop_bottom_fraction": 0.5}],
                         "missing": "drop",
                         "strict": True,
@@ -248,18 +248,20 @@ def load_step_module(step_type: str):
     return module
 
 
-def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, heldout_dir: Any = None):
-    """Ingest made-up sentence pairs (one corpus, file id 1) into a new pipeline with the given step entries.
+def made_up_pipeline_from_corpora(corpora: Mapping[str, Any], steps: Any, shard_size: int = 4, heldout_dir: Any = None):
+    """Ingest made-up sentence pairs in several corpora into a new pipeline with the given step entries.
 
-    ``pairs`` is a list of ``(source, target)``; row ``n`` of the list is line ``n + 1`` of the raw
-    files. Returns the pipeline config, loaded from a yaml file as a launch would load it.
+    ``corpora`` gives, per corpus name, a list of ``(source, target)``; the corpora get the file ids
+    1, 2, ... in the order given, and row ``n`` of a list is line ``n + 1`` of its raw files.
+    Returns the pipeline config, loaded from a yaml file as a launch would load it.
     """
     from dataset_preprocessing.core import config, ingest
 
     raw_dir = tempfile.mkdtemp(prefix="raw_")
-    for extension, side in (("jpn", 0), ("zho", 1)):
-        with open(os.path.join(raw_dir, f"made_up.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("".join(pair[side] + "\n" for pair in pairs))
+    for corpus, pairs in corpora.items():
+        for extension, side in (("jpn", 0), ("zho", 1)):
+            with open(os.path.join(raw_dir, f"{corpus}.{extension}"), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("".join(pair[side] + "\n" for pair in pairs))
     raw = {
         "name": "made_up",
         "raw_dir": raw_dir,
@@ -269,7 +271,10 @@ def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, hel
         "shard_size": shard_size,
         "report": {"length_bands": [10, 20]},
         "single_job_slurm": {"partition": "cpu", "time": "1:00:00", "mem_gb": 4, "cpus": 1},
-        "files": [{"file_id": 1, "corpus": "made_up", "source": "made_up.jpn", "target": "made_up.zho"}],
+        "files": [
+            {"file_id": file_id, "corpus": corpus, "source": f"{corpus}.jpn", "target": f"{corpus}.zho"}
+            for file_id, corpus in enumerate(corpora, start=1)
+        ],
         "steps": list(steps),
     }
     if heldout_dir is not None:
@@ -277,6 +282,11 @@ def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, hel
     pipeline = config.load_pipeline(write_pipeline_yaml(raw), sample=False)
     ingest.ingest(pipeline)
     return pipeline
+
+
+def made_up_pipeline_from_pairs(pairs: Any, steps: Any, shard_size: int = 4, heldout_dir: Any = None):
+    """Ingest made-up sentence pairs as one corpus (``made_up``, file id 1); see ``made_up_pipeline_from_corpora``."""
+    return made_up_pipeline_from_corpora({"made_up": pairs}, steps, shard_size, heldout_dir)
 
 
 def compute_step(pipeline, step_name: str, rows: Any = None) -> None:

@@ -15,7 +15,7 @@ sample: {fraction: 0.001, minimum_rows_per_corpus: 200, seed: 1, shard_size: 500
 report:
   length_bands: [10, 20, 40, 80, 160, 320]    # characters; band edges of the quality steps' reports
 
-# Resources of ingest, filter, report and subset (one job each).
+# Resources of ingest, filter, report and export (one job each).
 single_job_slurm: {partition: cpu, time: "4:00:00", mem_gb: 32, cpus: 4}
 
 # One line-aligned file pair per corpus. A row id is (file_id, line), so a file_id is never changed
@@ -168,12 +168,6 @@ steps:
     input: all
     slurm: {partition: gpu, gres: "gpu:a100:1", time: "6:00:00", mem_gb: 32, cpus: 4}
     array_tasks: 4
-    filters:
-      # The plan's example of a relative cut, to be replaced once the report is read.
-      upper_half:
-        input: language_id/jpn_cmn
-        keep:
-          - {column: score, drop_bottom_fraction: 0.5}
 
   # LaBSE cosine similarity (0.5B parameters): the encoder the Japanese-Chinese papers filter with.
   # No filter yet: papers cut at 0.5 to 0.7, and one keeps 0.4 to 0.9.
@@ -213,4 +207,27 @@ steps:
     batch_size: 16
     input: all
     slurm: {partition: gpu, gres: "gpu:a100:1", time: "72:00:00", mem_gb: 64, cpus: 4}
-    array_tasks: 4
+    array_tasks: 4    
+    filters:
+      roughly_one_million:
+        input: language_id/jpn_cmn
+        keep:
+          - {column: score, at_least: 0.5625}
+      roughly_one_hundred_thousand:
+        input: language_id/jpn_cmn
+        keep:
+          - {column: score, at_least: 0.9}
+          - {column: cometkiwi22.score, at_least: 0.8578}
+          - {column: labse_similarity.cosine, at_least: 0.8245}
+          - {column: laser_similarity.cosine, at_least: 0.772}
+          - {column: cometkiwi23_xl.score, at_least: 0.7045}
+          - {column: xcomet_xl.score, at_least: 0.9095}
+      roughly_ten_thousand:
+        input: language_id/jpn_cmn
+        keep:
+          - {column: score, at_least: 0.9775}
+          - {column: cometkiwi22.score, at_least: 0.8788}
+          - {column: labse_similarity.cosine, at_least: 0.8995}
+          - {column: laser_similarity.cosine, at_least: 0.832}
+          - {column: cometkiwi23_xl.score, at_least: 0.7045}
+          - {column: xcomet_xl.score, at_least: 0.977}

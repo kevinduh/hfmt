@@ -40,7 +40,6 @@ TESTING_STEPS_DIR = os.path.join(PACKAGE_DIR, "core", "testing_steps")  # the ma
 REQUIRED = "<required>"  # the value of a step setting that has no default
 
 ALL_ROWS = "all"  # the row list that holds every ingested row
-SUBSET_PREFIX = "subsets/"
 
 PIPELINE_YAML_NAME = "pipeline.yaml"  # in the work folder: the resolved config as launched
 GIT_REVISION_NAME = "git_rev"  # in the work folder: the commit of the code that was launched
@@ -540,21 +539,14 @@ def _step(raw: Any, where: str, steps_dir: str) -> StepConfig:
 
 
 def check_row_list_name(name: str, steps: Tuple[StepConfig, ...], where: str) -> None:
-    """Fail unless ``name`` is ``all``, ``subsets/<name>`` or the ``<step>/<filter>`` of a configured filter.
-
-    Whether a subset has been built is checked when the row list is read (``rows.resolve_row_list``):
-    subsets are recipes outside the pipeline yaml.
-    """
+    """Fail unless ``name`` is ``all`` or the ``<step>/<filter>`` of a configured filter."""
     if name == ALL_ROWS:
-        return
-    if name.startswith(SUBSET_PREFIX):
-        _name(name[len(SUBSET_PREFIX):], where)
         return
     step_name, separator, filter_name = name.partition("/")
     known = {f"{step.name}/{filter_name}" for step in steps for filter_name in step.filters}
     if not separator or name not in known:
         raise ConfigError(
-            f"{where}: '{name}' names no row list. Use 'all', 'subsets/<name>' or one of: "
+            f"{where}: '{name}' names no row list. Use 'all' or one of: "
             f"{', '.join(sorted(known)) or 'no filters are configured'}."
         )
 

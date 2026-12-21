@@ -59,8 +59,11 @@ def test_layout_matches_the_plan():
     assert work_folder.report_dir == root + "report"
     assert work_folder.filter_row_list("quality", "upper_half") == root + "steps/quality/filters/upper_half/kept.parquet"
     assert work_folder.filter_yaml("quality", "upper_half") == root + "steps/quality/filters/upper_half/filter.yaml"
-    assert work_folder.subset_dir("top") == root + "subsets/top"
-    assert work_folder.subset_row_list("top") == root + "subsets/top/kept.parquet"
+    assert work_folder.exports_dir == root + "exports"
+    assert work_folder.export_dir("quality/upper_half") == root + "exports/quality.upper_half"
+    assert work_folder.export_text("quality/upper_half", "jpn") == root + "exports/quality.upper_half/quality.upper_half.jpn"
+    assert work_folder.export_record("quality/upper_half") == root + "exports/quality.upper_half/export.yaml"
+    assert work_folder.export_text("all", "zho") == root + "exports/all/all.zho"
 
 
 def test_shards_and_files_table():
@@ -311,16 +314,16 @@ def test_load_table_across_two_steps():
 
     # a row list by name, by several names, and as row keys
     rows.write_row_list(work_folder.filter_row_list("lengths", "basic"), keys_of((1, 2), (1, 5), (2, 3)))
-    rows.write_row_list(work_folder.subset_row_list("pool"), keys_of((2, 3), (1, 2), (1, 1)))
+    rows.write_row_list(work_folder.filter_row_list("quality", "pool"), keys_of((2, 3), (1, 2), (1, 1)))
     by_name = store.load_table(work_folder, ["lengths.characters", "quality.score"], rows="lengths/basic")
     assert by_name.line.tolist() == [2, 5, 3] and by_name.file_id.tolist() == [1, 1, 2]
     assert by_name.columns["lengths.characters"].tolist() == [12, 15, 23]
     assert by_name.present["quality.score"].tolist() == [True, False, False]
-    both = store.load_table(work_folder, ["lengths.characters"], rows=["lengths/basic", "subsets/pool"])
+    both = store.load_table(work_folder, ["lengths.characters"], rows=["lengths/basic", "quality/pool"])
     assert both.columns["lengths.characters"].tolist() == [12, 23]
     by_keys = store.load_table(work_folder, ["lengths.characters"], rows=keys_of((2, 2), (1, 1)))
     assert by_keys.columns["lengths.characters"].tolist() == [11, 22]  # ingest order, not the order given
-    no_columns = store.load_table(work_folder, [], rows="subsets/pool")
+    no_columns = store.load_table(work_folder, [], rows="quality/pool")
     assert len(no_columns) == 3 and no_columns.corpus.tolist() == ["first_corpus", "first_corpus", "second_corpus"]
 
     # a column that no row has yet, and bad names

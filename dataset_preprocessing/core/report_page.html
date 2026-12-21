@@ -40,7 +40,7 @@ th { background: #f0f0f0; } td.text, th.text { text-align: left; }
 #chart rect.bar { cursor: crosshair; } #chart rect.bar:hover { stroke: #000; stroke-width: 1.5; }
 #chart rect.part { pointer-events: none; }
 #error { color: #b00020; padding: 0 1em; font-size: 0.9em; } #error:empty { display: none; }
-header a { margin-right: 0.8em; } header b.here { margin-right: 0.8em; }
+#steps { display: flex; flex-wrap: wrap; gap: 0.2em 0.9em; } #steps input { margin: 0 0.3em 0 0; vertical-align: -0.1em; }
 .key { white-space: nowrap; } .swatch { display: inline-block; width: 0.9em; height: 0.9em; margin-right: 0.3em; vertical-align: -0.1em; }
 #tip { position: fixed; z-index: 10; display: none; max-width: 46em; background: #fff; border: 1px solid #888; border-radius: 4px;
        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); padding: 0.5em 0.7em; font-size: 0.85em; pointer-events: none; }
@@ -65,7 +65,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
 <h1>__REPORT_TITLE__</h1>
 <p id="about"></p>
 <div class="bar-line">
-<span id="steps"></span>
+<b>Steps</b><span id="steps"></span>
 <label>rows <select id="rows-list"></select></label>
 <span id="left-out" class="note"></span>
 </div>
@@ -126,11 +126,14 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   const stepName = decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop() || "");
   const query = new URLSearchParams(window.location.search);
 
-  let info = null;               // what the server says the page holds (columns, datasets, filters)
+  let info = null;               // what the server says the page holds (steps, columns, datasets, filters)
+  let chosenRows = null;         // the row list chosen in the rows box or the address; null: the one the server opens the page on
+  let loads = 0;                 // how often the server was asked what the page holds
+  const unticked = {};           // the datasets that were unticked, by name: they stay so when the page is built again
   let conditions = [];           // per column: {atLeast, atMost} as threshold values (null: none), {equals}, or {isIn: [label positions]}
   const wide = {};               // the two wide sliders under the chart, for the number in view
   let selected = [];             // per dataset: 1 when it is selected
-  const controls = [], datasets = [];
+  const controls = [], datasets = [], stepTicks = [];
   let focus = 0, bars = [], latest = null;   // the column of the large chart, its bars, the server's last answer
   let sequence = 0, timer = null, running = null, hovering = null, hovered = -1;
   // The rows table: sorted by the column of the chart until a heading is clicked (then by that column, or
@@ -173,21 +176,18 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     if (column.kind === "flag") return condition.equals === true || condition.equals === false;
     return condition.isIn.length > 0;
   }
-  function emptyConditions() {
-    return info.columns.map(function (column) {
-      return column.kind === "number" ? {atLeast: null, atMost: null} : column.kind === "flag" ? {equals: null} : {isIn: []};
-    });
+  function emptyCondition(column) {
+    return column.kind === "number" ? {atLeast: null, atMost: null} : column.kind === "flag" ? {equals: null} : {isIn: []};
   }
-  // The conditions of filters configured in the pipeline yaml. Several filters together: a row must
+  // Add the conditions of filters configured in the pipeline yaml to those that are set. A row must
   // pass all of them, so the tighter threshold wins.
-  function conditionsOfPresets(names) {
-    const made = emptyConditions();
+  function addFilters(names) {
     for (const preset of info.presets) {
       if (names.indexOf(preset.name) < 0) continue;
       for (const one of preset.conditions) {
         const k = info.columns.findIndex(function (column) { return column.name === one.column; });
         if (k < 0) continue;
-        const column = info.columns[k], condition = made[k];
+        const column = info.columns[k], condition = conditions[k];
         if (column.kind === "number") {
           if ("at_least" in one) condition.atLeast = condition.atLeast === null ? one.at_least : Math.max(condition.atLeast, one.at_least);
           if ("at_most" in one) condition.atMost = condition.atMost === null ? one.at_most : Math.min(condition.atMost, one.at_most);
@@ -199,9 +199,8 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
         }
       }
     }
-    return made;
   }
-  // What the server is asked: the row list, the selected datasets, and the conditions with their threshold values.
+  // What the server is asked: the steps, the row list, the selected datasets, and the conditions with their threshold values.
   function stateOf() {
     const list = [];
     info.columns.forEach(function (column, k) {
@@ -216,7 +215,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       list.push(one);
     });
     const every = info.corpora.every(function (corpus, index) { return selected[index] === 1 || corpus.rows === 0; });
-    return {step: stepName, rows: info.rows,
+    return {step: stepName, also: info.also, rows: info.rows,
             datasets: every ? null : info.corpora.filter(function (corpus, index) { return selected[index]; }).map(function (corpus) { return corpus.name; }),
             conditions: list};
   }
@@ -228,12 +227,13 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(function () { timer = null; run(); }, DELAY);
   }
-  function run() {
-    const mine = refresh();
+  // What the page is waiting for (so that a test can wait for it too).
+  function track(mine) {
     running = mine;
     mine.then(function () { if (running === mine) running = null; });
     return mine;
   }
+  function run() { return track(refresh()); }
   async function refresh() {
     const mine = ++sequence, state = stateOf();
     try {
@@ -269,58 +269,113 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   }
   // Another page, sort or kind of rows: only the table is asked for again.
   function refreshRows() {
-    const mine = askRows(stateOf()).then(function (answer) { if (answer) drawRows(answer); }).catch(fail);
-    running = mine;
-    mine.then(function () { if (running === mine) running = null; });
-    return mine;
+    return track(askRows(stateOf()).then(function (answer) { if (answer) drawRows(answer); }).catch(fail));
   }
   function changed() { page = 0; showControls(); if (latest) drawCharts(); schedule(); }
-  function reload(rows) {
+
+  // ---- the steps and the rows of the page -----------------------------------------------------
+  // The page is built again when a step is ticked or a row list is chosen. The columns that stay keep their
+  // conditions, and the columns of a step that was added get those of its filters. After a change of the
+  // steps the chosen row list stays while it is still offered; else the page opens on the one the server
+  // names (that of the most restricted step).
+  function tickedSteps() {
+    return stepTicks.filter(function (entry) { return entry.tick.checked && entry.name !== stepName; }).map(function (entry) { return entry.name; });
+  }
+  function address() {
     const parameters = new URLSearchParams();
-    if (rows) parameters.set("rows", rows);
+    if (info.also.length) parameters.set("with", info.also.join(","));
+    if (chosenRows !== null) parameters.set("rows", chosenRows);
     const text = parameters.toString();
-    window.location.assign("/step/" + encodeURIComponent(stepName) + (text ? "?" + text : ""));
+    return "/step/" + encodeURIComponent(stepName) + (text ? "?" + text : "");
+  }
+  function load(also, rows, stepsChanged) { return track(describe(also, rows, stepsChanged)); }
+  async function describe(also, rows, stepsChanged) {
+    const mine = ++loads;
+    get("summary").textContent = "Reading the columns of " + [stepName].concat(also).join(", ") + " ...";
+    try {
+      let answer = await ask("describe", {step: stepName, also: also, rows: rows});
+      if (stepsChanged && rows !== null && answer.row_lists.indexOf(rows) < 0) {
+        rows = null;
+        answer = await ask("describe", {step: stepName, also: also, rows: null});
+      }
+      if (mine !== loads) return;
+      const set = {}, stepsBefore = info ? [info.step].concat(info.also) : [];
+      if (info) info.columns.forEach(function (column, k) { set[column.name] = conditions[k]; });
+      const inView = info && info.columns.length ? info.columns[focus].name : null;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      info = answer; chosenRows = rows; latest = null; bars = [];
+      build(stepsChanged);
+      conditions = info.columns.map(function (column) { return set[column.name] || emptyCondition(column); });
+      addFilters(info.presets.filter(function (one) { return stepsBefore.indexOf(one.step) < 0; }).map(function (one) { return one.name; }));
+      focus = Math.max(0, info.columns.findIndex(function (column) { return column.name === inView; }));
+      sortBy = null; sortDescending = false; page = 0;
+      showConditions();
+      showControls();
+      if (window.history && window.history.replaceState) window.history.replaceState(null, "", address());
+      await refresh();
+    } catch (error) {
+      if (mine !== loads) return;
+      fail(error);
+      if (!info) { get("summary").textContent = ""; return; }
+      // the page stays as it was: the tick boxes and the rows box say so again
+      stepTicks.forEach(function (entry) { entry.tick.checked = entry.name === info.step || info.also.indexOf(entry.name) >= 0; });
+      get("rows-list").value = info.rows;
+      if (latest) drawCounts(); else get("summary").textContent = "";
+    }
   }
 
   // ---- building the page from what the server says it holds -----------------------------------
-  function build() {
+  function build(stepsChanged) {
     const datasetsWord = info.corpora.length === 1 ? " dataset" : " datasets";
-    get("about").textContent = "Pipeline " + info.pipeline + ", step " + info.step + ". Rows: " + info.rows + " (" + number(info.rows_in) + " in " +
+    const shownSteps = [info.step].concat(info.also);
+    get("about").textContent = "Pipeline " + info.pipeline + (shownSteps.length === 1 ? ", step " : ", steps ") + shownSteps.join(", ") +
+      ". Rows: " + info.rows + " (" + number(info.rows_in) + " in " +
       number(info.corpora.filter(function (corpus) { return corpus.rows > 0; }).length) + datasetsWord +
       "). Every number here is counted on all of these rows. The page shows rows of the data: keep it off shared screens and services." +
       (info.text ? "" : " The text of the shards is not on this machine, so rows are listed without it.");
-    info.steps.forEach(function (name) {
-      if (name === info.step) { get("steps").appendChild(element("b", "here", name)); return; }
-      const link = element("a", "", name);
-      link.href = "/step/" + encodeURIComponent(name);
-      get("steps").appendChild(link);
+    // Every step of the pipeline with a tick box: a ticked step's columns and filters are on the page. The page's
+    // own step is always ticked; a step without values cannot be. A name leads to that step's own page.
+    get("steps").replaceChildren();
+    stepTicks.length = 0;
+    info.steps.forEach(function (one) {
+      const own = one.name === info.step;
+      const chip = element("span", "chip" + (one.has_values ? "" : " empty"));
+      const tick = element("input"); tick.type = "checkbox"; tick.checked = shownSteps.indexOf(one.name) >= 0; tick.disabled = own || !one.has_values;
+      tick.addEventListener("change", function () { load(tickedSteps(), chosenRows, true); });
+      chip.appendChild(tick);
+      const name = element(own ? "b" : "a", "", one.name);
+      if (!own) name.href = "/step/" + encodeURIComponent(one.name);
+      chip.appendChild(name);
+      get("steps").appendChild(chip);
+      stepTicks.push({name: one.name, tick: tick});
     });
+    get("rows-list").replaceChildren();
     info.row_lists.forEach(function (name) { addOption(get("rows-list"), name, name); });
+    if (info.row_lists.indexOf(info.rows) < 0) addOption(get("rows-list"), info.rows, info.rows);   // a row list named in the address
     get("rows-list").value = info.rows;
-    get("rows-list").addEventListener("change", function () { reload(get("rows-list").value); });
     get("left-out").textContent = info.left_out_columns.length ? "No values yet: " + info.left_out_columns.join(", ") : "";
 
     // A dataset that has no row in the row list (a filter left it out) is not ticked and cannot be.
-    selected = info.corpora.map(function (corpus) { return corpus.rows > 0 ? 1 : 0; });
+    get("datasets").replaceChildren();
+    datasets.length = 0;
+    selected = info.corpora.map(function (corpus) { return corpus.rows > 0 && !unticked[corpus.name] ? 1 : 0; });
     info.corpora.forEach(function (corpus, index) {
       const chip = element("label", "chip");
-      const tick = element("input"); tick.type = "checkbox"; tick.checked = corpus.rows > 0; tick.disabled = corpus.rows === 0;
-      tick.addEventListener("change", function () { selected[index] = tick.checked ? 1 : 0; changed(); });
+      const tick = element("input"); tick.type = "checkbox"; tick.checked = selected[index] === 1; tick.disabled = corpus.rows === 0;
+      tick.addEventListener("change", function () { unticked[corpus.name] = !tick.checked; selected[index] = tick.checked ? 1 : 0; changed(); });
       chip.appendChild(tick);
       chip.appendChild(element("span", "", " " + corpus.name + " (" + number(corpus.rows) + ")"));
       get("datasets").appendChild(chip);
       datasets.push({chip: chip, tick: tick});
     });
-    const selectEvery = function (value) {
-      datasets.forEach(function (entry, index) {
-        const ticked = value && info.corpora[index].rows > 0;
-        entry.tick.checked = ticked; selected[index] = ticked ? 1 : 0;
-      });
-      changed();
-    };
-    get("datasets-all").addEventListener("click", function () { selectEvery(true); });
-    get("datasets-none").addEventListener("click", function () { selectEvery(false); });
 
+    // Two steps may have a column of the same name: such a column is called by its full name outside its box.
+    const times = {};
+    info.columns.forEach(function (column) { times[column.short] = (times[column.short] || 0) + 1; });
+    info.columns.forEach(function (column) { column.label = times[column.short] > 1 ? column.name : column.short; });
+
+    get("control-list").replaceChildren();
+    controls.length = 0;
     let lastStep = null;
     info.columns.forEach(function (column, k) {
       if (column.step !== lastStep) { get("control-list").appendChild(element("div", "step", column.step)); lastStep = column.step; }
@@ -376,6 +431,36 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       controls.push(entry);
     });
 
+    const preset = get("preset"), chosen = preset.value, offered = [NO_CONDITIONS];
+    preset.replaceChildren();
+    if (info.presets.length) {
+      addOption(preset, ALL_FILTERS, info.presets.length === 1 ? "the filter " + info.presets[0].name :
+        info.also.length ? "all filters of the ticked steps" : "all filters of the step");
+      offered.push(ALL_FILTERS);
+    }
+    if (info.presets.length > 1) info.presets.forEach(function (one) { addOption(preset, one.name, "the filter " + one.name); offered.push(one.name); });
+    addOption(preset, NO_CONDITIONS, "no conditions");
+    preset.value = !stepsChanged && offered.indexOf(chosen) >= 0 ? chosen : info.presets.length ? ALL_FILTERS : NO_CONDITIONS;
+
+    let sections = "";
+    info.sections.forEach(function (section) { sections += "<h2>" + escapeHtml(section.title) + "</h2>" + section.html; });
+    get("sections").innerHTML = sections;
+  }
+
+  // What is on the page from the start and stays when it is built again.
+  function wire() {
+    get("rows-list").addEventListener("change", function () { load(info.also, get("rows-list").value, false); });
+    const selectEvery = function (value) {
+      datasets.forEach(function (entry, index) {
+        const ticked = value && info.corpora[index].rows > 0;
+        entry.tick.checked = ticked; selected[index] = ticked ? 1 : 0;
+        unticked[info.corpora[index].name] = !value;
+      });
+      changed();
+    };
+    get("datasets-all").addEventListener("click", function () { selectEvery(true); });
+    get("datasets-none").addEventListener("click", function () { selectEvery(false); });
+
     // The wide sliders under the chart: the same two conditions as the box of the number in view, with more room.
     ["atLeast", "atMost"].forEach(function (side) {
       const line = element("div", "line");
@@ -388,13 +473,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       wide[side] = {slider: slider, value: value};
     });
 
-    const preset = get("preset");
-    if (info.presets.length) addOption(preset, ALL_FILTERS, info.presets.length > 1 ? "all filters of the step" : "the filter " + info.presets[0].name);
-    if (info.presets.length > 1) info.presets.forEach(function (one) { addOption(preset, one.name, "the filter " + one.name); });
-    addOption(preset, NO_CONDITIONS, "no conditions");
-    preset.value = info.presets.length ? ALL_FILTERS : NO_CONDITIONS;
-    preset.addEventListener("change", function () { usePreset(); changed(); });
-
+    get("preset").addEventListener("change", function () { usePreset(); changed(); });
     get("which").addEventListener("change", function () { page = 0; refreshRows(); });
     get("all-columns").addEventListener("change", function () { if (listed) drawRows(listed); });
     // A click on a heading sorts by its column; a second click turns the order round.
@@ -431,25 +510,30 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       });
     });
     get("log-scale").addEventListener("change", function () { if (latest) drawCharts(); });
-
-    let sections = "";
-    info.sections.forEach(function (section) { sections += "<h2>" + escapeHtml(section.title) + "</h2>" + section.html; });
-    get("sections").innerHTML = sections;
   }
 
-  // Set the conditions of the chosen configured filters, and put every control where its condition is.
-  function usePreset() {
+  // The filters chosen under "start from".
+  function presetNames() {
     const preset = get("preset");
-    const names = preset.value === NO_CONDITIONS ? [] : preset.value === ALL_FILTERS ? info.presets.map(function (one) { return one.name; }) : [preset.value];
-    conditions = conditionsOfPresets(names);
-    const leftOut = [];
+    return preset.value === NO_CONDITIONS ? [] : preset.value === ALL_FILTERS ? info.presets.map(function (one) { return one.name; }) : [preset.value];
+  }
+  // Set the conditions of the chosen configured filters.
+  function usePreset() {
+    conditions = info.columns.map(emptyCondition);
+    addFilters(presetNames());
+    showConditions();
+  }
+  // Put every choice and tick box where its condition is (placeSliders puts the sliders), and say what the page
+  // cannot show of the chosen filters.
+  function showConditions() {
+    const names = presetNames(), leftOut = [];
     info.presets.forEach(function (one) {
       if (names.indexOf(one.name) >= 0) one.left_out.forEach(function (reason) { leftOut.push(one.name + ": " + reason); });
     });
     get("preset-note").textContent = leftOut.length ? "Not shown here: " + leftOut.join("; ") : "";
     info.columns.forEach(function (column, k) {
       const entry = controls[k], condition = conditions[k];
-      if (column.kind === "number") return;   // placeSliders puts them
+      if (column.kind === "number") return;
       if (column.kind === "flag") {
         entry.choice.value = condition.equals === true ? "true" : condition.equals === false ? "false" : "either";
       } else {
@@ -542,6 +626,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     else if (latest.without_value > 0) summary += " " + number(latest.without_value) + " of the cut rows have no value in a column with a condition.";
     get("summary").innerHTML = summary;
     get("yaml").value = latest.yaml;
+    get("yaml").style.height = 1.4 * Math.min(Math.max(latest.yaml.split("\n").length, 3) + 1, 30) + "em";
 
     const cutting = info.columns.map(function (column, k) {
       return conditionIsActive(column, conditions[k]) && latest.columns[column.name].alone !== undefined && latest.columns[column.name].alone < rows;
@@ -662,7 +747,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       const at = place.xOf(value);
       svg += "<line x1=\"" + at + "\" x2=\"" + at + "\" y1=\"" + top + "\" y2=\"" + (height - bottom) + "\" stroke=\"" + THRESHOLD + "\" stroke-width=\"1.5\" stroke-dasharray=\"5 3\"/>";
     });
-    svg += "<text x=\"" + (left + width - right) / 2 + "\" y=\"" + (height - 8) + "\" text-anchor=\"middle\" font-size=\"12\">" + escapeHtml(column.short + ": " + column.description) + "</text>" +
+    svg += "<text x=\"" + (left + width - right) / 2 + "\" y=\"" + (height - 8) + "\" text-anchor=\"middle\" font-size=\"12\">" + escapeHtml(column.label + ": " + column.description) + "</text>" +
       "<text transform=\"translate(14 " + (top + height - bottom) / 2 + ") rotate(-90)\" text-anchor=\"middle\" font-size=\"12\">number of rows" + (logarithmic ? " (logarithmic)" : "") + "</text></svg>";
     get("chart").innerHTML = svg;
     // the wide sliders run under the bars of the range
@@ -708,8 +793,8 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   // ---- the pointer on a bar: its range, its counts, and a few rows of it from the server -------
   function tipOfBar(index) {
     const column = info.columns[focus], bar = bars[index];
-    const range = bar.kind === "below" ? column.short + " below " + shown(bar.to) : bar.kind === "above" ? column.short + " above " + shown(bar.from) :
-      bar.kind === "range" ? column.short + " from " + shown(bar.from) + " to " + shown(bar.to) : column.short + " is " + bar.label;
+    const range = bar.kind === "below" ? column.label + " below " + shown(bar.to) : bar.kind === "above" ? column.label + " above " + shown(bar.from) :
+      bar.kind === "range" ? column.label + " from " + shown(bar.from) + " to " + shown(bar.to) : column.label + " is " + bar.label;
     const kept = [];
     if (bar.kept_by_others !== bar.all) kept.push("the conditions on other columns keep " + number(bar.kept_by_others) + " of them");
     if (bar.kept !== bar.kept_by_others) kept.push("all conditions keep " + number(bar.kept));
@@ -734,7 +819,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
       else if (!info.text) content += "<div class=\"where\">The text of the shards is not on this machine.</div>";
       answer.rows.forEach(function (row) {
         content += "<div class=\"example\">" + (info.text ? "<div>" + escapeHtml(shortened(row.source)) + "</div><div>" + escapeHtml(shortened(row.target)) + "</div>" : "") +
-          "<div class=\"where\">" + escapeHtml(row.corpus) + ", line " + row.line + "; " + escapeHtml(column.short) + " " + escapeHtml(shown(row.values[column.name])) + "</div></div>";
+          "<div class=\"where\">" + escapeHtml(row.corpus) + ", line " + row.line + "; " + escapeHtml(column.label) + " " + escapeHtml(shown(row.values[column.name])) + "</div></div>";
       });
       tip.innerHTML = content;
     }).catch(fail);
@@ -773,7 +858,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     });
     const showWhy = which === "cut";
     get("rows-note").textContent = number(answer.matching) + " rows " +
-      (which === "kept" ? "are kept" : which === "only" ? "are cut by " + info.columns[focus].short + " alone" : "are cut") +
+      (which === "kept" ? "are kept" : which === "only" ? "are cut by " + info.columns[focus].label + " alone" : "are cut") +
       "; click a heading to sort by it";
     const arrow = function (k) { return k === sorted ? (sortDescending ? " ▼" : " ▲") : ""; };
     const heading = function (key, k, text) {
@@ -781,11 +866,11 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
         wrapping(text) + arrow(k) + "</th>";
     };
     const shortOf = {};
-    info.columns.forEach(function (column) { shortOf[column.name] = column.short; });
+    info.columns.forEach(function (column) { shortOf[column.name] = column.label; });
     let table = "<table id=\"rows\"><colgroup><col style=\"width: 8em\">" + (showWhy ? "<col style=\"width: 7em\">" : "") +
       columnsShown.map(function () { return "<col style=\"width: 4.5em\">"; }).join("") +
       (info.text ? "<col><col>" : "") + "</colgroup><thead><tr>" + heading(ROW_ORDER, null, "row") + (showWhy ? "<th>cut by</th>" : "") +
-      columnsShown.map(function (k) { return heading(String(k), k, info.columns[k].short); }).join("") +
+      columnsShown.map(function (k) { return heading(String(k), k, info.columns[k].label); }).join("") +
       (info.text ? "<th>source</th><th>target</th>" : "") + "</tr></thead><tbody>";
     answer.rows.forEach(function (row) {
       table += "<tr><td class=\"rowid\">" + escapeHtml(row.corpus) + "<br>file " + row.file_id + ", line " + row.line + "</td>" +
@@ -800,14 +885,9 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
   }
 
   // ---- start ----------------------------------------------------------------------------------
-  get("summary").textContent = "Reading the columns of step " + stepName + " ...";
-  const ready = ask("describe", {step: stepName, rows: query.get("rows")}).then(function (answer) {
-    info = answer;
-    build();
-    usePreset();
-    showControls();
-    return run();
-  }).catch(function (error) { get("summary").textContent = ""; fail(error); });
+  // The address may name other steps to tick (with=<step>,<step>) and a row list (rows=<row list>).
+  wire();
+  const ready = load((query.get("with") || "").split(",").filter(Boolean), query.get("rows"), false);
 
   // Resolves once the page has asked and drawn everything that is pending (for tests).
   async function settled() {
@@ -817,7 +897,7 @@ details { margin: 0.8em 0; } summary { cursor: pointer; font-weight: 600; font-s
     }
     if (hovering) await hovering;
   }
-  window.report = {settled: settled, hoverBar: hoverBar, controls: controls, datasets: datasets,
+  window.report = {settled: settled, hoverBar: hoverBar, controls: controls, datasets: datasets, steps: stepTicks,
                    info: function () { return info; }, latest: function () { return latest; }, state: function () { return stateOf(); },
                    conditions: function () { return conditions; }, selected: function () { return selected; },
                    stops: function (k) { return stops[k]; },

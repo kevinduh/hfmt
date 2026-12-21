@@ -1,5 +1,5 @@
 # The shared CPU environment of the dataset preprocessing pipeline: used by length_statistics,
-# deduplicate and language_id, and by ingest, filter, report and subset.
+# deduplicate and language_id, and by ingest, filter, report and export.
 # Create it with: bash dataset_preprocessing/install.sh cpu
 channels:
   - conda-forge

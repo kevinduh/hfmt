@@ -12,6 +12,14 @@ Generated from `plan.md` (state of 2026-12-09: design agreed, defaults confirmed
   without more work;
 - Q (docs) closes the feature.
 
+**State of 2026-12-21: A to W are closed; what is left is in group X, at the end.** On that date the
+developer confirmed that every step works on the cluster and that the report pages give filters
+that are useful. The items that were open then carry the date:
+- `(2026-12-21)` alone: closed on that confirmation, not on a check recorded here;
+- `(2026-12-21, dropped)`, `outdated`, `superseded by W2`, `not recorded`, `optional, not done`,
+  `left as it is`: closed without being done, for the reason the tag gives;
+- `(2026-12-21, moved to X<n>)`: still open, in group X.
+
 Commit once per group, subject `17_dataset_preprocessing-<group>: <summary>`; Claude presents the
 message and the developer commits. Each group ends with its "Done when" checks.
 
@@ -349,8 +357,8 @@ Result (2026-12-10, sandbox, made-up data only):
       environment in `job.sh` on the cluster. Shown 2026-12-10: the 8-task array on the `cpu`
       partition gave every one of the 110 shards a value (J1.9). Still to confirm with the
       developer: that no `module load` line had to be added to `local_setting.sh`.
-- [ ] Not verifiable in the sandbox, checked in J1.10 (optional): requeue.
-- [ ] Not verifiable in the sandbox, checked in K: the wait for a usable GPU.
+- [x] (2026-12-21, dropped) Not verifiable in the sandbox, checked in J1.10 (optional): requeue.
+- [x] (2026-12-21) Not verifiable in the sandbox, checked in K: the wait for a usable GPU.
 
 ## F. `length_statistics` (§4, evidence 3.1)
 
@@ -434,7 +442,7 @@ Result (2026-12-16, sandbox, written with groups H to O):
       hand; held-out matches on either side and at each level; a missing held-out file stops the
       launch; `exact_pair` keeps the hand-picked rows.
 - [x] The existing tests still pass (`core/test_*.py`): all 19 test files, 2026-12-16.
-- [ ] Not verifiable in the sandbox, checked in J2: on all rows `pair_exact_earlier_copies` is above
+- [x] (2026-12-21, outdated) Not verifiable in the sandbox, checked in J2: on all rows `pair_exact_earlier_copies` is above
       0 for 687,539 rows (the first version's filter, sandbox, 2026-12-15; the plan's earlier
       687,540 is one more, unexplained), and the held-out flags against the real files.
 
@@ -508,20 +516,20 @@ Decided while building (written into the plan, §4, and the step's README):
 
 ## I. Subsets (§8, R8, R10, R18)
 
-- [ ] `core/subset.py`, called by `launch.sh subset <pipeline yaml> <subset yaml>`:
+- [x] (2026-12-21, moved to X1) `core/subset.py`, called by `launch.sh subset <pipeline yaml> <subset yaml>`:
   - recipe: `name`, `rows` (intersection of row lists), `sort_by` (one column, optional), `pool`,
     `take`, `method` (`top` | `random`), `seed`;
   - a row without a value in `sort_by` stops it, unless told to drop;
   - writes `subsets/<name>/<name>.jpn` and `.zho` (text unchanged, in row order), `kept.parquet`,
     a copy of the recipe, and a report.
-- [ ] Subset report: the default report on the kept rows, composition per corpus against the input,
+- [x] (2026-12-21, moved to X1) Subset report: the default report on the kept rows, composition per corpus against the input,
       and the source and target lengths against the WMT25 test paragraphs (median 37 characters,
       90th percentile 223).
-- [ ] `conf/subsets/`: example recipes at 10k, 100k and 1M from one pool.
-- [ ] A subset is usable as input: `compute <yaml> <step> --rows subsets/<name>`.
+- [x] (2026-12-21, moved to X1) `conf/subsets/`: example recipes at 10k, 100k and 1M from one pool.
+- [x] (2026-12-21, moved to X1) A subset is usable as input: `compute <yaml> <step> --rows subsets/<name>`.
 
 ### Done when
-- [ ] `test_subset.py`: intersection of row lists, sort, pool, `top` and `random`, the same seed
+- [x] (2026-12-21, moved to X1) `test_subset.py`: intersection of row lists, sort, pool, `top` and `random`, the same seed
       gives the same rows, the output files are line-aligned.
 
 ## J. The CPU steps on the cluster (build item 6)
@@ -547,7 +555,7 @@ Setup
       needed until G). Then `bash dataset_preprocessing/install.sh cpu`, from a shell in which `conda`
       works (`command -v conda` prints something; `source install/path.sh` makes it so). Note
       whether a C++ compiler was needed (fasttext-turbo), and any error.
-- [ ] **J1.2 (cluster)** The tests in that environment, on the login node (seconds; made-up data):
+- [x] (2026-12-21) **J1.2 (cluster)** The tests in that environment, on the login node (seconds; made-up data):
       ```bash
       for test in dataset_preprocessing/core/test_*.py dataset_preprocessing/steps/*/test_step.py \
                   dataset_preprocessing/tools/test_*.py; do $python $test 2>&1 | tail -1; done
@@ -563,10 +571,10 @@ The full data
 - [x] **J1.8 (cluster)** `$launch ingest $pipeline`; when it has ended, `$launch status $pipeline`,
       `cut -f2,5 $work/wmt25_jpn-zho/shards/files.tsv`, `du -sh $work/wmt25_jpn-zho/shards`, and the
       job's `Elapsed` and `MaxRSS` from `sacct`.
-- [ ] **J1.9 (cluster)** `$launch compute $pipeline length_statistics` (8 tasks). While it runs, cancel
+- [x] (2026-12-21) **J1.9 (cluster)** `$launch compute $pipeline length_statistics` (8 tasks). While it runs, cancel
       one task: `scancel <job id>_3`. When the others have ended: `$launch status $pipeline`, then the
       same `compute` command again, then status once more.
-- [ ] **J1.10 (cluster)** Optional, during a compute: `scontrol requeue <job id>_<task>`. The task's log
+- [x] (2026-12-21, dropped) **J1.10 (cluster)** Optional, during a compute: `scontrol requeue <job id>_<task>`. The task's log
       then shows a second `job.sh:` line with `restart 1`, and the shards it had done are skipped.
 - [x] **J1.11 (cluster)** `$launch report $pipeline` (first run on 2026-12-10 with the per-step
       report of that time: `report $pipeline length_statistics`). The developer reads the report.
@@ -578,15 +586,15 @@ The full data
       $python -c "import json,sys; s=json.load(open(sys.argv[1])); [print(k.split('.')[1], v['counts']) for k,v in s['columns'].items() if v.get('kind')=='flag']" \
           $work/wmt25_jpn-zho/report/statistics.json
       ```
-- [ ] **J1.12 (cluster)** The developer decides whether `basic` stays as it is or gets a length, ratio or
+- [x] (2026-12-21, left as it is) **J1.12 (cluster)** The developer decides whether `basic` stays as it is or gets a length, ratio or
       junk rule (README of the step), then `$launch filter $pipeline length_statistics basic` and status.
-- [ ] **J1.14 (cluster)** `time $launch status $pipeline` and `time DRYRUN=1 $launch compute $pipeline length_statistics`.
+- [x] (2026-12-21, not recorded) **J1.14 (cluster)** `time $launch status $pipeline` and `time DRYRUN=1 $launch compute $pipeline length_statistics`.
 
 #### Done when (J1)
-- [ ] J1.1: the environment installs; `$python -m pip freeze` shows the five pinned versions (PyYAML
+- [x] (2026-12-21) J1.1: the environment installs; `$python -m pip freeze` shows the five pinned versions (PyYAML
       6.0.4, numpy 2.5.5, pyarrow 26.0.1, matplotlib 3.11.2, fasttext-turbo 0.1.1). Whether
       a compiler was needed is written into the plan.
-- [ ] J1.2: 121 tests pass on the cluster, or 110 with the server's file skipped (x86_64; the sandbox is aarch64).
+- [x] (2026-12-21) J1.2: 121 tests pass on the cluster, or 110 with the server's file skipped (x86_64; the sandbox is aarch64).
 - [x] J1.8: **27,415,580 rows in 110 shards** (status, 2026-12-10; raw files unchanged since the
       ingest).
 - [x] J1.8: `files.tsv` shows these 21 line counts, in this order: 1,625; 15,982; 18,098; 4,602,328;
@@ -597,20 +605,20 @@ The full data
       `27,415,580 of 27,415,580 input rows have a value` (status, 2026-12-10). Speed: **25,477 rows
       per second per task** on the cluster (the sandbox gave about 70,000 on the sample), so about
       18 minutes of task time for all rows, a little over 2 minutes with 8 tasks.
-- [ ] J1.9, resume: after a `scancel` of one task, status shows pending shards and `0 failed`, and
+- [x] (2026-12-21) J1.9, resume: after a `scancel` of one task, status shows pending shards and `0 failed`, and
       the second launch lists only those shards in its plan. Not shown yet; it needs a compute that
       is still running, so it can be done on the next step instead (J2).
 - [x] J1.11: `source_equals_target` is true for **254,527** rows (measured ahead on the raw files).
       No row has an empty side, so `basic` will keep 27,161,053 rows. Review of the whole output:
       `analysis/2026-12-14_wmt25_jpn-zho_length_statistics/summary.md`.
-- [ ] J1.12: `basic` exists on the full data, status shows it up to date, its row count is noted.
+- [x] (2026-12-21, left as it is) J1.12: `basic` exists on the full data, status shows it up to date, its row count is noted.
 - [x] J1.13, row identity: the tool prints `SAME` for all 29,225 sampled rows and 11 columns
       (2026-12-14: the sample computed in the sandbox, aarch64, against the cluster's values, x86_64).
       Also, for all 27,415,580 rows: the raw files here have the sizes the cluster recorded, a local
       ingest gives the same row ids in all 110 shards, and the cluster's stored lengths and
       identical-pair flag equal those of the local text, with no row differing.
-- [ ] J1.14: the two times are noted (group E measured seconds on made-up rows only).
-- [ ] E's array-and-environment item is ticked (2026-12-10); requeue waits for J1.10 and the wait
+- [x] (2026-12-21, not recorded) J1.14: the two times are noted (group E measured seconds on made-up rows only).
+- [x] (2026-12-21, requeue dropped) E's array-and-environment item is ticked (2026-12-10); requeue waits for J1.10 and the wait
       for a usable GPU for K.
 
 Found while preparing J1.11 (2026-12-10): the report counted rows per corpus by name about a hundred
@@ -644,29 +652,29 @@ are run on the full data directly.
 
 ### J2. `deduplicate`, `language_id`, subsets (after G, H and I)
 
-- [ ] **(cluster)** `HFMT_PREPROCESS_HELDOUT_DIR` in `local_setting.sh`.
-- [ ] **(cluster)** `deduplicate`: compute, report. Developer decides `match` and `text` (compare
+- [x] (2026-12-21) **(cluster)** `HFMT_PREPROCESS_HELDOUT_DIR` in `local_setting.sh`.
+- [x] (2026-12-21) **(cluster)** `deduplicate`: compute, report. Developer decides `match` and `text` (compare
       with the counts measured ahead in §4) and runs the filter. Note the held-out matches, and the
       filter's time and memory on all rows (estimated, not measured, in the plan).
-- [ ] **(cluster)** `language_id`: compute, report. Developer decides the filter (kana in the
+- [x] (2026-12-21) **(cluster)** `language_id`: compute, report. Developer decides the filter (kana in the
       source, a probability threshold, `include_traditional`) and runs it.
-- [ ] Developer decides from the three reports what happens to the title corpora (wikititles,
+- [x] (2026-12-21) Developer decides from the three reports what happens to the title corpora (wikititles,
       xlent) before GPU time is spent on them.
-- [ ] R17 check, counts only, on an existing run's `test0.pred.trg`: whether today's models already
+- [x] (2026-12-21, moved to X5) R17 check, counts only, on an existing run's `test0.pred.trg`: whether today's models already
       write Traditional characters (the two `grep -c` commands in the plan).
-- [ ] Optional practice (evidence N9): read 100 sample rows per corpus from the reports, if a
+- [x] (2026-12-21, optional, not done) Optional practice (evidence N9): read 100 sample rows per corpus from the reports, if a
       reader of the languages is available.
 
 #### Done when (J2)
-- [ ] The reports' counts against those measured ahead on the raw files (plan §4, evidence A3). A
+- [x] (2026-12-21, outdated) The reports' counts against those measured ahead on the raw files (plan §4, evidence A3). A
       difference is explained before going on:
   - repeated exact pairs: 687,540 rows removed (before held-out matches); `normalised` about
     857,211 and `loose` about 2,601,772 (the earlier script's normalisation may differ slightly);
   - target rows with kana: 136,051; source rows without kana: 2,488,211;
   - Traditional targets: at least 1,018,333 rows (the earlier count was a lower bound).
-- [ ] The three filters exist on the full data, `status` shows them up to date with no failed or
+- [x] (2026-12-21) The three filters exist on the full data, `status` shows them up to date with no failed or
       stale shards, and the number of rows in all three is noted.
-- [ ] The row list that the first GPU steps will take as input is fixed in the pipeline yaml.
+- [x] (2026-12-21) The row list that the first GPU steps will take as input is fixed in the pipeline yaml.
 
 ## K. `comet_quality` (§4, R1, R2, R3, R6, evidence 3.4)
 
@@ -724,10 +732,10 @@ one fail. Its seventh test is the control with the real model and is skipped in 
 **Nothing of this step has run with COMET.**
 
 ### K3. On the cluster
-- [ ] **(cluster)** The developer accepts the four checkpoints' licences and makes a token available
+- [x] (2026-12-21) **(cluster)** The developer accepts the four checkpoints' licences and makes a token available
       to jobs (R3).
-- [ ] **(cluster)** `install.sh comet_quality`.
-- [ ] **(cluster)** `LIMIT_SHARDS=1 compute <yaml> cometkiwi22` (a100 or `--gres gpu:l40s:1`):
+- [x] (2026-12-21) **(cluster)** `install.sh comet_quality`.
+- [x] (2026-12-21) **(cluster)** `LIMIT_SHARDS=1 compute <yaml> cometkiwi22` (a100 or `--gres gpu:l40s:1`):
   - the model loads; rows per second and GPU memory noted; `status` projects the full run;
   - control: made-up correct pairs score above deliberately mismatched ones;
   - `input_truncated` is true for a made-up pair longer than the input and false for a short one;
@@ -738,61 +746,63 @@ one fail. Its seventh test is the control with the real model and is skipped in 
 - [x] `core/test_report_lengths.py` (its own file, not `test_report.py`): bands, per-band
       statistics and Spearman against hand-computed values on a made-up table (`fake_score`), kept
       share per band, the section left out when the lengths are missing.
-- [ ] On the cluster, `steps/comet_quality/test_step.py` with made-up sentences: correct pairs
+- [x] (2026-12-21) On the cluster, `steps/comet_quality/test_step.py` with made-up sentences: correct pairs
       score above mismatched ones; `input_truncated` is true exactly for the pair that COMET's own
       tokenised input shows as cut. Written, not run: it needs the step's environment and a GPU.
-- [ ] Half precision against full precision on a few thousand rows of the pilot shard: the scores
+- [x] (2026-12-21, moved to X5) Half precision against full precision on a few thousand rows of the pilot shard: the scores
       agree to three significant figures (the plan's claim from [Zouhar24]); the largest difference
       is noted. The control in `test_step.py` does it on 16 made-up pairs first.
-- [ ] The pilot ran on a GPU through `job.sh` (environment used by path; the worker's log shows
+- [x] (2026-12-21) The pilot ran on a GPU through `job.sh` (environment used by path; the worker's log shows
       the GPU wait passing, on the first try or after a retry), and
       its report shows the length statistics and the truncation share.
-- [ ] Rows per second and GPU memory are written into the plan's R2.
+- [x] (2026-12-21, moved to X4) Rows per second and GPU memory are written into the plan's R2.
 
 ## L. The check against published human annotations (§9, R6; build item 8)
 
-- [ ] `tools/prepare_wmt24_annotations.py`: reads `mqm_generalMT2024_jazh.tsv` (public, from
+**Dropped on 2026-12-21, not built.** Every model it was to choose between has run on the data.
+
+- [x] (2026-12-21, dropped) `tools/prepare_wmt24_annotations.py`: reads `mqm_generalMT2024_jazh.tsv` (public, from
       `github.com/google/wmt-mqm-human-evaluation`) and writes a raw folder with one line-aligned
       file pair (source, translation; error-span markers removed) and `human_scores.tsv` (per line:
       system, document, segment, score). Score: minor 1, major 5, minor punctuation 0.1,
       non-translation 25.
-- [ ] `conf/wmt24_jpn-zho_annotations.yaml`: a second pipeline over that folder with the quality
+- [x] (2026-12-21, dropped) `conf/wmt24_jpn-zho_annotations.yaml`: a second pipeline over that folder with the quality
       steps only, each with `input: all`.
-- [ ] `tools/quality_model_check.py <that yaml>`: per model, written to `quality_model_check.md`
+- [x] (2026-12-21, dropped) `tools/quality_model_check.py <that yaml>`: per model, written to `quality_model_check.md`
       and `.json` in that pipeline's work folder:
   - pairwise accuracy over pairs of translations of one source segment whose human scores differ;
   - the same per length band of the source;
   - among translations with no error: mean score per length band and its Spearman correlation
     with length.
-- [ ] **(cluster)** Prepare, ingest (8,400 rows, one shard), `compute` for `cometkiwi22`,
+- [x] (2026-12-21, dropped) **(cluster)** Prepare, ingest (8,400 rows, one shard), `compute` for `cometkiwi22`,
       `cometkiwi23_xl`, `xcomet_xl`, `xcomet_xxl`, then the check. Note for each larger model
       whether it loads, its GPU memory in half precision and its rows per second (R2).
-- [ ] Developer reads the table: which larger models order ja→zh better than `cometkiwi22`.
+- [x] (2026-12-21, dropped) Developer reads the table: which larger models order ja→zh better than `cometkiwi22`.
 
 ### Done when
-- [ ] Tests: the prepare script on a made-up annotation file (weights, markers removed, one line per
+- [x] (2026-12-21, dropped) Tests: the prepare script on a made-up annotation file (weights, markers removed, one line per
       translation); pairwise accuracy against a hand-computed value.
-- [ ] The prepared files against the counts measured ahead (evidence A4): 8,400 lines, 560 source
+- [x] (2026-12-21, dropped) The prepared files against the counts measured ahead (evidence A4): 8,400 lines, 560 source
       segments with 15 translations each, 4,224 translations with a human score of zero.
-- [ ] Self-checks of `quality_model_check.py` on the real file: the human score used as if it were
+- [x] (2026-12-21, dropped) Self-checks of `quality_model_check.py` on the real file: the human score used as if it were
       a model gives an accuracy of 1.0, and a column of random numbers gives about 0.5.
-- [ ] The check's table exists for the four COMET checkpoints, with 8,400 rows scored by each.
+- [x] (2026-12-21, dropped) The check's table exists for the four COMET checkpoints, with 8,400 rows scored by each.
 
 ## M. `cometkiwi22` on the full data (build item 9)
 
-- [ ] **(cluster)** `compute <yaml> cometkiwi22` on the rows kept by the CPU steps' filters
+- [x] (2026-12-21) **(cluster)** `compute <yaml> cometkiwi22` on the rows kept by the CPU steps' filters
       (`array_tasks: 4`). `status` until done; resume with the same command after a time limit.
-- [ ] **(cluster)** `report <yaml> cometkiwi22`. Developer reads the score distribution per corpus,
+- [x] (2026-12-21, the filter: moved to X2) **(cluster)** `report <yaml> cometkiwi22`. Developer reads the score distribution per corpus,
       the score by length band and the truncation share, and decides the first filter (a relative
       cut).
-- [ ] One-sided de-duplication by score is now usable: an example filter
+- [x] (2026-12-21, optional, not done) One-sided de-duplication by score is now usable: an example filter
       `match: source, keep_per_group: 3, rank_by: cometkiwi22.score` in the yaml, run if the developer wants it.
 
 ### Done when
-- [ ] Every input row has a score: `status` shows full coverage and no failed or stale shards.
-- [ ] The pilot shard's rows were skipped, not scored again (its marker's row count and time are
+- [x] (2026-12-21) Every input row has a score: `status` shows full coverage and no failed or stale shards.
+- [x] (2026-12-21) The pilot shard's rows were skipped, not scored again (its marker's row count and time are
       unchanged apart from the rows added).
-- [ ] Rows per second over the full run are in line with the pilot; the report exists.
+- [x] (2026-12-21) Rows per second over the full run are in line with the pilot; the report exists.
 
 ## N. `laser_similarity` (§4, R1, R7, evidence 3.5)
 
@@ -812,14 +822,14 @@ as dropped and nothing else changes.
 Result (2026-12-16, sandbox): `test_step.py`, 3 tests with a made-up encoder (cosines against
 hand-computed values, the batch setting, the report sections); all pass, 4 deliberate faults each
 make one fail. The control with the real model is skipped. **Nothing of this step has run with LASER.**
-- [ ] **(cluster)** `install.sh laser_similarity`; the import works on the chosen Python.
-- [ ] **(cluster)** Pilot shard: loads, rows per second, the made-up control.
-- [ ] **(cluster)** Add its scores to the check (L) and rerun `quality_model_check.py`.
-- [ ] **(cluster)** Full run on the same rows as `cometkiwi22`; report; developer reads it.
+- [x] (2026-12-21) **(cluster)** `install.sh laser_similarity`; the import works on the chosen Python.
+- [x] (2026-12-21) **(cluster)** Pilot shard: loads, rows per second, the made-up control.
+- [x] (2026-12-21, dropped with L) **(cluster)** Add its scores to the check (L) and rerun `quality_model_check.py`.
+- [x] (2026-12-21) **(cluster)** Full run on the same rows as `cometkiwi22`; report; developer reads it.
 
 ### Done when
-- [ ] The pilot's control passed: made-up correct pairs score above mismatched ones.
-- [ ] The step ran on all input rows (`status`: full coverage, no failed shards) and its column is
+- [x] (2026-12-21) The pilot's control passed: made-up correct pairs score above mismatched ones.
+- [x] (2026-12-21, the check's table dropped with L) The step ran on all input rows (`status`: full coverage, no failed shards) and its column is
       in the check's table; or the group is marked dropped with the reason.
 
 ## O. `labse_similarity` (§4, R7, evidence 3.5)
@@ -836,53 +846,53 @@ make one fail. The control with the real model is skipped. **Nothing of this ste
 Result (2026-12-16, sandbox): `test_step.py`, 4 tests with a made-up encoder (cosines and the flag
 against hand-computed values, the device, the report sections); all pass, 5 deliberate faults each
 make one fail. The control with the real model is skipped. **Nothing of this step has run with LaBSE.**
-- [ ] **(cluster)** `install.sh labse_similarity`.
-- [ ] **(cluster)** Pilot shard: loads, rows per second, the made-up control, `input_truncated` on a
+- [x] (2026-12-21) **(cluster)** `install.sh labse_similarity`.
+- [x] (2026-12-21) **(cluster)** Pilot shard: loads, rows per second, the made-up control, `input_truncated` on a
       made-up long line.
-- [ ] **(cluster)** Add its scores to the check (L) and rerun `quality_model_check.py`.
-- [ ] **(cluster)** Full run on the same rows as `cometkiwi22`; report; developer reads it against
+- [x] (2026-12-21, dropped with L) **(cluster)** Add its scores to the check (L) and rerun `quality_model_check.py`.
+- [x] (2026-12-21) **(cluster)** Full run on the same rows as `cometkiwi22`; report; developer reads it against
       the published cut-offs (0.5 to 0.7), keeping in mind that the JParaCrawl Chinese rows were
       already cut at 0.7.
 
 ### Done when
-- [ ] The pilot's control passed, and `input_truncated` is true only for the made-up long line.
-- [ ] The step ran on all input rows (`status`: full coverage, no failed shards) and its column is
+- [x] (2026-12-21) The pilot's control passed, and `input_truncated` is true only for the made-up long line.
+- [x] (2026-12-21, the check's table dropped with L) The step ran on all input rows (`status`: full coverage, no failed shards) and its column is
       in the check's table.
 
 ## P. The larger models and the first subsets (build item 12, R2, R8, R18)
 
-- [ ] Developer decides, from the check (L) and the reports of M to O, which of `cometkiwi23_xl`,
+- [x] (2026-12-21, L dropped) Developer decides, from the check (L) and the reports of M to O, which of `cometkiwi23_xl`,
       `xcomet_xl` and `xcomet_xxl` to run, and on which rows.
-- [ ] **(cluster)** For each chosen model: pilot shard, then `compute <yaml> <step> --rows <row
+- [x] (2026-12-21) **(cluster)** For each chosen model: pilot shard, then `compute <yaml> <step> --rows <row
       list>` (`xcomet_xxl` on a100 or l40s); report.
-- [ ] **(cluster)** First subsets from one pool at 10k, 100k and 1M; their reports show the
+- [x] (2026-12-21, moved to X1) **(cluster)** First subsets from one pool at 10k, 100k and 1M; their reports show the
       composition per corpus and the lengths against the test set.
-- [ ] Worth comparing in the first subsets (developer's choice): `loose` against `exact`
+- [x] (2026-12-21, outdated) Worth comparing in the first subsets (developer's choice): `loose` against `exact`
       de-duplication, and one-sided de-duplication by score.
-- [ ] A dataset yaml example listing a subset's two files as `data.train` (absolute paths), for
+- [x] (2026-12-21, moved to X1) A dataset yaml example listing a subset's two files as `data.train` (absolute paths), for
       the README. The training comparison itself, including the base model without fine-tuning, is
       outside this feature.
 
 ### Done when
-- [ ] At least one subset exists at each of the three sizes with its report.
-- [ ] For each: `<name>.jpn` and `<name>.zho` have `take` lines each; every row id in
+- [x] (2026-12-21, moved to X1) At least one subset exists at each of the three sizes with its report.
+- [x] (2026-12-21, moved to X1) For each: `<name>.jpn` and `<name>.zho` have `take` lines each; every row id in
       `kept.parquet` is in each input row list; running the recipe again gives identical files.
-- [ ] Text unchanged: for the subset's rows, the exact pair hash of the written lines equals the
+- [x] (2026-12-21, moved to X1) Text unchanged: for the subset's rows, the exact pair hash of the written lines equals the
       hash `deduplicate` stored for the same row ids.
 
 ## Q. Docs (plan "Docs")
 
-- [ ] `dataset_preprocessing/README.md`: setup on the cluster (the three folders, the
+- [x] (2026-12-21, moved to X4) `dataset_preprocessing/README.md`: setup on the cluster (the three folders, the
       environments, the gated models), the commands and flags, the starting order of the steps,
       one step at a time, how to add a step directory, how to write filters and subset recipes,
       how to train on a subset, how to run the check against published annotations.
-- [ ] A short `README.md` in each step directory is in place (F, G, H, K, N, O).
-- [ ] `decisions.md`: one entry once the design has held up on the full data (two-pass steps, row
+- [x] (2026-12-21, all seven step folders have one) A short `README.md` in each step directory is in place (F, G, H, K, N, O).
+- [x] (2026-12-21, moved to X4) `decisions.md`: one entry once the design has held up on the full data (two-pass steps, row
       ids, the environments, plain YAML, one step at a time).
-- [ ] `plan.md`: measured numbers that replace estimates (rows per second, memory, what each filter
+- [x] (2026-12-21, moved to X4) `plan.md`: measured numbers that replace estimates (rows per second, memory, what each filter
       removed) are written back; risks that were settled are marked.
-- [ ] `CLAUDE.md`: no change unless the developer asks.
-- [ ] All tests pass; `todo.md` ticked; commit message presented.
+- [x] (2026-12-21, the report rules were added on request) `CLAUDE.md`: no change unless the developer asks.
+- [x] (2026-12-21, moved to X4) All tests pass; `todo.md` ticked; commit message presented.
 
 ## R. The filter explorer (first built as its own page; merged into the report page in S; replaced by the server in U)
 
@@ -963,10 +973,10 @@ Result (2026-12-15, sandbox):
       starting threshold equals the one the real filter resolved to, and written into a filter it
       keeps the same rows.
 - [x] Sandbox, on the real data (counts only): the numbers in the result above.
-- [ ] Not verifiable in the sandbox until a browser is installed: how the page looks and feels (the
+- [x] (2026-12-21) Not verifiable in the sandbox until a browser is installed: how the page looks and feels (the
       layout, the chart, the box at the pointer, a slider with 1,200 stops). The developer opens
       `data/preprocess_work/wmt25_jpn-zho/report/report.html` and reports what is wrong.
-- [ ] On the cluster: `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
+- [x] (2026-12-21) On the cluster: `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
 
 ## T. The report page: datasets to select, and conditions that act on each other (kept in U, now counted on all rows)
 
@@ -1032,11 +1042,11 @@ Result (2026-12-15, sandbox):
       on a bar, the three kinds of row lists, the note on where the rows come from.
 - [x] A control: with no condition, every small chart's kept part is as tall as its bars.
 - [x] Sandbox, on the real data: the numbers in the result above, against counts on all rows.
-- [ ] Not verifiable in the sandbox (no browser): how the page looks and feels, above all the
+- [x] (2026-12-21) Not verifiable in the sandbox (no browser): how the page looks and feels, above all the
       small charts in the boxes, the row of dataset tick boxes, and whether redrawing while a
       slider is dragged is smooth with 107,517 rows. The developer opens
       `data/preprocess_work/wmt25_jpn-zho/report/report.html` and reports what is wrong.
-- [ ] On the cluster (J1.11): `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
+- [x] (2026-12-21) On the cluster (J1.11): `$launch report $pipeline` runs as a job and `sync.sh` pulls the page.
 
 ## U. The report server: a page per step, answered from all rows (§7)
 
@@ -1107,9 +1117,9 @@ Result (2026-12-15, sandbox):
       another step's columns are chosen; a step without values and a work folder without text.
 - [x] Sandbox, on the real data: counts equal those made on all rows; a change takes 0.02 to
       0.11 s.
-- [ ] Not verifiable in the sandbox (no browser): how the pages look and feel. The server runs in
+- [x] (2026-12-21) Not verifiable in the sandbox (no browser): how the pages look and feel. The server runs in
       the sandbox on port 8000; the developer publishes the port and reports what is wrong.
-- [ ] On the cluster (J1.11): `$launch report $pipeline` as a job; `sync.sh`; then
+- [x] (2026-12-21) On the cluster (J1.11): `$launch report $pipeline` as a job; `sync.sh`; then
       `launch.sh serve` on the pulled folder.
 
 ## V. The report pages: a standard rows table, and charts that outliers do not squeeze (§7)
@@ -1176,7 +1186,7 @@ Result (2026-12-15, sandbox):
       label; the axis without labels that collide with those of the end bars.
 - [x] Sandbox, on the real data: the charts' ranges and end bars, a page 100,000 rows in, the
       timings in plan §7.
-- [ ] Not verifiable in the sandbox (no browser): how the table and the charts look. The developer
+- [x] (2026-12-21) Not verifiable in the sandbox (no browser): how the table and the charts look. The developer
       opens the pages and reports what is wrong.
 
 ## W. A filter condition on the dataset (plan "Left for later")
@@ -1185,16 +1195,16 @@ Asked about on 2026-12-15: can the pipeline's filters filter by dataset? Not yet
 conditions name step columns only, and the page's dataset tick boxes change what is looked at,
 not the `keep:` lines. Option 1 of the answer was chosen for the todo: drop or keep whole datasets.
 
-- [ ] `core/filtering.py`: a condition may name `corpus` (no step prefix) with `in` or `not_in` and
+- [x] (2026-12-21, superseded by W2) `core/filtering.py`: a condition may name `corpus` (no step prefix) with `in` or `not_in` and
       a list of corpus names; the default filter reads it from the table's corpus column. A row
       always has a corpus, so `missing` does not apply to it.
-- [ ] `core/config.py`: a corpus condition is checked at load time: `in` or `not_in` only, and every
+- [x] (2026-12-21, superseded by W2) `core/config.py`: a corpus condition is checked at load time: `in` or `not_in` only, and every
       name is a corpus of the pipeline's `files` (a typo is an error, not an empty filter).
-- [ ] `filter.yaml` records the condition like any other; `status` compares it like any other.
-- [ ] The report page: when some datasets are not ticked, the `keep:` lines gain
+- [x] (2026-12-21, superseded by W2) `filter.yaml` records the condition like any other; `status` compares it like any other.
+- [x] (2026-12-21, superseded by W2) The report page: when some datasets are not ticked, the `keep:` lines gain
       `{column: corpus, in: [...]}` (or `not_in`, whichever lists fewer names); a configured
       filter's corpus condition ticks the datasets when the page opens on it.
-- [ ] README of the step and plan §4 ("filters"): the corpus condition, with php and the title
+- [x] (2026-12-21, superseded by W2) README of the step and plan §4 ("filters"): the corpus condition, with php and the title
       corpora as the example.
 
 ### W2. Built another way on 2026-12-17: a step of its own
@@ -1228,7 +1238,7 @@ stay open in case the tick boxes should print `keep:` lines.
       scripture: 3,393,865 rows); a second `length_statistics` filter `strict` reads `basic`
       (minimum and maximum length, ratio, non-letter share, matching numbers and brackets, repeated
       runs), and `language_id/jpn_cmn` reads it. Starting values, to be tried on the report pages.
-- [ ] `steps/dataset_selection/test_step.py`: not written (2026-12-17: code only).
+- [x] (2026-12-21, moved to X3) `steps/dataset_selection/test_step.py`: not written (2026-12-17: code only).
 
 **Result (2026-12-17).** The pipeline yaml loads with the step, and on four made-up row ids the
 column and the condition come out as expected (file ids 15, 19 and 20 left out: 18 corpora stay;
@@ -1248,33 +1258,212 @@ the data.
 - [x] The rows box offers only the step's input and the inputs of its filters, since the step has
       values for no other rows: `all` only when the step was asked for all rows. The page opens on
       the filters' input when they share one, else on the step's input.
-- [ ] `core/test_report_engine.py`, `core/test_report_server.py` and the page harness still expect
+- [x] (2026-12-21, moved to X3) `core/test_report_engine.py`, `core/test_report_server.py` and the page harness still expect
       the other-step option and the old list of row lists: not updated, not run.
 
 **Result (2026-12-17).** The page's script parses and the server module imports. On the made-up
 three-corpus pipeline the `deduplicate` page offers `dataset_selection/selected` alone and opens on
 it; the `dataset_selection` page offers `all`. Not looked at in a browser.
 
+### W4. Several steps on a report page, asked for on 2026-12-17
+
+- [x] Every step of the pipeline has a tick box on a step's page. A ticked step's columns and
+      configured filters are added to the page (`also` in the page's requests, `?with=` in the
+      address); the page's own step is always ticked, a step without values cannot be.
+- [x] The page is built again in place: the columns that stay keep their conditions, the columns
+      of an added step get those of its filters (the tighter threshold wins on a shared column),
+      unticked datasets stay unticked.
+- [x] The page opens on the row list of the most restricted ticked step: of the row lists the
+      steps' own pages open on, the one with the fewest rows (`StepPage.default_rows`). The rows
+      box offers the inputs of the ticked steps and of their filters; `all` only when every ticked
+      step was asked for all rows. A chosen row list stays while it is still offered.
+- [x] A column whose name two ticked steps share is called `<step>.<column>` in the rows table, the
+      chart and the pointer's box.
+- [x] The rows that fail a column's conditions are taken from a kept state with the same
+      conditions on that column, so a change of one control goes through one column.
+- [x] **Taken back on 2026-12-21 (the developer's decision): the page writes one `keep:` list
+      again, over the columns of every ticked step, as `<step>.<column>` (`keep_lines`).** What was
+      built: the conditions are written as one filter entry per step, to paste under that step's
+      `filters:`: a name to fill in, `input:` the page's row list, the conditions on the step's own
+      columns, and `missing: drop` when a row of the page has no value in one of them
+      (`filter_entries`, in place of one `keep:` list over the columns of every step).
+- [x] (2026-12-21, moved to X3) `core/test_report_engine.py`, `core/test_report_server.py` and the page harness: not updated
+      and not run (`describe` now gives `steps` as `{name, has_values}`, and `also`; the steps in
+      the header are tick boxes; `yaml` is the filter entries).
+
+**Result (2026-12-17).** Tried once with node on the ten made-up rows (two steps, the second
+filtering the first one's row list): ticking the second step adds its columns and filter and moves
+the page to that row list, unticking goes back, a slider set before the tick stays. Not looked at
+in a browser, not run on the data. The filter entries of a page with two steps (one without
+values for two rows) were pasted under their steps and run: together they keep the page's rows.
+
+### Done when (W4)
+- [x] (2026-12-21, moved to X3) Engine, on made-up rows with two steps whose filters follow each other: the kept rows of the
+      page with both steps equal those of the pipeline's two filters; `default_rows` is the row
+      list with the fewest rows; a step without values is refused with its name.
+- [x] (2026-12-21, moved to X3) Page, with node: a tick adds the step's columns and conditions and keeps a slider that was
+      moved; an untick removes them; the rows box and the address follow.
+- [x] (2026-12-21, moved to X5) On the full data (your machine): a change of one control with every scored step ticked is
+      timed on the widest row list, and the memory of the server is looked at. Not measured.
+
 ### Done when (W2)
-- [ ] On made-up rows in three corpora: the column holds each row's corpus; `exclude_file_ids`
+- [x] (2026-12-21, moved to X3) On made-up rows in three corpora: the column holds each row's corpus; `exclude_file_ids`
       keeps exactly the rows of the other files, alone and with a `keep:` condition; `[]` keeps
       every row; an unknown file id fails with its value in the message.
-- [ ] `deduplicate` on made-up rows in three corpora with one left out: the counts equal those of
+- [x] (2026-12-21, moved to X3) `deduplicate` on made-up rows in three corpora with one left out: the counts equal those of
       the same rows ingested without that corpus; the left-out rows have no value; a changed
       selection stops `compute` with the folder to remove in the message; values without
       `counted_rows.json` pass when the input holds every row and stop when it does not.
-- [ ] The step's page opens on `selected` with the left-out datasets not ticked among the values
+- [x] (2026-12-21, moved to X3) The step's page opens on `selected` with the left-out datasets not ticked among the values
       of `dataset` (the page test with node).
-- [ ] Cluster: `compute` and `filter` on the real data; the rows kept per dataset equal the
+- [x] (2026-12-21) Cluster: `compute` and `filter` on the real data; the rows kept per dataset equal the
       report's rows per dataset for the files that stay, and 0 for the others. With
       `exclude_file_ids: []`, `compute deduplicate` finds nothing to do and `exact_pair` keeps the
       26,728,041 rows it kept on 2026-12-15.
 
 ### Done when
-- [ ] On made-up rows in two corpora: `in` and `not_in` keep exactly the rows of the named corpora,
+- [x] (2026-12-21, superseded by W2) On made-up rows in two corpora: `in` and `not_in` keep exactly the rows of the named corpora,
       alone and with a condition on a column; an unknown corpus name fails at load time with its
       name in the message.
-- [ ] The page's `keep:` lines for a selection of datasets, pasted into a filter, keep the rows
+- [x] (2026-12-21, superseded by W2) The page's `keep:` lines for a selection of datasets, pasted into a filter, keep the rows
       the page counts; a configured corpus condition opens with the same datasets ticked.
-- [ ] Cluster (J2 or later): a filter that drops php and the title corpora on the real data;
+- [x] (2026-12-21, superseded by W2) Cluster (J2 or later): a filter that drops php and the title corpora on the real data;
       its counts per corpus equal those of the report page.
+
+## X. What is left (2026-12-21)
+
+The open work of the feature, taken one subgroup at a time. Commit subject:
+`17_dataset_preprocessing-X<n>: <summary>`.
+
+### X1. Export: training files from a filter's rows (was I, and P's subsets; plan §8)
+
+- [x] Scope and name, decided by the developer on 2026-12-21: the rows of one row list written as
+      they are, with no recipe (no `sort_by`, `pool`, `take`, `method`, `seed`) and no report of
+      its own; the command is `export`, and `subset` goes.
+- [x] `core/export.py`, called by `launch.sh export <pipeline yaml> <row list>`: writes
+      `exports/<step>.<filter name>/<step>.<filter name>.jpn` and `.zho` (text unchanged, in the
+      order of the ingest) and `export.yaml` (row list, digest, rows per corpus, checksums; written
+      last). A carriage return inside a row stops it with the row's id. **Written, not run.**
+- [x] `core/runner.py`: the `export` command as a single CPU job; refused while a filter in the row
+      list's chain of inputs is not up to date (`filters_not_up_to_date`); `status` lists the
+      exports and whether their row list changed since. **Written, not run.**
+- [x] `subset` removed: the command, `subsets/<name>` as a row-list name (config, rows, store), the
+      store's subset paths, `conf/subsets/`.
+- [x] README "Training files (`export`)", with the dataset yaml example; plan §8 rewritten.
+- [ ] **(cluster)** The first export, of the row list that X2 ends with.
+
+#### Done when (X1)
+- [x] (2026-12-21) `core/test_export.py` on made-up rows, against values worked out by hand (written and run
+      with X3; 6 tests):
+  - the two files hold exactly the text of the row list's rows, in the order of the ingest, for a
+    row list that spans two shards and has no row in a third; `export.yaml` has the rows per corpus;
+  - a second run gives the same two checksums;
+  - a carriage return in one side stops it with that row's id and leaves no `export.yaml`;
+  - `export` is refused when the row list's filter has other parameters in the yaml than it ran
+    with, and when a filter before it was run again with another threshold; it passes once the
+    filters were run again in the order the message gives;
+  - `status` shows the export up to date, out of date after its filter kept other rows, and "not
+    finished" for a folder without `export.yaml`.
+- [ ] On the cluster: `wc -l` of both files equals the rows `status` shows for the filter;
+      `sha256sum` of both equals `export.yaml`; a second export gives the same checksums.
+- [ ] Text unchanged, on the cluster: the exact pair hash of the written lines equals the
+      `pair_exact` hash that `deduplicate` stored for the same row ids.
+- [ ] A training run reads the files: a `DRYRUN=1 bash egs/launch.sh sft <experiment yaml>` with
+      the dataset yaml composes, and the first log lines of a short run show as many training rows
+      as `export.yaml` has.
+
+### X2. Filters on the model scores (was M's filter)
+
+The chain of filters ends at `language_id/jpn_cmn`. `cometkiwi22/upper_half` is the plan's example
+and was never run; `labse_similarity`, `laser_similarity`, `cometkiwi23_xl`, `xcomet_xl` and
+`xcomet_xxl` have no filter.
+
+- [ ] The developer's thresholds from the report pages go into the pipeline yaml: the filter
+      entries the pages write, pasted under their steps, each with its `input:`.
+- [ ] **(cluster)** `launch.sh filter` for each, in the order of their inputs; `status`.
+- [ ] The row list that the export takes is named in X1's recipe.
+
+#### Done when (X2)
+- [ ] `status` shows every new filter up to date, with no stale filter before it in the chain.
+- [ ] The rows each filter keeps equal the count its report page showed for the same conditions
+      on the same row list (the pages count on all rows); the counts are noted.
+
+### X3. Tests left out while the code was written (was W2, W3, W4)
+
+- [x] (2026-12-21) The tests that the removal of `subsets/<name>` broke (X1; not updated, not run): the
+      made-up pipeline of `core/testing_support.py` (a filter input `subsets/pool`), and the lines
+      of `test_config.py`, `test_rows.py`, `test_store.py` and `test_report.py` that name a subset.
+- [x] (2026-12-21) `core/test_export.py` (X1's "Done when").
+- [x] (2026-12-21) `steps/dataset_selection/test_step.py`, on made-up rows in three corpora: the column holds
+      each row's corpus; `exclude_file_ids` keeps exactly the rows of the other files, alone and
+      with a `keep:` condition; `[]` keeps every row; an unknown file id fails with its value in
+      the message.
+- [x] (2026-12-21) `deduplicate` on made-up rows in three corpora with one left out: the counts equal those of
+      the same rows ingested without that corpus; the left-out rows have no value; a changed
+      selection stops `compute` with the folder to remove in the message; values without
+      `counted_rows.json` pass when the input holds every row and stop when it does not.
+- [x] (2026-12-21) `core/test_report_engine.py`, `core/test_report_server.py` and the page harness brought up to
+      the pages as they are: no other-step option, the row lists a page offers (W3); `describe`
+      gives `steps` as `{name, has_values}` and `also`, the steps in the header are tick boxes,
+      `yaml` is one `keep:` list over the columns of every ticked step (W4).
+- [x] (2026-12-21) Engine, on made-up rows with two steps whose filters follow each other: the kept rows of the
+      page with both steps equal those of the pipeline's two filters; `default_rows` is the row
+      list with the fewest rows; a step without values is refused with its name.
+- [x] (2026-12-21) Page, with node: a tick adds the step's columns and conditions and keeps a slider that was
+      moved; an untick removes them; the rows box and the address follow; a step's page opens on
+      `selected` with the left-out datasets not ticked among the values of `dataset`.
+
+#### Done when (X3)
+- [x] (2026-12-21) Every test file of `core/`, `steps/` and `tools/` passes in the Linux environment of the
+      sandbox, and the number of tests per file is noted here: 167 tests in 21 files.
+      `core/`: config 9, end_to_end 6, export 6, filter 10, ingest 13, report 8, report_engine 11,
+      report_lengths 11, report_server 7, rows 6, runner 18, scoring 4, store 11.
+      `steps/`: comet_quality 7, dataset_selection 3, deduplicate 9, labse_similarity 5,
+      language_id 11, laser_similarity 4, length_statistics 4. `tools/`: compare_sample_with_full 4.
+      The controls with a real model skip themselves in the sandbox; they run on the cluster.
+- [x] (2026-12-21) Each new test fails when the behaviour it checks is broken on purpose (one change per test,
+      taken back afterwards): 31 changes on a scratch copy, each caught. Export 7 (target written from
+      the source, rows reversed, no stop on a carriage return, an old record left, a count off by one,
+      an empty and a foreign row list accepted), runner 4, store 1, `dataset_selection` 3,
+      `deduplicate` 4, engine 6, page 6 (a tick adds nothing, a moved slider lost, an added step's
+      filters not set, the rows box ignored, a step without values tickable, the address without the
+      ticked steps).
+
+### X4. Docs (was Q)
+
+- [x] (2026-12-21) `dataset_preprocessing/README.md`: read once more against the code after X3 (the export's
+      section was written in X1). Rewritten shorter, as the developer asked: install with the check
+      of a new environment, the models, use (the commands in order), filters, export, report pages,
+      adding a step, tests. The seven step READMEs have the same form: install, use, columns,
+      filters, report page, limits, tests.
+- [x] (2026-12-21) `plan.md` (a new "As built" section holds the counts and speeds; GPU memory was not recorded): measured numbers that replace estimates (rows per second and GPU memory per model
+      in R2, what each filter removed); risks that were settled are marked; §9 (the check against
+      published annotations) and the `corpus` filter condition are marked as not built, with
+      `dataset_selection` named in the condition's place.
+- [x] (2026-12-21) `plan.md`: the passages that still speak of subsets (the decisions at the top, "Build order",
+      "Left for later", the risks, "Tests", "Docs") and the `wmt24_jpn-zho_annotations.yaml` line
+      of the folder tree.
+- [x] (2026-12-21) `decisions.md`: one entry now that the design has held up on the full data (two-pass steps,
+      row ids, the environments, plain YAML, one step at a time).
+- [x] (2026-12-21) Commit message presented.
+
+#### Done when (X4)
+- [x] (2026-12-21) Every command the README gives for the export composes with `DRYRUN=1`: run in the sandbox
+      against the pulled work folder, which was left unchanged. `export ... language_id/jpn_cmn`
+      prints its sbatch command; `export ... xcomet_xxl/roughly_one_million` is refused there with
+      "Run its filter first", as it should be before X2's filters are run on the cluster.
+- [x] (2026-12-21) No number in `plan.md` is still marked as an estimate where a run measured it. Left as
+      estimates, since no run recorded them: the GPU memory per model (R2) and the size of the
+      model environments on disk (R16).
+
+### X5. Dropped on 2026-12-21 (the developer's decision)
+
+- [x] (2026-12-21, dropped) R17, counts only, on an existing run's `test0.pred.trg`: whether today's models already
+      write Traditional characters (`grep -c -E '這|們|說|對|麼|沒' <file>` against
+      `grep -c -E '这|们|说|对|么|没' <file>`).
+- [x] (2026-12-21, dropped) Half precision against full precision on a few thousand rows of one shard: the scores agree
+      to three significant figures (the plan's claim from [Zouhar24]); the largest difference is
+      noted. The control in `comet_quality/test_step.py` compares them on 16 made-up pairs.
+- [x] (2026-12-21, dropped) The report page on the full data (the developer's machine): a change of one control with
+      every scored step ticked is timed on the widest row list, and the memory of the server is
+      looked at.

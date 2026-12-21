@@ -3,7 +3,7 @@
 #
 #   bash dataset_preprocessing/install.sh <cpu|comet_quality|laser_similarity|labse_similarity>
 #
-# cpu: the environment shared by the CPU steps and by ingest, filter, report, serve and subset.
+# cpu: the environment shared by the CPU steps and by ingest, filter, report, serve and export.
 #      Defined in core/environment.yaml.
 # comet_quality, laser_similarity, labse_similarity: one environment per GPU step, defined in
 #      steps/<name>/environment.yaml.

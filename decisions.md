@@ -428,3 +428,38 @@ shares with SFT moved, unchanged, into `hfmt/train_common.py`. Examples: `egs/sy
 - **Also:** `grid.py` refuses an absolute `checkpoint` path that doesn't exist (any flow);
   `tools/run_status.py` finds experiments with `- ../dataset`-style defaults and tells apart pair folders
   that share run_names by `output_root`.
+
+## 2026-12-21: Dataset preprocessing: columns computed once, filters as row lists, export of one filter (17_dataset_preprocessing)
+
+**Decision:** `dataset_preprocessing/` scores and filters bitext in its own top-level folder, launched by
+its own `launch.sh` (`ingest`, `compute`, `filter`, `report`, `export`, `status`, `serve`). Recorded now
+that every step has run on the full WMT25 Japanese-Chinese data (27.4M rows) and the filters chosen on
+the report pages give the training sets. Design: `features/17_dataset_preprocessing/plan.md`.
+
+- **Two passes.** A step computes its columns once per row (slow, an sbatch array over shards, resumed
+  by the same command). A filter is conditions on columns and is run again at will. So a threshold
+  changes without a GPU, and a model is never run twice on a row.
+- **A row id is (file id, line) of the raw file**, and a filter's output is a list of row ids. Filters
+  chain by naming another filter's row list as their input, and may use any step's columns
+  (`<step>.<column>`). Text is never rewritten.
+- **One conda environment per model step**, the CPU steps share one. COMET, LASER (fairseq from 2022)
+  and sentence-transformers do not install together, and a problem in one must not block another.
+  Every new environment is checked before a launch (import as a job does it, then the step's test with
+  the real model on a GPU node): three faults on 2026-12-17 were found only that way.
+- **Plain YAML, no Hydra, one step launched at a time by name.** The pipeline yaml lists files, steps
+  and filters; there are no sweeps or groups to compose, and the developer reads a step's report
+  before deciding the next. The runner is a small in-repo one that submits and returns, like
+  `egs/launch.sh`.
+- **Reports are pages served from all rows** (a local FastAPI server on the pulled work folder), built
+  from the columns a step declares. A page with a sample inside it was built first and replaced: it
+  could only estimate what several conditions keep.
+- **Leaving datasets out is a step** (`dataset_selection`), not a condition in every filter, and
+  `deduplicate` counts copies among the selected datasets, so it is computed again when the selection
+  changes.
+- **`export` writes one filter's row list as the two training files and has no settings.** The planned
+  subset recipe (pool, sort, sample, seed) was not built: a different training set is another filter,
+  so the pipeline yaml alone says which rows a training file holds. An export is refused while a
+  filter before it is out of date.
+- **Dropped:** the check of the quality models against published WMT24 annotations (thresholds were
+  set on the pages with all six scores side by side), further work on requeued tasks, and the
+  half-against-full precision comparison on real rows.

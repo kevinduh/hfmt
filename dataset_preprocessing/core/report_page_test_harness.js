@@ -7,8 +7,10 @@
 // page has asked and drawn everything; and prints what the page then shows, as JSON.
 //
 // A scenario: {step, search, preset, press, datasets, conditions, click, logarithmic, which, sort_clicks, every_column,
-// page_to, page_number, page_size, sort_clicks, click_after, hover}. sort_clicks: headings of the rows table to click,
-// as a column name or "row"; click_after: a column to click after the table's controls.
+// page_to, page_number, page_size, sort_clicks, click_after, tick, untick, rows_list, hover}. sort_clicks: headings of
+// the rows table to click, as a column name or "row"; click_after: a column to click after the table's controls.
+// tick, untick: steps whose tick box in the header is set or cleared; rows_list: a row list chosen in the rows box.
+// What the page shows after each of these three is in after_tick, after_untick and after_rows_list.
 "use strict";
 const fs = require("fs");
 
@@ -24,16 +26,18 @@ function FakeElement(tag) {
   this.tag = tag; this.children = []; this.handlers = {}; this.className = ""; this.textContent = ""; this.innerHTML = "";
   this.value = ""; this.checked = false; this.style = {};
 }
+FakeElement.prototype.replaceChildren = function () { this.children = []; };
 FakeElement.prototype.appendChild = function (child) { this.children.push(child); return child; };
 FakeElement.prototype.addEventListener = function (name, handler) { this.handlers[name] = handler; };
 FakeElement.prototype.fire = function (name, event) { this.handlers[name].call(this, event); };
 
 async function runPage(scenario) {
-  const elements = {}, requests = [], visited = [];
+  const elements = {}, requests = [], visited = [], addresses = [];
   const get = function (id) { if (!elements[id]) elements[id] = new FakeElement(id); return elements[id]; };  // an element the page never touched reads as empty
   const fakeDocument = {getElementById: get, createElement: function (tag) { return new FakeElement(tag); }};
   const fakeWindow = {innerWidth: 1400, location: {pathname: "/step/" + encodeURIComponent(scenario.step), search: scenario.search || "",
-                                                   assign: function (address) { visited.push(address); }}};
+                                                   assign: function (address) { visited.push(address); }},
+                      history: {replaceState: function (_state, _title, address) { addresses.push(address); }}};
   const fakeFetch = function (address, options) { requests.push(address); return fetch(server + address, options); };
   get("which").value = "cut";
   new Function("document", "window", "fetch", script)(fakeDocument, fakeWindow, fakeFetch);
@@ -65,7 +69,8 @@ async function runPage(scenario) {
             wide: get("chart-sliders").children.map(function (line) { return line.children[2].textContent; }),
             wide_display: get("chart-sliders").style.display, wide_padding: [get("chart-sliders").style.paddingLeft, get("chart-sliders").style.paddingRight],
             stops: report.info().columns.map(function (column, k) { return column.kind === "number" ? report.stops(k) : null; }),
-            steps: get("steps").children.map(function (child) { return [child.tag, child.textContent, child.href || ""]; }),
+            steps: report.steps.map(function (entry) { return [entry.name, entry.tick.checked, !!entry.tick.disabled]; }),
+            columns: report.info().columns.map(function (column) { return column.name; }), address: addresses[addresses.length - 1],
             rows_list: get("rows-list").value, rows_lists: options("rows-list").map(function (option) { return option[0]; }),
             left_out: get("left-out").textContent,
             datasets: report.datasets.map(function (entry) { return [entry.chip.children[1].textContent, entry.tick.checked, entry.chip.className]; }),
@@ -138,7 +143,18 @@ async function runPage(scenario) {
   if (scenario.click_after) { report.controls[columnIndex(scenario.click_after)].box.fire("click"); await report.settled(); }
   await report.settled();
   Object.assign(shown, state());
-  if (scenario.rows_list) { get("rows-list").value = scenario.rows_list; get("rows-list").fire("change"); shown.visited = visited.slice(); }
+  // The steps' tick boxes and the rows box: the page is built again in place, and what it then shows is kept apart.
+  const setSteps = async function (names, ticked) {
+    for (const name of names) {
+      const entry = report.steps.find(function (one) { return one.name === name; });
+      if (!entry) throw new Error("the page has no step " + name);
+      entry.tick.checked = ticked; entry.tick.fire("change");
+      await report.settled();
+    }
+  };
+  if (scenario.tick) { await setSteps(scenario.tick, true); shown.after_tick = state(); }
+  if (scenario.untick) { await setSteps(scenario.untick, false); shown.after_untick = state(); }
+  if (scenario.rows_list) { get("rows-list").value = scenario.rows_list; get("rows-list").fire("change"); await report.settled(); shown.after_rows_list = state(); }
   if ("hover" in scenario) {
     // the pointer over a bar: at once its counts, then its rows; then over the chart's background; then gone
     get("chart").fire("mousemove", {target: {getAttribute: function () { return String(scenario.hover); }}, clientX: 300, clientY: 200});

@@ -152,7 +152,7 @@ def test_a_table_and_a_chart_for_a_step_section():
     relative_path, image = report._save_figure(report.bar_figure({"made-up bar": 3}, "A made-up chart"), out_dir, "made up/chart")
     assert relative_path == os.path.join("figures", "made_up_chart.png") and os.path.getsize(os.path.join(out_dir, relative_path)) > 1000
     assert image.startswith('<img alt="made up/chart" src="data:image/png;base64,')  # the picture is inside the page
-    assert report.parse_row_list_names(" a/b , subsets/c ") == ["a/b", "subsets/c"]
+    assert report.parse_row_list_names(" a/b , c/d ") == ["a/b", "c/d"]
 
 
 # ----------------------------------------------------------------------------------------------

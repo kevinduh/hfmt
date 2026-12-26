@@ -210,7 +210,7 @@ steps:
     array_tasks: 4    
     filters:
       roughly_one_million:
-        input: language_idupper_halfupper_half/jpn_cmn
+        input: language_id/jpn_cmn
         keep:
           - {column: score, at_least: 0.5625}
       roughly_one_hundred_thousand:

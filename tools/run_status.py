@@ -4,10 +4,17 @@ each unfinished one.
 
     python tools/run_status.py egs/mmtc/fr-en/outputs                  # every run folder + fix commands
     python tools/run_status.py egs/mmtc/fr-en/outputs --slurm exclude=<node> --slurm gres=gpu:a100:1
+    python tools/run_status.py egs/mmtc/fr-en/outputs --exclude-failed-nodes   # commands avoid failed jobs' nodes
+    python tools/run_status.py egs/mmtc/fr-en/outputs --relaunch --exclude-failed-nodes   # + run those commands
     python tools/run_status.py egs/mmtc/fr-en/outputs --delete-checkpoints  # + delete finished runs' checkpoints
     python tools/run_status.py egs/mmtc                 # every pair's run folders + experiments not launched
 
-Read-only unless --delete-checkpoints (which asks first): it prints the commands, you review and run them (from the repo root, on a login node). A run
+Read-only unless --delete-checkpoints or --relaunch (both ask first): it prints the commands, you review and
+run them (from the repo root, on a login node). --relaunch runs, after the report, the commands of the folders
+counted under "Nodes of failed jobs": those whose last job (training, or inference once model/ exists) is
+FAILED or NODE_FAIL in sacct. A cancelled or timed-out job is never relaunched, nor is a folder without a
+sacct record, a "delete ..." one (bad_checkpoint, bad_model) or an experiment not launched. It needs squeue,
+so that a job still queued or running isn't launched twice. A run
 folder is any folder with a run_config.yaml (written by hfmt/grid.py); folders under a complete/ folder
 (where finished runs are moved) are skipped, unless complete/ itself is passed. Its state, from its files
 and Slurm:
@@ -31,7 +38,10 @@ value per test set. MATCH checks that inference reproduces training: "yes" = equ
 test<i>.pred.trg files; "NO: ..." = what differs (counts of differing lines); "decode differs" = inference
 used other decode.* or data.test settings, so the two aren't comparable.
 --slurm KEY=VALUE replaces that slurm setting of the saved config in the commands (partition, gres, time,
-mem_gb, cpus, constraint, exclude). Without squeue/sacct (or with --no-slurm), queued jobs aren't detected.
+mem_gb, cpus, constraint, exclude). --exclude-failed-nodes adds the nodes listed under "Nodes of failed jobs"
+(every node a FAILED or NODE_FAIL job of an unfinished run ran on, whatever its error) to each command's
+excluded nodes: those of --slurm exclude=..., else the saved slurm.exclude. --relaunch runs the commands as
+they are printed, so with these two options too. Without squeue/sacct (or with --no-slurm), queued jobs aren't detected.
 Experiments not launched: the experiment yamls (defaults starting with config and a dataset yaml, e.g.
 `dataset` or `../dataset`; in a folder searched or holding a searched outputs/ folder) with fewer run folders
 of their run_name and output_root (outputs/ or complete/) than grid points (hydra.sweeper.params; 1 for a
@@ -107,6 +117,8 @@ ACTIVE_OR_DONE = {"running", "pending", "finished", "inf_running", "inf_pending"
 # Earlier, a full run's log already has the Trainer's reload warning while model/ is being dev-checked, and
 # that check (model/training_info.yaml) is what decides it.
 TRAINING_DONE = {"finished", "no_inference", "inf_running", "inf_pending"}
+FAILED_JOB_STATES = ("FAILED", "NODE_FAIL")   # sacct: a job that died by itself (not CANCELLED, TIMEOUT, ...)
+RELAUNCHED = {"failed", "not_started", "interrupted", "no_inference"}   # --relaunch: fix command is a launch
 FIX_TITLES = {
     "no_inference": "decode the test sets of the trained model (written to <run>/inf/<inf_name>/)",
     "bad_model": "model/ was cut off while saving: training didn't finish",
@@ -120,16 +132,26 @@ FIX_TITLES = {
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Status of SFT run folders (training and test inference), and "
-                                            "the command to fix each unfinished one (prints only).")
+                                            "the command to fix each unfinished one (prints only, unless "
+                                            "--relaunch or --delete-checkpoints).")
     p.add_argument("dirs", nargs="+", help="folders to search for run folders, e.g. egs/mmtc/fr-en/outputs")
     p.add_argument("--slurm", action="append", default=[], metavar="KEY=VALUE",
                    help="slurm setting for the printed commands, replacing the saved one, e.g. "
                         "exclude=<node> or gres=gpu:a100:1 (repeatable)")
+    p.add_argument("--exclude-failed-nodes", action="store_true",
+                   help="add the nodes of failed jobs (the report's \"Nodes of failed jobs\") to the "
+                        "excluded nodes of the printed commands")
+    p.add_argument("--relaunch", action="store_true",
+                   help="after the report, run the printed commands of the folders whose last job failed "
+                        "(sacct FAILED or NODE_FAIL: the report's \"Nodes of failed jobs\"; never a "
+                        "cancelled one; asks first; needs squeue)")
     p.add_argument("--no-slurm", action="store_true", help="don't call squeue/sacct")
     p.add_argument("--delete-checkpoints", action="store_true",
                    help="after the report, delete the checkpoint-*/ folders it lists as deletable "
                         "(asks first)")
     args = p.parse_args(argv)
+    if args.relaunch and args.no_slurm:
+        p.error("--relaunch needs squeue: without it a job still queued or running would be launched twice")
     overrides = []
     for item in args.slurm:
         key, sep, value = item.partition("=")
@@ -553,8 +575,13 @@ def _gb(n_bytes):
     return f"{n_bytes / 1024 ** 3:.1f} GB"
 
 
-def fix_command(state, info, overrides=()):
-    """The command for an unfinished folder (None if there's nothing to run)."""
+def fix_command(state, info, overrides=(), exclude_nodes=()):
+    """The command for an unfinished folder (None if there's nothing to run). `exclude_nodes` are added to
+    the folder's excluded nodes: those of `overrides`, else its saved slurm.exclude."""
+    if exclude_nodes:
+        current = dict(overrides).get("exclude") or info["slurm"].get("exclude")
+        nodes = ([current] if current else []) + [n for n in exclude_nodes if n not in (current or "").split(",")]
+        overrides = [(k, v) for k, v in overrides if k != "exclude"] + [("exclude", ",".join(nodes))]
     rc = shlex.quote(os.path.join(info["path"], "run_config.yaml"))
     launch_overrides = "".join(" " + shlex.quote(f"slurm.{k}={v}") for k, v in overrides)
     if state == "interrupted":
@@ -574,6 +601,46 @@ def fix_command(state, info, overrides=()):
     if state == "bad_model":
         return f"# delete {shlex.quote(os.path.join(info['path'], 'model'))}, then run this tool again"
     return None
+
+
+def _job_failed(state, job):
+    """Whether an unfinished folder's last job (its sacct record, None if unknown) failed by itself on a node."""
+    return bool(job and job["node"] and state not in ACTIVE_OR_DONE and job["state"] in FAILED_JOB_STATES)
+
+
+def failed_job_nodes(states, jobs):
+    """(node, count) of the unfinished folders' FAILED and NODE_FAIL jobs (their sacct records), most first."""
+    return Counter(j["node"] for s, j in zip(states, jobs) if _job_failed(s, j)).most_common()
+
+
+def relaunch_commands(infos, states, jobs, overrides=(), exclude_nodes=()):
+    """The commands --relaunch runs: the fix commands of the folders counted by failed_job_nodes (last job
+    FAILED or NODE_FAIL, so never a cancelled one) whose fix is a launch (RELAUNCHED), not a deletion."""
+    return [fix_command(state, info, overrides, exclude_nodes) for info, state, job in zip(infos, states, jobs)
+            if _job_failed(state, job) and state in RELAUNCHED]
+
+
+def relaunch(commands):
+    """Run `commands` (relaunch_commands) from the repo root after a "y" on stdin. Each prints its own output;
+    one that fails doesn't stop the others."""
+    if not commands:
+        print("\nNothing to relaunch.")
+        return
+    print(f"\nTo relaunch ({len(commands)}):")
+    print("\n".join(commands))
+    try:
+        answer = input(f"\nRun these {len(commands)} commands? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != "y":
+        print("Nothing launched.")
+        return
+    failed = 0
+    for command in commands:
+        print(f"\n$ {command}", flush=True)
+        failed += subprocess.run(command, shell=True, cwd=ROOT, env={**os.environ, "HFMT_ROOT": ROOT},
+                                 check=False).returncode != 0
+    print(f"\n{len(commands) - failed} of {len(commands)} commands succeeded.")
 
 
 # --- report ------------------------------------------------------------------
@@ -616,12 +683,13 @@ def _row(info, state, row, job, start=os.curdir):
             info["match"] or "-", slurm, reason or ""]
 
 
-def report(infos, states, rows, jobs, overrides=(), base=None, slurm_note="", deletable=(), unlaunched=()):
+def report(infos, states, rows, jobs, overrides=(), base=None, slurm_note="", deletable=(), unlaunched=(),
+           exclude_failed_nodes=False):
     """The printed report: per run_name counts, every folder (training and inference), failure nodes,
     inference that doesn't reproduce training, deletable checkpoints, fix commands. `rows`/`jobs`: each
     folder's squeue row / sacct record of the job its row reports (inference_stage); `deletable`: (info,
     bytes) of the folders whose checkpoints may go; `unlaunched`: launch_status's (experiment, run folders).
-    FOLDER is relative to `base`."""
+    FOLDER is relative to `base`. `exclude_failed_nodes`: the fix commands exclude the failure nodes."""
     start = base or os.curdir
     lines = [f"{len(infos)} run folder(s)" + (f" under {os.path.relpath(base)}" if base else "") + slurm_note, ""]
     by_name = defaultdict(Counter)
@@ -638,11 +706,15 @@ def report(infos, states, rows, jobs, overrides=(), base=None, slurm_note="", de
               "SLURM JOB / NODE / STATE", "REASON"]
     lines += ["", _table([header] + [_row(*x, start) for x in zip(infos, states, rows, jobs)])]
 
-    failed_nodes = Counter(j["node"] for s, j in zip(states, jobs)
-                           if j and j["node"] and s not in ACTIVE_OR_DONE and j["state"] in ("FAILED", "NODE_FAIL"))
+    failed_nodes = failed_job_nodes(states, jobs)
     if failed_nodes:
-        lines += ["", "Nodes of failed jobs: " + ", ".join(f"{n} ({c})" for n, c in failed_nodes.most_common())
-                  + "  (several on one node: maybe a bad node -> --slurm exclude=<node>)"]
+        lines += ["", "Nodes of failed jobs: " + ", ".join(f"{n} ({c})" for n, c in failed_nodes)
+                  + ("  (excluded in the commands below)" if exclude_failed_nodes else
+                     "  (several on one node: maybe a bad node -> --slurm exclude=<node>, or "
+                     "--exclude-failed-nodes for all of them)")]
+    elif exclude_failed_nodes:
+        lines += ["", "--exclude-failed-nodes: sacct reports no node of a failed job, so nothing is excluded"]
+    exclude_nodes = [n for n, _ in failed_nodes] if exclude_failed_nodes else []
 
     differ = [os.path.relpath(info["path"], start) for info in infos if (info["match"] or "").startswith("NO")]
     if differ:
@@ -675,7 +747,7 @@ def report(infos, states, rows, jobs, overrides=(), base=None, slurm_note="", de
 
     fixes = defaultdict(list)
     for info, state in zip(infos, states):
-        command = fix_command(state, info, overrides)
+        command = fix_command(state, info, overrides, exclude_nodes)
         if command:
             fixes[state].append(command)
     for exp, n in unlaunched:
@@ -703,6 +775,9 @@ def main(argv=None):
     unlaunched = launch_status(experiments, infos + archived_infos)
 
     queue = None if args.no_slurm else queued_jobs()
+    if args.relaunch and queue is None:
+        sys.exit("run_status: --relaunch needs squeue: without it a job still queued or running would be "
+                 "launched twice")
     train_rows = [queue_row(info, queue) if queue else None for info in infos]
     inf_rows = [inf_queue_row(info, queue) if queue else None for info in infos]
     states = [classify(info, row, inf_row) for info, row, inf_row in zip(infos, train_rows, inf_rows)]
@@ -720,7 +795,11 @@ def main(argv=None):
                                                  for info in archived_infos]
     deletable = [(info, sum(folder_bytes(c) for c in checkpoint_folders(info)))
                  for info, row in candidates if checkpoints_deletable(info, row)]
-    print(report(infos, states, rows, jobs, args.slurm, base, note, deletable, unlaunched))
+    print(report(infos, states, rows, jobs, args.slurm, base, note, deletable, unlaunched,
+                 args.exclude_failed_nodes))
+    if args.relaunch:
+        exclude_nodes = [n for n, _ in failed_job_nodes(states, jobs)] if args.exclude_failed_nodes else []
+        relaunch(relaunch_commands(infos, states, jobs, args.slurm, exclude_nodes))
     if args.delete_checkpoints:
         delete_checkpoints(deletable)
 

@@ -39,8 +39,8 @@ type but holds no default values; defaults live in yaml only:
 * `conf/config.yaml`: the defaults list and project-wide settings (`slurm`, `wandb`, `inf_name`).
 * `conf/<group>/<option>.yaml`: swappable bundles, selected with `override <group>: <option>` in an
   experiment or `<group>=<option>` on the command line. Each file's header comment says what it is for.
-  * `train/`: the schedules. `default` is the default; `shortrun`, `midrun`, `longrun`, `full_finetune_short` and
-    `lora_anneal_short` are the others.
+  * `train/`: the schedules. `default` is the default; `shortrun`, `midrun`, `longrun`, `full_finetune_short`,
+    `lora_anneal_short`, `lora_large_data` and `lora_frequent_decode` are the others.
   * `peft/`: the fine-tuning method. `qlora_default` (4-bit base + LoRA), `lora_default` (bf16 base +
     LoRA), `full_finetune`, and per-model all-linear LoRA options (`lora_qwen3_5_all_linear`,
     `lora_gemma3_all_linear`, `lora_tiny_aya_all_linear`).
@@ -205,6 +205,8 @@ also shows the error line and the node, and points out nodes where several jobs 
 ```bash
 python tools/run_status.py egs/mmtc/fr-en/outputs                         # every run + fix commands
 python tools/run_status.py egs/mmtc/fr-en/outputs --slurm exclude=<node>  # fix commands avoid that node
+python tools/run_status.py egs/mmtc/fr-en/outputs --exclude-failed-nodes  # ... avoid every node a job failed on
+python tools/run_status.py egs/mmtc/fr-en/outputs --relaunch --exclude-failed-nodes  # ... and relaunch the runs whose job failed (asks first)
 python tools/run_status.py egs/mmtc                                       # all pairs, + experiments not launched
 ```
 

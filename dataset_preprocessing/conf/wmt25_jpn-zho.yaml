@@ -210,7 +210,7 @@ steps:
     array_tasks: 4    
     filters:
       roughly_one_million:
-        input: language_id/jpn_cmn
+        input: language_idupper_halfupper_half/jpn_cmn
         keep:
           - {column: score, at_least: 0.5625}
       roughly_one_hundred_thousand:
@@ -231,3 +231,12 @@ steps:
           - {column: laser_similarity.cosine, at_least: 0.832}
           - {column: cometkiwi23_xl.score, at_least: 0.7045}
           - {column: xcomet_xl.score, at_least: 0.977}
+      roughly_two_thousand:
+        input: language_id/jpn_cmn
+        keep:
+          - {column: xcomet_xxl.score, at_least: 0.9905}
+          - {column: cometkiwi22.score, at_least: 0.8862}
+          - {column: labse_similarity.cosine, at_least: 0.926}
+          - {column: laser_similarity.cosine, at_least: 0.832}
+          - {column: cometkiwi23_xl.score, at_least: 0.8065}
+          - {column: xcomet_xl.score, at_least: 0.981}

@@ -243,65 +243,45 @@ steps:
       roughly_one_thousand:
         input: language_id/jpn_cmn
         keep:
-          - {column: xcomet_xxl.score, at_least: 0.9905}
-          - {column: xcomet_xxl.input_tokens, at_least: 24}
+          - {column: xcomet_xxl.score, at_least: 0.996}
           - {column: cometkiwi22.score, at_least: 0.8862}
-          - {column: cometkiwi22.input_tokens, at_least: 25}
-          - {column: labse_similarity.cosine, at_least: 0.931}
-          - {column: laser_similarity.cosine, at_least: 0.8518}
+          - {column: labse_similarity.cosine, at_least: 0.9395}
+          - {column: laser_similarity.cosine, at_least: 0.832}
           - {column: cometkiwi23_xl.score, at_least: 0.8065}
-          - {column: cometkiwi23_xl.input_tokens, at_least: 24}
           - {column: xcomet_xl.score, at_least: 0.981}
-          - {column: xcomet_xl.input_tokens, at_least: 24}
       roughly_five_hundred:
         input: language_id/jpn_cmn
         keep:
-          - {column: xcomet_xxl.score, at_least: 0.9925}
-          - {column: xcomet_xxl.input_tokens, at_least: 24}
+          - {column: xcomet_xxl.score, at_least: 0.996}
           - {column: cometkiwi22.score, at_least: 0.8862}
-          - {column: cometkiwi22.input_tokens, at_least: 25}
-          - {column: labse_similarity.cosine, at_least: 0.944}
-          - {column: laser_similarity.cosine, at_least: 0.8518}
-          - {column: cometkiwi23_xl.score, at_least: 0.8065}
-          - {column: cometkiwi23_xl.input_tokens, at_least: 24}
-          - {column: xcomet_xl.score, at_least: 0.981}
-          - {column: xcomet_xl.input_tokens, at_least: 24}
+          - {column: labse_similarity.cosine, at_least: 0.9395}
+          - {column: laser_similarity.cosine, at_least: 0.877}
+          - {column: cometkiwi23_xl.score, at_least: 0.819}
+          - {column: xcomet_xl.score, at_least: 0.9875}
       roughly_two_hundred_fifty:
         input: language_id/jpn_cmn
         keep:
-          - {column: xcomet_xxl.score, at_least: 0.9715}
-          - {column: xcomet_xxl.input_tokens, at_least: 24}
-          - {column: cometkiwi22.score, at_least: 0.8932}
-          - {column: cometkiwi22.input_tokens, at_least: 25}
-          - {column: labse_similarity.cosine, at_least: 0.941}
-          - {column: laser_similarity.cosine, at_least: 0.903}
-          - {column: cometkiwi23_xl.score, at_least: 0.8065}
-          - {column: cometkiwi23_xl.input_tokens, at_least: 24}
-          - {column: xcomet_xl.score, at_least: 0.981}
-          - {column: xcomet_xl.input_tokens, at_least: 24}
+          - {column: xcomet_xxl.score, at_least: 0.996}
+          - {column: cometkiwi22.score, at_least: 0.8862}
+          - {column: labse_similarity.cosine, at_least: 0.9525}
+          - {column: laser_similarity.cosine, at_least: 0.877}
+          - {column: cometkiwi23_xl.score, at_least: 0.819}
+          - {column: xcomet_xl.score, at_least: 0.9875}
       roughly_one_hundred:
         input: language_id/jpn_cmn
         keep:
-          - {column: xcomet_xxl.score, at_least: 0.9715}
-          - {column: xcomet_xxl.input_tokens, at_least: 24}
-          - {column: cometkiwi22.score, at_least: 0.8932}
-          - {column: cometkiwi22.input_tokens, at_least: 25}
-          - {column: labse_similarity.cosine, at_least: 0.9555}
-          - {column: laser_similarity.cosine, at_least: 0.903}
-          - {column: cometkiwi23_xl.score, at_least: 0.8065}
-          - {column: cometkiwi23_xl.input_tokens, at_least: 24}
-          - {column: xcomet_xl.score, at_least: 0.981}
-          - {column: xcomet_xl.input_tokens, at_least: 24}
+          - {column: xcomet_xxl.score, at_least: 0.996}
+          - {column: cometkiwi22.score, at_least: 0.8948}
+          - {column: labse_similarity.cosine, at_least: 0.9525}
+          - {column: laser_similarity.cosine, at_least: 0.877}
+          - {column: cometkiwi23_xl.score, at_least: 0.819}
+          - {column: xcomet_xl.score, at_least: 0.9875}
       roughly_fifty:
         input: language_id/jpn_cmn
         keep:
-          - {column: xcomet_xxl.score, at_least: 0.9715}
-          - {column: xcomet_xxl.input_tokens, at_least: 24}
-          - {column: cometkiwi22.score, at_least: 0.8932}
-          - {column: cometkiwi22.input_tokens, at_least: 25}
-          - {column: labse_similarity.cosine, at_least: 0.96}
-          - {column: laser_similarity.cosine, at_least: 0.9136}
-          - {column: cometkiwi23_xl.score, at_least: 0.8065}
-          - {column: cometkiwi23_xl.input_tokens, at_least: 24}
-          - {column: xcomet_xl.score, at_least: 0.981}
-          - {column: xcomet_xl.input_tokens, at_least: 24}
+          - {column: xcomet_xxl.score, at_least: 0.996}
+          - {column: cometkiwi22.score, at_least: 0.8948}
+          - {column: labse_similarity.cosine, at_least: 0.9535}
+          - {column: laser_similarity.cosine, at_least: 0.9118}
+          - {column: cometkiwi23_xl.score, at_least: 0.819}
+          - {column: xcomet_xl.score, at_least: 0.9875}

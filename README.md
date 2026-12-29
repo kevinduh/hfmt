@@ -5,11 +5,24 @@
 ```bash
 git clone https://github.com/kevinduh/hfmt.git
 cd hfmt/
-/bin/bash install/install_hf_default.sh
+bash install/install_env.sh hfmt-core-tfmr-5.8 2>&1 | tee hfmt-core-tfmr-5.8_install.log
 ```
 
-This will install a conda environment (default is named `hfmt`) 
-with Huggingface Transformers and other necessary packages included. 
+This installs a conda environment with Hugging Face Transformers 5.8 and everything else the scripts
+need into `env/hfmt-core-tfmr-5.8/` (git-ignored, about 8 GB). It is complete when the output ends with
+"Installed versions: ...". On another system, first edit the conda path in `install/conda.sh` and the
+cluster modules in `install/envs/<name>/modules.sh`.
+
+* **Definitions.** Each folder of `install/envs/` defines one environment, with the exact version of
+  every package in `requirements.lock`; `install_env.sh` without a name lists them.
+* **Which one a job uses** is the `env` key: the default is in `conf/config.yaml`, and an experiment yaml
+  or the command line (`env=<name>`) can override it. It is saved with the run, so resuming and merging use the
+  same environment. It can't be swept.
+* **By hand**, from the repo root: `export HFMT_ENV=hfmt-core-tfmr-5.8; source install/path.sh`.
+  `egs/launch.sh` activates the environment itself.
+* **Never change an installed environment** (no `pip install` in it). For other versions, add a definition
+  under a new name; to reinstall, remove `env/<name>/` first. Moving the checkout breaks its
+  environments, so reinstall them after a move.
 
 ## Code Structure
 
@@ -22,7 +35,7 @@ with Huggingface Transformers and other necessary packages included.
 * `egs/`: recipes. `egs/mmtc/<src>-<trg>/` holds the Hydra SFT experiments; `egs/synlrl/<src>-eng/` has
   SFT and CPT examples. `egs/translation/` and
   `egs/summarization/` are plain shell scripts for the two command-line entry points: they activate
-  the conda environment with `install/path.sh` (edit it for your system) and need
+  the conda environment named in their `HFMT_ENV` line with `install/path.sh` and need
   `export HFMT_ROOT=path/to/this/repo` to find everything; `egs/launch.sh` finds the repo itself.
 * `conf/`: the SFT base config and its option groups. `tools/`: cluster helpers (GPU availability,
   run status, model inspection, checkpoint cleanup). `analysis/`: a standalone BLEU/chrF/TER scorer.
@@ -36,7 +49,7 @@ aggregate metrics are sent there, never data (see `CLAUDE.md`).
 with [Hydra](https://hydra.cc). The schema in `hfmt/hydra_config.py` defines every key and its
 type but holds no default values; defaults live in yaml only:
 
-* `conf/config.yaml`: the defaults list and project-wide settings (`slurm`, `wandb`, `inf_name`).
+* `conf/config.yaml`: the defaults list and project-wide settings (`env`, `slurm`, `wandb`, `inf_name`).
 * `conf/<group>/<option>.yaml`: swappable bundles, selected with `override <group>: <option>` in an
   experiment or `<group>=<option>` on the command line. Each file's header comment says what it is for.
   * `train/`: the schedules. `default` is the default; `shortrun`, `midrun`, `longrun`, `full_finetune_short`,

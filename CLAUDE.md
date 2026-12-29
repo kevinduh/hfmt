@@ -47,7 +47,9 @@ hfmt/
 │   └── test_grid.py  test_mt_model.py  test_sft_translation.py  test_cpt_monotext_bitext.py   # standalone tests (see "Tools and commands")
 ├── conf/                    # base config.yaml + groups train/ peft/ decode/ cpt/; never experiments
 ├── analysis/run_sacrebleu.py    # standalone BLEU/CHRF/TER + vocab-overlap scorer
-├── install/                 # conda bootstrap; pins an exact Transformers commit and hydra-core
+├── install/                 # install_env.sh <name> installs a conda env; path.sh activates $HFMT_ENV
+│   └── envs/<name>/         # definition of one env: requirements.lock (every version), check.py, modules.sh, ...
+├── env/<name>/              # the installed conda envs (gitignored)
 ├── egs/                     # recipes; launch.sh <sft|cpt|inf|merge> <yaml> launches the Hydra workflow
 │   ├── launch.sh            # launcher (sbatch array, LOCAL=1 or DRYRUN=1) for training, inference, merging
 │   ├── job.sh               # one job of a launch: job.sh <sft|sft_resume|cpt|cpt_resume|inf|merge> <folders...>
@@ -62,7 +64,6 @@ hfmt/
 │                            #     failed checks: known-bad log warnings, model/ dev-score mismatch, deletable checkpoints,
 │                            #     experiment yamls not launched yet; prints only, unless --delete-checkpoints) + its test
 ├── outputs/                 # direct (non-launch.sh) Hydra run outputs (gitignored)
-├── transformers/            # git submodule (pinned HF Transformers)
 └── wandb/                   # local W&B logs (gitignored)
 ```
 
@@ -70,8 +71,8 @@ hfmt/
 
 - **Configuration (Hydra)** — for the `sft_translation.py`/`inf_translation.py` workflow
   (features 08-11). **The schema (`hfmt/hydra_config.py`) holds types only, no default values;
-  defaults live in yaml only:** `conf/config.yaml` (defaults list + project-wide `slurm`, `wandb`,
-  `inf_name`), `conf/<group>/<option>.yaml` for the groups `train` (schedules; `default` is the
+  defaults live in yaml only:** `conf/config.yaml` (defaults list + project-wide `env`, `slurm`,
+  `wandb`, `inf_name`), `conf/<group>/<option>.yaml` for the groups `train` (schedules; `default` is the
   default), `peft` (`peft.mode` plus `peft.lora.{r,alpha,dropout,target_modules}`
   and `peft.quant`; `target_modules` is a list of exact module names, found with
   `tools/inspect_model.py <checkpoint>`) and `decode`, or the experiment folder. Don't enumerate
@@ -159,7 +160,13 @@ hfmt/
   (`train_seq2seq.py`, `decode_summarization.py`) are driven by plain shell scripts in
   `egs/translation/` and `egs/summarization/` that source `install/path.sh`, set shell vars, and call
   the script with arguments. They need `HFMT_ROOT` exported (`egs/launch.sh` derives it itself).
-- **Pinned Transformers submodule** for reproducibility — the HF training APIs change often.
+- **Pinned conda envs (feature 18_multi_env)** for reproducibility — the HF training APIs change often.
+  Transformers comes from pip, at the version in the env's `requirements.lock`. A run's env is the config key
+  `env` (default in `conf/config.yaml`; override in an experiment yaml or with `env=<name>`; not sweepable):
+  `grid.py` refuses one that isn't installed, and `job.sh` activates the one in the run's saved config. The
+  shell recipes set `HFMT_ENV` themselves; `path.sh` has no default. Never change an installed env: fix its
+  definition, remove `env/<name>/` and install again, or add a definition under a new name. A checkout with
+  installed envs can't be moved. `dataset_preprocessing/` has its own envs and installer.
 - **Data** = sentence-aligned parallel text (`.src`/`.trg`), listed per split (SFT: in the
   experiment's `dataset.yaml`; other recipes: a YAML manifest) and loaded via
   `datasets.load_dataset("text", ...)`. Summarization uses JSONL (`text`/`summary`).
@@ -176,9 +183,10 @@ hfmt/
 
 ## Tools and commands
 
-- Run scripts with `python`/`python3`; install deps via the conda bootstrap in `install/`
-  (`install_hf_default.sh`; it pins Transformers and `hydra-core`).
-- Tests are standalone scripts (pytest isn't in the hfmt env; they also run under pytest). After a
+- Run scripts with `python`/`python3` in an env of `install/envs/`: install it once with
+  `bash install/install_env.sh hfmt-core-tfmr-5.8`, activate it from the repo root with
+  `export HFMT_ENV=hfmt-core-tfmr-5.8; source install/path.sh`.
+- Tests are standalone scripts (pytest isn't in the env; they also run under pytest). After a
   change to `grid.py`, the schema, `conf/`, the experiment yamls or `run_status.py`, run the two that
   need no torch: `HFMT_ROOT=$(pwd) python hfmt/test_grid.py` and `python tools/test_run_status.py`.
   `python hfmt/test_mt_model.py` and `python hfmt/test_sft_translation.py` need torch (cluster env);

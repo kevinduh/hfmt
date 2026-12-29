@@ -54,17 +54,19 @@ Checked 2026-12-28; the GPU runs are in `data.md`. The recipes and `test_packing
 
 ## C. `core-tfmr-5.8` against the old env (plan "Verification")
 
-- [ ] [cluster] Old env, in a separate clone at the commit before this feature: zero-shot `inf` with Qwen3.5 on mmtc fr-en,
+- [x] [cluster] Old env, in a separate clone at the commit before this feature: zero-shot `inf` with Qwen3.5 on mmtc fr-en,
       **twice**, and a 50-step LoRA run. Same GPU type for everything in this group.
-- [ ] [cluster] The same `inf` and LoRA run in `hfmt-core-tfmr-5.8`.
-- [ ] Compare prediction files (count of differing lines only) and the loss per step; results in `data.md`.
-- [ ] Remove the submodule (`git rm transformers`, `.gitmodules`), `install_hf_default.sh`, `install_hf_custom.sh` and
+- [x] [cluster] The same `inf` and LoRA run in `hfmt-core-tfmr-5.8`.
+- [x] Compare prediction files (count of differing lines only) and the loss per step; results in `data.md`.
+- [x] Remove the submodule (`git rm transformers`, `.gitmodules`), `install_hf_default.sh`, `install_hf_custom.sh` and
       `check_versions.py`.
 
 ### Done when
-- [ ] New against old differs no more than old against old.
-- [ ] A fresh clone has no submodule, and nothing outside `features/`, `decisions*.md` and the claudechat file mentions
-      `install_hf` or the submodule, except the docs that group H rewrites.
+Checked 2026-12-29; numbers in `data.md`. The fresh clone was an export of the staged tree, in which `test_grid.py` and
+`test_run_status.py` pass.
+- [x] New against old differs no more than old against old.
+- [x] A fresh clone has no submodule, and nothing outside `features/`, `decisions*.md` and the claudechat file mentions
+      `install_hf` or the submodule.
 
 ## D. `hfmt-core-tfmr-5.18` (plan §5, "Verification")
 
@@ -123,6 +125,9 @@ Checked 2026-12-28; the GPU runs are in `data.md`. The recipes and `test_packing
 - [ ] A reinstall from the definition alone gives the same versions.
 
 ## H. Docs
+
+Installation, the `env` key and the env rules for the core env were written with group C; what is left is the envs
+added since (which env for what, sizes), verl, and `decisions.md`.
 
 - [ ] README: installation (which env for what, `install_env.sh`, disk size from `data.md`), the `env` key, using an env by hand.
 - [ ] `CLAUDE.md`: project structure, configuration and commands sections; env rules (never change an env, a checkout can't

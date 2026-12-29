@@ -143,6 +143,7 @@ def main(cfg: Config) -> None:
     logging.info(f"Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
     os.environ["WANDB_LOG_MODEL"] = "false"  # never upload models to W&B
     os.environ["WANDB_CONSOLE"] = "off"      # never upload console output (it has example text)
+    os.environ["WANDB_ERROR_REPORTING"] = "false"   # no error reports (exception text) from the wandb package itself
     # Resume (feature 12): egs/job.sh sft_resume sets HFMT_SFT_RESUME=1 for a run cancelled midway;
     # training continues from the folder's last checkpoint and W&B continues the same run.
     resume = os.environ.get("HFMT_SFT_RESUME") == "1"

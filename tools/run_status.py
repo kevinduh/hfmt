@@ -99,14 +99,15 @@ SBATCH_FLAGS = {"partition": "--partition={}", "gres": "--gres={}", "time": "--t
                 "exclude": "--exclude={}"}
 DECODE_METRICS = ("sp_bleu", "bleu_13a", "chrf", "ter")   # scores.json keys (hfmt/mt_model.py score)
 # Library warnings that mean a finished run trained or saved something other than intended (decisions.md
-# 2026-11-04, 2026-11-05): (text in the log, label printed, whether model_dev_check supersedes it). Whole
-# training logs are searched. The Trainer's reload still warns in every Qwen3.5 full run after the fix
-# (sft_translation.py reloads the checkpoint again through load_checkpoint_weights), so for a run with a
-# model_dev_check that measured check is what counts, not the warning.
+# 2026-11-04, 2026-11-05): (texts in the log, one per library version; label printed; whether model_dev_check
+# supersedes it). Whole training logs are searched. The Trainer's reload still warns in every Qwen3.5 full run
+# after the fix (sft_translation.py reloads the checkpoint again through load_checkpoint_weights), so for a run
+# with a model_dev_check that measured check is what counts, not the warning.
 BAD_WARNINGS = [
-    ("There were missing keys in the checkpoint model loaded", "checkpoint reload loaded nothing: model/ is the last step",
+    (("There were missing keys in the checkpoint model loaded",), "checkpoint reload loaded nothing: model/ is the last step",
      True),
-    ("Mismatch between tokenized prompt", "prompt not a token prefix of prompt + reply (chat template)", False),
+    (("Mismatch between tokenized prompt", "The tokenized prompt is not a prefix of"),   # trl 1.3 and 1.20
+     "prompt not a token prefix of prompt + reply (chat template)", False),
 ]
 QUEUE_STATES = {"RUNNING": "running", "COMPLETING": "running", "CONFIGURING": "running",
                 "PENDING": "pending", "REQUEUED": "pending"}
@@ -308,7 +309,8 @@ def _bad_warnings(folder, logs, dev_checked=False):
                 text = f.read().decode("utf-8", errors="replace")
         except OSError:
             continue
-        found += [label for pattern, label, _ in BAD_WARNINGS if pattern in text and label not in found]
+        found += [label for patterns, label, _ in BAD_WARNINGS
+                  if label not in found and any(pattern in text for pattern in patterns)]
     return [label for _, label, superseded in BAD_WARNINGS if label in found and not (superseded and dev_checked)]
 
 

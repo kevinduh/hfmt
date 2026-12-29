@@ -70,24 +70,27 @@ Checked 2026-12-29; numbers in `data.md`. The fresh clone was an export of the s
 
 ## D. `hfmt-core-tfmr-5.18` (plan §5, "Verification")
 
-- [ ] Definition and lock (`uv pip compile`; pins as in the plan's table; no Jupyter packages).
-- [ ] [cluster] Install, import check, short GPU check on made-up sentences.
-- [ ] `run_status.py` `BAD_WARNINGS`: add "The tokenized prompt is not a prefix of" next to the old text; one test per wording.
-- [ ] Script in this folder: prompts and token ids of made-up sentences for Qwen3.5, Gemma 3 and Tiny Aya; run in both envs, diff.
-- [ ] [cluster] Zero-shot `inf`, three models, both envs. One more pair on a V100.
-- [ ] [cluster] Short LoRA training, three models, two seeds, both envs.
-- [ ] [cluster] In 5.18: short full fine-tune of Qwen3.5; short qlora run, merged and decoded; short CPT run
+- [x] Definition and lock (`uv pip compile`; pins as in the plan's table; no Jupyter packages).
+- [x] [cluster] Install, import check. (No separate GPU check on made-up sentences: the first GPU job was the V100 `inf`.)
+- [x] `run_status.py` `BAD_WARNINGS`: add "The tokenized prompt is not a prefix of" next to the old text; one test per wording.
+- [x] Script in this folder: prompts and token ids of made-up sentences for Qwen3.5, Gemma 3 and Tiny Aya; run in both envs, diff.
+- [x] [cluster] Zero-shot `inf`, three models, both envs. One more pair on a V100.
+- [x] [cluster] Short LoRA training, three models, two seeds, both envs.
+- [x] [cluster] In 5.18: short full fine-tune of Qwen3.5; short qlora run, merged and decoded; short CPT run
       (`packing_strategy=wrapped`); one run cancelled and resumed.
-- [ ] [cluster] An adapter and a merged model from each env decoded in the other.
-- [ ] Table of all scores in `data.md` (scores only).
+- [x] [cluster] An adapter and a merged model from each env decoded in the other.
+- [x] Table of all scores in `data.md` (scores only).
+- [x] Added: `WANDB_ERROR_REPORTING=false` in the three training scripts (the wandb package sends its own error reports,
+      with exception text, in both envs).
 
 ### Done when
-- [ ] Token ids are identical for all three models.
-- [ ] Zero-shot BLEU differs by at most 0.5 for each model, V100 pair included.
-- [ ] Training: the difference between the envs' mean dev BLEU is no larger than the difference between seeds.
-- [ ] `model_dev_check` is ok in every training run, and `run_status.py` reports no known-bad warning.
-- [ ] The resumed run continues from the right step.
-- [ ] Any limit missed is explained in `data.md` and decided by the developer before E.
+Checked 2026-12-29; numbers in `data.md`.
+- [x] Token ids are identical for all three models.
+- [x] Zero-shot BLEU differs by at most 0.5 for each model, V100 pair included.
+- [x] Training: the difference between the envs' mean dev BLEU is no larger than the difference between seeds.
+- [x] `model_dev_check` is ok in every training run, and `run_status.py` reports no known-bad warning.
+- [x] The resumed run continues from the right step.
+- [x] Any limit missed is explained in `data.md` and decided by the developer before E. (None missed.)
 
 ## E. Change the default
 

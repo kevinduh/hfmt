@@ -20,6 +20,7 @@ os.environ["WANDB_PROJECT"]="hfmt"
 # no code, no git. The Trainer creates the run here, so the run metadata (hostname, username) is not
 # suppressed; hfmt/sft_translation.py's explicit wandb.init does that.
 os.environ["WANDB_CONSOLE"] = "off"
+os.environ["WANDB_ERROR_REPORTING"] = "false"   # no error reports (exception text) from the wandb package itself
 os.environ["WANDB_LOG_MODEL"] = "false"
 os.environ["WANDB_DISABLE_CODE"] = "true"
 os.environ["WANDB_DISABLE_GIT"] = "true"

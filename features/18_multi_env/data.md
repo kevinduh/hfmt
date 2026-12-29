@@ -7,6 +7,7 @@ Versions, sizes and scores only; no dataset content.
 | Env | Installed | Packages | Size | Result |
 |---|---|---|---|---|
 | `hfmt-core-tfmr-5.8` | 2026-12-28 | 105 locked + pip | 8.0 GB | equal to the lock, `pip check` and `check.py` pass |
+| `hfmt-core-tfmr-5.18` | 2026-12-29 | 115 locked + pip | 8.0 GB | the same; the five test scripts pass in it |
 
 ## Launch path in `hfmt-core-tfmr-5.8` (group B)
 
@@ -48,3 +49,57 @@ LoRA, 50 steps, then test decoding:
 Training isn't reproducible bit for bit on the GPU, in the old env either: the first loss is equal in all three runs, the
 other 49 differ. The new env stays within the old env's own variation on every number except the dev loss at step 25,
 where it is 0.0013 from b (a and b: 0.0008); at step 50 it is back between the two.
+
+## `hfmt-core-tfmr-5.18` against `hfmt-core-tfmr-5.8` (group D)
+
+2026-12-29, mmtc fr-en, W&B off, L40S unless noted. Models: Qwen3.5-2B, Gemma 3 4B it, Tiny Aya global. BLEU is with the
+model's tokenizer (`sp_bleu`). **All limits of the plan are met.**
+
+**Prompts** (`check_prompts.py`, made-up sentences): rendered prompts, decoding ids, training ids and labels are identical for
+all three models.
+
+**Zero-shot**, 2,000 test sentences (limit: 0.5 BLEU):
+
+| | 5.8 | 5.18 | difference | lines that differ |
+|---|---|---|---|---|
+| Qwen3.5 | 46.79 | 46.91 | 0.12 | 208 |
+| Qwen3.5 on a V100 | 46.64 | 46.89 | 0.25 | 217 |
+| Gemma 3 | 6.99 | 6.99 | 0 | 0 |
+| Tiny Aya | 23.07 | 23.07 | 0 | 0 |
+
+Gemma 3 and Tiny Aya score low zero-shot because they write more than the translation (TER 464 and 151), in both envs alike.
+
+**LoRA**, 50 steps, effective batch 16, seeds 42 and 43 (limit: env difference no larger than seed difference). Dev BLEU at step 50:
+
+| | 5.8 (42 / 43) | 5.18 (42 / 43) | mean 5.8 -> 5.18 | env difference | seed difference 5.8 / 5.18 |
+|---|---|---|---|---|---|
+| Qwen3.5 | 65.70 / 65.84 | 65.87 / 65.90 | 65.77 -> 65.89 | 0.11 | 0.14 / 0.03 |
+| Gemma 3 | 68.84 / 69.56 | 69.11 / 69.48 | 69.20 -> 69.30 | 0.09 | 0.72 / 0.37 |
+| Tiny Aya | 67.92 / 68.17 | 67.94 / 68.23 | 68.05 -> 68.09 | 0.04 | 0.25 / 0.29 |
+
+For Qwen3.5 the env difference is within the seed difference of 5.8 but not that of 5.18, whose two seeds happen to agree.
+Test BLEU differs by at most 0.30 between the envs for the same model and seed. `model_dev_check` is ok in all 16 training runs.
+
+Training time and peak allocated memory (seed 42): Qwen3.5 325 -> 250 s, 7.0 -> 4.1 GiB; Gemma 3 528 -> 516 s,
+11.6 -> 8.7 GiB; Tiny Aya 798 -> 720 s, 21.7 -> 8.1 GiB. One run each, on a shared node: the times are only indicative.
+
+**Other runs in 5.18** (Qwen3.5):
+
+| Run | Result |
+|---|---|
+| full fine-tune, 50 steps | best step 25; the weights in `model/` equal `checkpoint-25` and not `checkpoint-50` (40 of 320 tensors compared). The Trainer's own reload still loads nothing and warns, so `load_checkpoint_weights` is still needed |
+| qlora, merged, decoded | test BLEU 66.82, merged 66.78 |
+| CPT, 20 steps, `wrapped`, batch 2 | finished, `model_dev_check: ok` |
+| cancelled after `checkpoint-25`, resumed | continues at step 26, same learning rates; losses within 0.008 of the uninterrupted run (before the cancellation: within 0.011) |
+
+**Saved in one env, decoded in the other** (Qwen3.5 LoRA, test BLEU; own env / other env):
+
+| | adapter | merged model |
+|---|---|---|
+| saved in 5.8 | 67.50 / 67.49 | 67.48 / 67.44 |
+| saved in 5.18 | 67.54 / 67.49 | 67.45 / 67.53 |
+
+5.8 warns that it ignores some config fields of an adapter saved in 5.18 (options of newer LoRA variants, unused here).
+
+`run_status.py` reports no failed check. The run folders were deleted, except `p18dtest_qwen_lora_s42_518`: its merged model is
+the checkpoint for group F.

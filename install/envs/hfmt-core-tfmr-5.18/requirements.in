@@ -1,0 +1,27 @@
+# What hfmt-core-tfmr-5.18 is made of: the packages the code uses. requirements.lock has every package with its
+# exact version and is what install/install_env.sh installs; this file says which of them we asked for, and why.
+# The versions are the newest of 2026-12-22 (resolved a week later, to leave out
+# releases of the last days), except torch, which stays at the one of hfmt-core-tfmr-5.8.
+
+# Training and inference of decoder-only models (sft, cpt, inf, merge)
+transformers==5.18.0
+torch==2.10.0             # the +cu128 build, which runs on every card we have, V100 included
+torchvision==0.25.0
+torchaudio==2.10.0
+trl==1.20.0
+peft==0.22.0
+accelerate==1.16.0
+bitsandbytes==0.51.0
+datasets==5.2.0
+sentencepiece
+
+# Configuration: hfmt/grid.py relies on Hydra internals tested on 1.3.7
+hydra-core==1.3.7
+
+# Scoring and tracking
+sacrebleu==2.6.0          # as in hfmt-core-tfmr-5.8: scores must be computed the same way
+evaluate
+wandb==0.32.0
+rouge_score               # summarization
+nltk
+sacremoses                # Marian tokenizers

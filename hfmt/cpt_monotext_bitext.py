@@ -178,6 +178,7 @@ def main(cfg: Config) -> None:
     logging.info("Not used by CPT: data.test, instruction, decode (CPT never decodes)")
     os.environ["WANDB_LOG_MODEL"] = "false"  # never upload models to W&B
     os.environ["WANDB_CONSOLE"] = "off"      # never upload console output (it has example text)
+    os.environ["WANDB_ERROR_REPORTING"] = "false"   # no error reports (exception text) from the wandb package itself
     # Resume: egs/job.sh cpt_resume sets HFMT_SFT_RESUME=1 (the same variable as SFT, feature 12).
     resume = os.environ.get("HFMT_SFT_RESUME") == "1"
     logging.info(f"Resume from the last checkpoint: {resume}")

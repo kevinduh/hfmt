@@ -252,8 +252,11 @@ def test_checks_wait_for_training_to_finish():
 
 
 def test_prompt_mismatch_warning_counts_with_a_dev_check():
-    info = _full_run("ok", "WARNING: Mismatch between tokenized prompt and the start of tokenized prompt+completion\n")
-    assert info["warnings"] == ["prompt not a token prefix of prompt + reply (chat template)"]
+    # trl 1.3's wording, then trl 1.20's
+    for warning in ("Mismatch between tokenized prompt and the start of tokenized prompt+completion",
+                    "The tokenized prompt is not a prefix of the tokenized prompt+completion, usually because"):
+        info = _full_run("ok", f"WARNING: {warning}\n")
+        assert info["warnings"] == ["prompt not a token prefix of prompt + reply (chat template)"]
 
 
 # --- Slurm -------------------------------------------------------------------

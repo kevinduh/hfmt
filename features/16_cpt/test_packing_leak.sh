@@ -9,8 +9,9 @@
 # plan.md R1 quick test (16_cpt): packed vs one-at-a-time loss per example. From the repo root:
 #   sbatch features/16_cpt/test_packing_leak.sh [--bf16] [model ...]
 export HFMT_ROOT=${HFMT_ROOT:-$(pwd)}
-source "${HFMT_ROOT}/install/path.sh"
-export PYTHONPATH="${HFMT_ROOT}:${PYTHONPATH}"
+export HFMT_ENV=${HFMT_ENV:-hfmt-core-tfmr-5.8}
+source "${HFMT_ROOT}/install/path.sh" || exit 1
+export PYTHONPATH="${HFMT_ROOT}"
 cd "${HFMT_ROOT}"
 
 # Wait until the GPU is usable, as egs/job.sh does (exclusive-process GPUs race at start-up).

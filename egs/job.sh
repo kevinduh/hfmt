@@ -10,12 +10,26 @@
 #   merge       hfmt.merge_model <folder>                          (a run folder; writes model_merged/)
 # Under Slurm it first waits until its GPU is usable, and a requeued sft or cpt task continues from its
 # folder's last checkpoint (sft_resume / cpt_resume) instead of starting over.
-source "${HFMT_ROOT}/install/path.sh"
-export PYTHONPATH="${HFMT_ROOT}:${PYTHONPATH}"
-cd "${HFMT_ROOT}"
+# It runs in the conda environment named by `env` in the folder's saved config.
+cd "${HFMT_ROOT}" || exit 1
 kind=$1
 shift
 shift "${SLURM_ARRAY_TASK_ID:-0}"
+
+# The environment. Read with sed: no Python is active yet, and grid.py saves `env` as a plain top-level line.
+config="$1/run_config.yaml"; [ "$kind" = inf ] && config="$1/inf_config.yaml"
+HFMT_ENV=$(sed -n 's/^env: *//p' "$config")
+if [ -z "$HFMT_ENV" ]; then echo "job.sh: no env in $config (saved before feature 18?)" >&2; exit 1; fi
+export HFMT_ENV
+source "${HFMT_ROOT}/install/path.sh" || exit 1
+export PYTHONPATH="${HFMT_ROOT}"
+python - <<'PY'
+import importlib.metadata as m, os, platform
+found = {d.metadata["Name"].lower(): d.version for d in m.distributions()}
+names = ("torch", "transformers", "trl", "peft", "accelerate", "bitsandbytes", "datasets", "vllm", "verl")
+print(f"job.sh: env {os.environ['HFMT_ENV']}: python {platform.python_version()},",
+      ", ".join(f"{n} {found[n]}" for n in names if n in found), flush=True)
+PY
 
 # GPUs in exclusive-process mode (one process per GPU) make tasks that start at the
 # same moment race for GPUs, and a loser fails with "CUDA-capable device(s) is/are busy or

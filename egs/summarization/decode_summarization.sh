@@ -2,7 +2,8 @@
 
 #qsub -S /bin/bash -V -cwd -j y -q gpu.q@@a100 -l gpu=1,h_rt=24:00:00,num_proc=8,mem_free=25G egs/summarization/decode_summarization.sh
 
-source ${HFMT_ROOT}/install/path.sh
+export HFMT_ENV=hfmt-core-tfmr-5.8
+source ${HFMT_ROOT}/install/path.sh || exit 1
 
 evalset=${HFMT_ROOT}/egs/data/summarization.en-en.jsonl
 #checkpoint=meta-llama/Llama-3.2-3B-Instruct

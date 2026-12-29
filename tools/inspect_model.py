@@ -3,7 +3,7 @@
     python tools/inspect_model.py <checkpoint>      # a Hugging Face model id or a local folder
 
 Builds the model from its config on the meta device: no weights are downloaded and no GPU is
-used, so it runs on a login node in seconds (in the hfmt env: source install/path.sh). Prints:
+used, so it runs on a login node in seconds (first: HFMT_ENV=hfmt-core-tfmr-5.8 source install/path.sh). Prints:
   1. the model                       5. a training memory estimate (equations + numbers)
   2. module types with counts        6. config highlights
   3. LoRA candidates (Linear names)  7. tokenizer and prompt overhead (hfmt's prompt, as training renders it)

@@ -6,12 +6,12 @@ and wrong types fail at compose time.
 
 **Types only, no default values** (feature 09). Value fields are ``MISSING``; optional blocks and
 keys are ``Optional[...] = None`` (absent). Defaults live in yaml only:
-``conf/config.yaml`` (project-wide: slurm, wandb, inf_name), ``conf/<group>/<option>.yaml``
+``conf/config.yaml`` (project-wide: env, slurm, wandb, inf_name), ``conf/<group>/<option>.yaml``
 (train, peft, decode), or the experiment folder (experiment yaml, ``dataset.yaml``). A key that no
 yaml sets fails ``grid.py``'s missing-values check.
 
 Every field is read by code (``sft_translation.py``/``inf_translation.py``, or ``grid.py`` for
-``slurm``, ``output_root``, ``inf_name``), except the optional ``data.data_root/src/trg``, which a
+``env``, ``slurm``, ``output_root``, ``inf_name``; ``egs/job.sh`` reads ``env`` too), except the optional ``data.data_root/src/trg``, which a
 ``dataset.yaml`` may use to build file paths. Don't add fields nothing reads. ``cpt`` and
 ``data.monotext`` are read by ``cpt_monotext_bitext.py`` (feature 16_cpt); SFT ignores ``data.monotext``,
 and CPT ignores ``data.test``.
@@ -176,6 +176,7 @@ class Config:
     """Top-level config. ``run_name`` names the run folder(s) and the W&B group."""
 
     run_name: str = MISSING
+    env: str = MISSING  # conda environment of the job: env/<env>/, activated by egs/job.sh
     checkpoint: str = MISSING  # pretrained model id or path
     instruction: str = MISSING  # prepended to the source in the chat prompt
     # Folder holding run folders; unset -> grid.py uses <experiment folder>/outputs.

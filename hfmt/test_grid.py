@@ -4,7 +4,9 @@ Runs grid.main() in-process on the real fr-en experiments, with output_root poin
 dir, and checks the job folders and saved configs it writes. HFMT_DATA_ROOT is a dummy path
 (grid.py doesn't open data files), so no local_setting.sh is needed.
 
-Run standalone (pytest isn't installed in the hfmt env):
+Environments are made-up empty folders, so none needs to be installed.
+
+Run standalone (pytest isn't installed in our environments):
     HFMT_ROOT=$(pwd) python hfmt/test_grid.py
 """
 
@@ -12,6 +14,7 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -22,6 +25,19 @@ os.environ["HFMT_DATA_ROOT"] = "/dummy/data/fr-en"
 sys.path.insert(0, ROOT)
 from hfmt import grid  # noqa: E402
 from hfmt.hydra_config import CPT_FORCED_TRAIN, apply_cpt_overrides  # noqa: E402
+
+def fake_env(name, complete=True):
+    """An empty folder that passes for an installed environment (or for a failed install)."""
+    os.makedirs(os.path.join(grid.ENVS_DIR, name))
+    if complete:
+        open(os.path.join(grid.ENVS_DIR, name, ".complete"), "w").close()
+
+
+grid.ENVS_DIR = tempfile.mkdtemp()
+DEFAULT_ENV = OmegaConf.load(os.path.join(ROOT, "conf/config.yaml")).env
+fake_env(DEFAULT_ENV)
+fake_env("other-env")
+fake_env("half-installed", complete=False)
 
 SINGLE = os.path.join(ROOT, "egs/mmtc/fr-en/sft_lora.yaml")
 SWEEP = os.path.join(ROOT, "egs/mmtc/fr-en/sft_lora.sweep.yaml")
@@ -528,6 +544,66 @@ def test_merge_refusals():
             assert False, rc_bad
         except SystemExit:
             pass
+
+
+# --- env (feature 18_multi_env) ---
+
+def test_env_is_saved_and_overridable():
+    out, _, _ = run(SINGLE)
+    assert saved(out, "sft_lora").env == DEFAULT_ENV
+    out, _, _ = run(SINGLE, "env=other-env")
+    assert saved(out, "sft_lora").env == "other-env"
+
+
+def test_env_must_be_installed():
+    for bad in ("not-there", "half-installed", f"../{os.path.basename(grid.ENVS_DIR)}/other-env"):
+        assert fails(SINGLE, f"env={bad}"), bad
+    run_dir, rc = cancelled_run()                        # also on resume: the run's env was removed since
+    text = open(rc).read()
+    open(rc, "w").write(text.replace(f"env: {DEFAULT_ENV}", "env: not-there"))
+    try:
+        resume(rc)
+        assert False
+    except SystemExit:
+        pass
+
+
+def test_env_cannot_be_swept():
+    assert fails(SINGLE, f"env={DEFAULT_ENV},other-env")
+
+
+def test_env_of_a_run_is_kept_by_resume_and_merge_and_overridable_for_inf():
+    run_dir, rc = cancelled_run()
+    for call in (resume, merge):
+        if call is merge:
+            os.makedirs(os.path.join(run_dir, "model"))
+        try:
+            call(rc, "env=other-env")
+            assert False, call
+        except SystemExit:
+            pass
+    inf(rc)
+    inf(rc, "env=other-env", "inf_name=other")
+    envs = [OmegaConf.load(os.path.join(run_dir, "inf", n, "inf_config.yaml")).env for n in ("test", "other")]
+    assert envs == [DEFAULT_ENV, "other-env"] and OmegaConf.load(rc).env == DEFAULT_ENV
+
+
+def test_config_without_env_fails():
+    _, rc = cancelled_run()                              # as saved before feature 18
+    text = "".join(line for line in open(rc) if not line.startswith("env:"))
+    open(rc, "w").write(text)
+    assert compose_fails(os.path.dirname(rc), "run_config")
+
+
+def test_job_sh_reads_the_saved_env():
+    out, _, _ = run(SINGLE, "env=other-env")
+    command = [line for line in open(os.path.join(ROOT, "egs/job.sh")) if line.startswith("HFMT_ENV=$(sed")]
+    assert len(command) == 1
+    script = command[0] + 'echo "$HFMT_ENV"'
+    config = os.path.join(out, "sft_lora", "run_config.yaml")
+    read = subprocess.run(["bash", "-c", script], env={**os.environ, "config": config, "HFMT_ENV": "stale"},
+                          capture_output=True, text=True, check=True).stdout
+    assert read == "other-env\n"
 
 
 if __name__ == "__main__":

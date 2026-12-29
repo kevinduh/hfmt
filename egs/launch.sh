@@ -43,6 +43,9 @@
 # SFT round) or decoded zero-shot with `launch.sh inf <experiment>.yaml`
 #   bash egs/launch.sh merge <run folder>/run_config.yaml [slurm.* overrides]
 #
+# Environment: jobs run in the config's `env` (default in conf/config.yaml; e.g. env=hfmt-core-tfmr-5.8), which
+# is saved with the config, so resume and merge use the run's own; inf does too unless env= is given.
+#
 # Machine-specific settings (HFMT_DATA_ROOT) come from the yaml folder's untracked local_setting.sh
 # (copy local_setting.sh.example). Saved configs hold resolved paths, so jobs don't need it.
 set -eo pipefail
@@ -67,9 +70,11 @@ shift
 unset HFMT_DATA_ROOT
 if [ -f "$(dirname "$yaml")/local_setting.sh" ]; then source "$(dirname "$yaml")/local_setting.sh"; fi
 
-# 3. Environment (conda env, PYTHONPATH); run from the repo root.
+# 3. Environment for grid.py; run from the repo root. It is fixed, since the config isn't read yet and
+#    grid.py only needs Hydra. The jobs use the config's `env`, which egs/job.sh activates.
+export HFMT_ENV=hfmt-core-tfmr-5.8
 source "${HFMT_ROOT}/install/path.sh"
-export PYTHONPATH="${HFMT_ROOT}:${PYTHONPATH}"
+export PYTHONPATH="${HFMT_ROOT}"
 cd "${HFMT_ROOT}"
 
 # 4. grid.py checks everything and writes the job folders, then prints bash that sets

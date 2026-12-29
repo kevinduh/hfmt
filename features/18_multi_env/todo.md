@@ -20,36 +20,37 @@ Ground rules for every group:
 - [x] Its `requirements.lock` from the old env's `pip freeze`: Transformers line -> `transformers==5.8.0`; drop
       `hydra-submitit-launcher`, `hydra-colorlog`, the Jupyter packages and what only they need; no `file://` lines.
 - [x] `install/install_env.sh <name>`: the steps of plan §2, including the optional `build.sh` and the `.complete` marker.
-- [ ] [cluster] Install `hfmt-core-tfmr-5.8`, output kept. Record its size in `data.md` (R8).
+- [x] [cluster] Install `hfmt-core-tfmr-5.8`, output kept. Record its size in `data.md` (R8).
 
 ### Done when
 Checked 2026-12-28 with tiny environments in a scratch copy of `install/`. Also: the lock equals the old env's versions
 (105 packages), and `check.py` run in the old env stops only at its editable Transformers.
 - [x] No argument, an unknown name and an existing folder are each refused, with nothing written.
 - [x] An install broken on purpose (a nonexistent version in a scratch copy) exits non-zero and leaves no `.complete`.
-- [ ] `installed_versions.txt` equals the lock, and `pip check` is clean.
-- [ ] Transformers is loaded from `env/hfmt-core-tfmr-5.8/`, not from another clone (`transformers.__file__`).
+- [x] `installed_versions.txt` equals the lock, and `pip check` is clean.
+- [x] Transformers is loaded from `env/hfmt-core-tfmr-5.8/`, not from another clone (`transformers.__file__`).
 
 ## B. Choosing the env (plan §3, §4)
 
-- [ ] `hydra_config.py`: `env: str = MISSING`. `conf/config.yaml`: `env: hfmt-core-tfmr-5.8`, with a one-line comment.
-- [ ] `grid.py`: check that the env has `.complete` (else exit with the install command); refuse an `env` sweep. The env
+- [x] `hydra_config.py`: `env: str = MISSING`. `conf/config.yaml`: `env: hfmt-core-tfmr-5.8`, with a one-line comment.
+- [x] `grid.py`: check that the env has `.complete` (else exit with the install command); refuse an `env` sweep. The env
       folder is a module constant, so tests can point it at a made-up one.
-- [ ] `path.sh`: activate `env/$HFMT_ENV`; no default; `PYTHONNOUSERSITE=1`; unload CUDA/NCCL/cuDNN, then source `modules.sh`.
-- [ ] `job.sh`: read `env:` from the folder's saved config (`inf_config.yaml` for `inf`, else `run_config.yaml`) and exit
+- [x] `path.sh`: activate `env/$HFMT_ENV`; no default; `PYTHONNOUSERSITE=1`; unload CUDA/NCCL/cuDNN, then source `modules.sh`.
+- [x] `job.sh`: read `env:` from the folder's saved config (`inf_config.yaml` for `inf`, else `run_config.yaml`) and exit
       with a clear message if there is none. `PYTHONPATH` = repo only. Log the main package versions at job start (R7).
-- [ ] `launch.sh`: set `HFMT_ENV` to its fixed env for `grid.py`; `PYTHONPATH` = repo only.
-- [ ] Set `HFMT_ENV` in the three recipes and `features/16_cpt/test_packing_leak.sh`; update the header of `tools/inspect_model.py`.
-- [ ] `test_grid.py`: existing tests use a made-up env folder. `test_configs_saved_before_cpt_still_compose` covers configs
-      with no `env`, which are now out of scope: change it to expect the clear failure.
-- [ ] New tests: unknown env, env without `.complete`, `env` sweep refused; `env` saved, kept on resume and merge,
+- [x] `launch.sh`: set `HFMT_ENV` to its fixed env for `grid.py`; `PYTHONPATH` = repo only.
+- [x] Set `HFMT_ENV` in the three recipes and `features/16_cpt/test_packing_leak.sh`; update the header of `tools/inspect_model.py`.
+- [x] `test_grid.py`: existing tests use a made-up env folder. `test_configs_saved_before_cpt_still_compose`
+      still passes unchanged; a new test expects a config without `env` to fail.
+- [x] New tests: unknown env, env without `.complete`, `env` sweep refused; `env` saved, kept on resume and merge,
       overridable for `inf`; the `env:` line of a saved config read back by `job.sh`'s own command.
 
 ### Done when
-- [ ] `test_grid.py` and `tools/test_run_status.py` pass in the new env.
-- [ ] `DRYRUN=1` works for `sft`, `cpt`, `inf` and `merge`, also with `HFMT_ENV=wrong` exported in the shell.
-- [ ] `path.sh` with `HFMT_ENV` unset fails with its message instead of using some env.
-- [ ] [cluster] A 5-step run starts, and its log shows the env's versions.
+Checked 2026-12-28; the GPU runs are in `data.md`. The recipes and `test_packing_leak.sh` were not run.
+- [x] `test_grid.py` and `tools/test_run_status.py` pass in the new env.
+- [x] `DRYRUN=1` works for `sft`, `cpt`, `inf` and `merge`, also with `HFMT_ENV=wrong` exported in the shell.
+- [x] `path.sh` with `HFMT_ENV` unset fails with its message instead of using some env.
+- [x] [cluster] A 5-step run starts, and its log shows the env's versions.
 
 ## C. `core-tfmr-5.8` against the old env (plan "Verification")
 

@@ -6,6 +6,9 @@ defaults:
   - decode: default
   - _self_
 
+# The conda environment jobs run in: a folder of install/envs/, installed with install/install_env.sh.
+env: hfmt-core-tfmr-5.8
+
 # sbatch resources, read by hfmt/grid.py (override per experiment or e.g. slurm.gres=gpu:l40s:1).
 slurm:
   partition: gpu

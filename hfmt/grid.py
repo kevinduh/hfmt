@@ -44,6 +44,9 @@ Training details:
 - A `checkpoint` that is an absolute path must exist (every flow), so an SFT run from a CPT run that isn't
   merged yet fails here, not on a GPU where Hugging Face would read the path as a hub id.
 
+- `env` names the conda environment the jobs run in. It must be installed (every flow), and one launch uses
+  one environment. This script itself runs in the one egs/launch.sh names, whatever `env` says.
+
 Relies on Hydra internals (OverridesParser, BasicSweeper.split_arguments); tested on 1.3.7.
 """
 
@@ -61,6 +64,10 @@ from hfmt.hydra_config import CPT_FORCED_TRAIN, apply_cpt_overrides, check_confi
 
 SAVED = "run_config"        # a trained run's saved config: <run folder>/run_config.yaml
 INF_SAVED = "inf_config"    # an inference job's saved config: <inference folder>/inf_config.yaml
+
+
+# Installed environments (install/install_env.sh); an environment has a .complete file once its install passed.
+ENVS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "env")
 
 
 def _log(msg):
@@ -99,6 +106,8 @@ def _compose_checked(exp_dir, exp_name, job):
         sys.exit(f"grid: missing values: {sorted(missing)}")
     if os.path.isabs(cfg.checkpoint) and not os.path.exists(cfg.checkpoint):
         sys.exit(f"grid: checkpoint {cfg.checkpoint} doesn't exist (a run not finished or merged yet?)")
+    if os.sep in cfg.env or not os.path.isfile(os.path.join(ENVS_DIR, cfg.env, ".complete")):
+        sys.exit(f"grid: env={cfg.env} is not installed in {ENVS_DIR}; run: bash install/install_env.sh {cfg.env}")
     return cfg
 
 
@@ -170,6 +179,8 @@ def main_sft(exp_dir, exp_name, args, parsed, parser, kind="sft"):
     swept = [k for k, is_sweep in swept.items() if is_sweep]
     if any(k.startswith("slurm.") for k in swept):
         sys.exit("grid: slurm.* can't be a grid axis (one sbatch array per launch)")
+    if "env" in swept:
+        sys.exit("grid: env can't be a grid axis (one environment per launch)")
     if kind == "cpt":                    # CPT sets these itself; an override could only be a mistake
         forced = sorted({o.get_key_element() for o in all_overrides} & {f"train.{k}" for k in CPT_FORCED_TRAIN})
         if forced:

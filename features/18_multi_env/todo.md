@@ -94,12 +94,16 @@ Checked 2026-12-29; numbers in `data.md`.
 
 ## E. Change the default
 
-- [ ] Developer agrees, based on `data.md`.
-- [ ] `conf/config.yaml` and `launch.sh`'s fixed env -> `hfmt-core-tfmr-5.18`.
+- [x] Developer agrees, based on `data.md`.
+- [x] `conf/config.yaml` and `launch.sh`'s fixed env -> `hfmt-core-tfmr-5.18`.
 
 ### Done when
-- [ ] A launch without `env=` saves 5.18; `env=hfmt-core-tfmr-5.8` still works; a run started before the change still
+- [x] A launch without `env=` saves 5.18; `env=hfmt-core-tfmr-5.8` still works; a run started before the change still
       resumes in 5.8.
+
+Checked with a 50-step LoRA run on a V100, started with 5.8 as the default, cancelled after step 25 and resumed after the
+change: it finished in 5.8 (PEFT 0.19.1), steps 1 to 50 once each. The two launches were dry runs. The shell recipes in
+`egs/translation/` and `egs/summarization/` stay on 5.8: not tested in 5.18.
 
 ## F. `hfmt-verl-0.10` (plan §6)
 

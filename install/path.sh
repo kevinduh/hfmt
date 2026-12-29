@@ -1,6 +1,6 @@
 # Activates the environment named by HFMT_ENV: env/<name>/, installed by install/install_env.sh.
 #
-#   HFMT_ENV=hfmt-core-tfmr-5.8 source install/path.sh     # by hand, in bash or zsh, from the repo root
+#   HFMT_ENV=hfmt-core-tfmr-5.18 source install/path.sh     # by hand, in bash or zsh, from the repo root
 #
 # Sourced by egs/launch.sh and egs/job.sh, which set HFMT_ENV themselves (job.sh: the `env` of the run's
 # saved config), and by the recipes. There is no default: without HFMT_ENV it fails, and so must the caller

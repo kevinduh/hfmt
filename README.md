@@ -5,11 +5,11 @@
 ```bash
 git clone https://github.com/kevinduh/hfmt.git
 cd hfmt/
-bash install/install_env.sh hfmt-core-tfmr-5.8 2>&1 | tee hfmt-core-tfmr-5.8_install.log
+bash install/install_env.sh hfmt-core-tfmr-5.18 2>&1 | tee hfmt-core-tfmr-5.18_install.log
 ```
 
-This installs a conda environment with Hugging Face Transformers 5.8 and everything else the scripts
-need into `env/hfmt-core-tfmr-5.8/` (git-ignored, about 8 GB). It is complete when the output ends with
+This installs a conda environment with Hugging Face Transformers 5.18 and everything else the scripts
+need into `env/hfmt-core-tfmr-5.18/` (git-ignored, about 8 GB). It is complete when the output ends with
 "Installed versions: ...". On another system, first edit the conda path in `install/conda.sh` and the
 cluster modules in `install/envs/<name>/modules.sh`.
 
@@ -18,7 +18,7 @@ cluster modules in `install/envs/<name>/modules.sh`.
 * **Which one a job uses** is the `env` key: the default is in `conf/config.yaml`, and an experiment yaml
   or the command line (`env=<name>`) can override it. It is saved with the run, so resuming and merging use the
   same environment. It can't be swept.
-* **By hand**, from the repo root: `export HFMT_ENV=hfmt-core-tfmr-5.8; source install/path.sh`.
+* **By hand**, from the repo root: `export HFMT_ENV=hfmt-core-tfmr-5.18; source install/path.sh`.
   `egs/launch.sh` activates the environment itself.
 * **Never change an installed environment** (no `pip install` in it). For other versions, add a definition
   under a new name; to reinstall, remove `env/<name>/` first. Moving the checkout breaks its
@@ -35,7 +35,8 @@ cluster modules in `install/envs/<name>/modules.sh`.
 * `egs/`: recipes. `egs/mmtc/<src>-<trg>/` holds the Hydra SFT experiments; `egs/synlrl/<src>-eng/` has
   SFT and CPT examples. `egs/translation/` and
   `egs/summarization/` are plain shell scripts for the two command-line entry points: they activate
-  the conda environment named in their `HFMT_ENV` line with `install/path.sh` and need
+  the conda environment named in their `HFMT_ENV` line (`hfmt-core-tfmr-5.8`, which has to be installed
+  too) with `install/path.sh` and need
   `export HFMT_ROOT=path/to/this/repo` to find everything; `egs/launch.sh` finds the repo itself.
 * `conf/`: the SFT base config and its option groups. `tools/`: cluster helpers (GPU availability,
   run status, model inspection, checkpoint cleanup). `analysis/`: a standalone BLEU/chrF/TER scorer.

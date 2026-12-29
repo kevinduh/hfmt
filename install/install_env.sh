@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install one of the repo's conda environments (feature 18_multi_env).
 #
-#   bash install/install_env.sh <name>          # e.g. hfmt-core-tfmr-5.8
+#   bash install/install_env.sh <name>          # e.g. hfmt-core-tfmr-5.18
 #
 # <name> is a folder of install/envs/, which defines the environment:
 #   python_version      the Python to install

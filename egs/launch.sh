@@ -72,7 +72,7 @@ if [ -f "$(dirname "$yaml")/local_setting.sh" ]; then source "$(dirname "$yaml")
 
 # 3. Environment for grid.py; run from the repo root. It is fixed, since the config isn't read yet and
 #    grid.py only needs Hydra. The jobs use the config's `env`, which egs/job.sh activates.
-export HFMT_ENV=hfmt-core-tfmr-5.8
+export HFMT_ENV=hfmt-core-tfmr-5.18
 source "${HFMT_ROOT}/install/path.sh"
 export PYTHONPATH="${HFMT_ROOT}"
 cd "${HFMT_ROOT}"

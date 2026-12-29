@@ -184,8 +184,8 @@ hfmt/
 ## Tools and commands
 
 - Run scripts with `python`/`python3` in an env of `install/envs/`: install it once with
-  `bash install/install_env.sh hfmt-core-tfmr-5.8`, activate it from the repo root with
-  `export HFMT_ENV=hfmt-core-tfmr-5.8; source install/path.sh`.
+  `bash install/install_env.sh hfmt-core-tfmr-5.18`, activate it from the repo root with
+  `export HFMT_ENV=hfmt-core-tfmr-5.18; source install/path.sh`.
 - Tests are standalone scripts (pytest isn't in the env; they also run under pytest). After a
   change to `grid.py`, the schema, `conf/`, the experiment yamls or `run_status.py`, run the two that
   need no torch: `HFMT_ROOT=$(pwd) python hfmt/test_grid.py` and `python tools/test_run_status.py`.

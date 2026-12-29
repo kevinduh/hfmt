@@ -22,3 +22,6 @@ egs/**/cpt_*.yaml
 # Dataset preprocessing (feature 17): per-machine paths and the installed conda environments.
 dataset_preprocessing/local_setting.sh
 dataset_preprocessing/**/env/
+
+# Installed conda environments (install/install_env.sh)
+/env/

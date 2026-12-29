@@ -75,6 +75,8 @@ Status: **final** (2026-12-28). Q1-Q5 are decided (last section). Next: `todo.md
 install/
 ├── install_env.sh <name>      # builds env/<name>/
 ├── path.sh                    # activates $HFMT_ENV
+├── conda.sh                   # the cluster's conda (one place for its path)
+├── compare_with_lock.py       # installed versions against a lock
 └── envs/<name>/
     ├── python_version         # e.g. 3.13
     ├── requirements.in        # what we ask for, with reasons in comments

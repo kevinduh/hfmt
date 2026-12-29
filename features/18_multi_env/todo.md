@@ -14,17 +14,19 @@ Ground rules for every group:
 
 ## A. Definitions and installer (plan §1, §2)
 
-- [ ] `.gitignore`: add `/env/` (leading slash: only the repo root).
-- [ ] `install/envs/hfmt-core-tfmr-5.8/`: `python_version`, `requirements.in`, `modules.sh` (today's CUDA 12.8 and NCCL
+- [x] `.gitignore`: add `/env/` (leading slash: only the repo root).
+- [x] `install/envs/hfmt-core-tfmr-5.8/`: `python_version`, `requirements.in`, `modules.sh` (today's CUDA 12.8 and NCCL
       modules, with the cuDNN comment moved from `path.sh`), `check.py`.
-- [ ] Its `requirements.lock` from the old env's `pip freeze`: Transformers line -> `transformers==5.8.0`; drop
+- [x] Its `requirements.lock` from the old env's `pip freeze`: Transformers line -> `transformers==5.8.0`; drop
       `hydra-submitit-launcher`, `hydra-colorlog`, the Jupyter packages and what only they need; no `file://` lines.
-- [ ] `install/install_env.sh <name>`: the steps of plan §2, including the optional `build.sh` and the `.complete` marker.
+- [x] `install/install_env.sh <name>`: the steps of plan §2, including the optional `build.sh` and the `.complete` marker.
 - [ ] [cluster] Install `hfmt-core-tfmr-5.8`, output kept. Record its size in `data.md` (R8).
 
 ### Done when
-- [ ] No argument, an unknown name and an existing folder are each refused, with nothing written.
-- [ ] An install broken on purpose (a nonexistent version in a scratch copy) exits non-zero and leaves no `.complete`.
+Checked 2026-12-28 with tiny environments in a scratch copy of `install/`. Also: the lock equals the old env's versions
+(105 packages), and `check.py` run in the old env stops only at its editable Transformers.
+- [x] No argument, an unknown name and an existing folder are each refused, with nothing written.
+- [x] An install broken on purpose (a nonexistent version in a scratch copy) exits non-zero and leaves no `.complete`.
 - [ ] `installed_versions.txt` equals the lock, and `pip check` is clean.
 - [ ] Transformers is loaded from `env/hfmt-core-tfmr-5.8/`, not from another clone (`transformers.__file__`).
 

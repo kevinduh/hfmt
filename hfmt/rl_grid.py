@@ -23,6 +23,8 @@ from omegaconf import OmegaConf
 
 from hfmt import grid
 from hfmt.rl_config import check_config, register_configs
+from hfmt.rl_data import count_references
+from hfmt.rl_rewards import load_term
 
 SAVED = "rl_run_config"     # not run_config: the SFT tools must not take an RL run for one of theirs
 CHECKPOINTS = "checkpoints"
@@ -43,15 +45,34 @@ def _compose(exp_dir, exp_name, overrides, with_hydra=False):
 
 def _resolve_parquet(cfg, exp_dir):
     """Make both parquet paths absolute. dev is <dataset>.dev.parquet beside <dataset>.<filter>.parquet."""
-    cfg.train_parquet = os.path.join(exp_dir, cfg.train_parquet)
+    cfg.train_parquet = os.path.normpath(os.path.join(exp_dir, cfg.train_parquet))
     if cfg.dev_parquet is None:
         folder, name = os.path.split(cfg.train_parquet)
         cfg.dev_parquet = os.path.join(folder, name.split(".", 1)[0] + ".dev.parquet")
     else:
-        cfg.dev_parquet = os.path.join(exp_dir, cfg.dev_parquet)
+        cfg.dev_parquet = os.path.normpath(os.path.join(exp_dir, cfg.dev_parquet))
     for path in (cfg.train_parquet, cfg.dev_parquet):
         if not os.path.isfile(path):
             sys.exit(f"rl_grid: {path} doesn't exist; make it with: bash rl_egs/launch.sh data <dataset yaml>")
+
+
+def _check_references(cfg):
+    """Every row needs a reward term it can use, and the metric that picks the best step needs dev rows it can score."""
+    try:
+        needs_reference = all(load_term(name)[1] for name in cfg.reward.terms)
+        counts = {path: count_references(path) for path in (cfg.train_parquet, cfg.dev_parquet)}
+    except Exception as e:
+        sys.exit(f"rl_grid: {e}")
+    for path, (rows, with_reference) in counts.items():
+        if cfg.require_reference and with_reference == 0:
+            sys.exit(f"rl_grid: require_reference=true, but no row of {path} has a reference")
+        if needs_reference and not cfg.require_reference and with_reference < rows:
+            sys.exit(f"rl_grid: {rows - with_reference} of {rows} rows of {path} have no reference, and every reward term "
+                     f"({', '.join(cfg.reward.terms)}) needs one. Set require_reference: true to leave these rows out, "
+                     "or add a term that works without a reference")
+    if cfg.train.metric_for_best_model in ("bleu", "chrf") and counts[cfg.dev_parquet][1] == 0:
+        sys.exit(f"rl_grid: train.metric_for_best_model={cfg.train.metric_for_best_model} needs references, and "
+                 f"{cfg.dev_parquet} has none; use reward")
 
 
 def _check_checkpoint(cfg):
@@ -85,6 +106,7 @@ def _compose_checked(exp_dir, exp_name, job):
                 if "HFMT_DATA_ROOT" in str(e) else "")
         sys.exit(f"rl_grid: {' '.join(job)}\n{e}{hint}")
     _resolve_parquet(cfg, exp_dir)
+    _check_references(cfg)
     _check_checkpoint(cfg)
     if os.sep in cfg.env or not os.path.isfile(os.path.join(grid.ENVS_DIR, cfg.env, ".complete")):
         sys.exit(f"rl_grid: env={cfg.env} is not installed in {grid.ENVS_DIR}; "

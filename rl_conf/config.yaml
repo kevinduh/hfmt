@@ -9,13 +9,13 @@ defaults:
 
 env: hfmt-verl-0.10        # the conda environment jobs run in (install/envs/)
 
-require_reference: false   # true: train only on the rows that have a reference translation
+require_reference: false   # true: use only the rows (training and dev) that have a reference translation
 
 # Sampling translations during training.
 rollout:
   temperature: 1.0
   top_p: 1.0
-  max_prompt_length: 512
+  max_prompt_length: 1024   # longer prompts are dropped; Tiny Aya's template alone takes 370 tokens
   max_new_tokens: 256
   gpu_memory_utilization: 0.4
 

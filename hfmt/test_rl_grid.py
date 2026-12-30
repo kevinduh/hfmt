@@ -19,6 +19,7 @@ ROOT = os.environ.setdefault("HFMT_ROOT", os.path.dirname(os.path.dirname(os.pat
 os.environ["HFMT_DATA_ROOT"] = "/dummy/data/fr-en"
 sys.path.insert(0, ROOT)
 from hfmt import grid, rl_grid  # noqa: E402
+from hfmt.rl_data import write_parquet  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, "rl_egs/mmtc/fr-en/rl_grpo.yaml")
 
@@ -32,10 +33,19 @@ def touch(*parts):
 
 grid.ENVS_DIR = tempfile.mkdtemp()
 touch(grid.ENVS_DIR, OmegaConf.load(os.path.join(ROOT, "rl_conf/config.yaml")).env, ".complete")
+
+
+def parquet(folder, name, references=("a", "b")):
+    """A made-up parquet file with one row per reference."""
+    path = os.path.join(folder, name)
+    write_parquet([{"source": "x", "reference": r, "file": 0, "line": i} for i, r in enumerate(references, 1)], path, {})
+    return path
+
+
 PARQUET = tempfile.mkdtemp()
-BASE = touch(PARQUET, "dataset.base.parquet")
-HARD = touch(PARQUET, "dataset.hard.parquet")
-DEV = touch(PARQUET, "dataset.dev.parquet")
+BASE = parquet(PARQUET, "dataset.base.parquet")
+HARD = parquet(PARQUET, "dataset.hard.parquet")
+DEV = parquet(PARQUET, "dataset.dev.parquet")
 
 
 def call(*argv):
@@ -46,10 +56,10 @@ def call(*argv):
     return out.getvalue(), err.getvalue()
 
 
-def run(*overrides, exp=EXAMPLE, out=None, parquet=BASE):
+def run(*overrides, exp=EXAMPLE, out=None, train=BASE):
     """Launch the example; returns (output_root, job folder names, stdout, stderr)."""
     out = out or tempfile.mkdtemp()
-    extra = [f"train_parquet={parquet}"] if parquet else []
+    extra = [f"train_parquet={train}"] if train else []
     stdout, stderr = call(exp, *extra, *overrides, f"output_root={out}")
     return out, sorted(d for d in os.listdir(out) if os.path.isdir(os.path.join(out, d))), stdout, stderr
 
@@ -94,11 +104,11 @@ def test_example_is_one_job_with_a_complete_config():
 
 def test_parquet_names_are_relative_to_the_experiment():
     exp = experiment("")
-    refused("dataset.base.parquet doesn't exist", exp=exp, parquet=None)
-    touch(os.path.dirname(exp), "dataset.base.parquet")
-    refused("dataset.dev.parquet doesn't exist", exp=exp, parquet=None)
-    touch(os.path.dirname(exp), "dataset.dev.parquet")
-    out = run(exp=exp, parquet=None)[0]
+    refused("dataset.base.parquet doesn't exist", exp=exp, train=None)
+    parquet(os.path.dirname(exp), "dataset.base.parquet")
+    refused("dataset.dev.parquet doesn't exist", exp=exp, train=None)
+    parquet(os.path.dirname(exp), "dataset.dev.parquet")
+    out = run(exp=exp, train=None)[0]
     assert saved(out).train_parquet == os.path.join(os.path.dirname(exp), "dataset.base.parquet")
 
 
@@ -115,7 +125,7 @@ def test_grid_from_the_experiment_file_and_over_files():
     exp = experiment("\nhydra:\n  sweeper:\n    params:\n      train.seed: 1,2,3\n")
     assert len(run(exp=exp)[1]) == 3
     assert run("train.seed=2", exp=exp)[1] == ["rl_grpo"]                 # one value pins the axis
-    out, dirs, _, _ = run(f"train_parquet={BASE},{HARD}", parquet=None)
+    out, dirs, _, _ = run(f"train_parquet={BASE},{HARD}", train=None)
     assert [saved(out, d).train_parquet for d in dirs] == [BASE, HARD]
     assert [saved(out, d).dev_parquet for d in dirs] == [DEV, DEV]
     refused("can't be a grid axis", "slurm.mem_gb=32,64")
@@ -165,11 +175,40 @@ def test_missing_values_and_data_root():
 
 
 def test_reward_terms():
-    function = touch(tempfile.mkdtemp(), "mine.py")
-    out = run(exp=experiment(f"reward:\n  terms:\n    chrf: 0.5\n    {function}:score: 2\n"))[0]
-    assert dict(saved(out).reward.terms) == {"sentence_bleu": 1.0, "chrf": 0.5, f"{function}:score": 2.0}
+    function = os.path.join(tempfile.mkdtemp(), "mine.py")
+    with open(function, "w") as f:
+        f.write("def fluency(source, hypothesis, reference):\n    return 1.0\nfluency.needs_reference = False\n"
+                "def chrf(source, hypothesis, reference):\n    return 1.0\n")
+    out = run(exp=experiment(f"reward:\n  terms:\n    chrf: 0.5\n    {function}:fluency: 2\n"))[0]
+    assert dict(saved(out).reward.terms) == {"sentence_bleu": 1.0, "chrf": 0.5, f"{function}:fluency": 2.0}
     refused("unknown term blue", exp=experiment("reward:\n  terms:\n    blue: 1\n"))
-    refused("absolute path of an existing file", exp=experiment("reward:\n  terms:\n    /no/such.py:score: 1\n"))
+    refused("absolute path of an existing file", exp=experiment("reward:\n  terms:\n    /no/such.py:fluency: 1\n"))
+
+
+    refused("has no function nothing", exp=experiment(f"reward:\n  terms:\n    {function}:nothing: 1\n"))
+    refused("a name of its own", exp=experiment(f"reward:\n  terms:\n    chrf: 1\n    {function}:chrf: 1\n"))
+
+
+def test_rows_without_a_reference():
+    def files(train, dev):
+        folder = tempfile.mkdtemp()
+        parquet(folder, "d.dev.parquet", dev)
+        return parquet(folder, "d.base.parquet", train)
+
+    some, none, full = ("a", None, "b", None, None), (None, None), ("a", "b")
+    refused("3 of 5 rows", train=files(some, full))                       # BLEU only: 3 rows have no usable term
+    refused("2 of 2 rows", train=files(full, none))
+    run("require_reference=true", train=files(some, full))
+    refused("no row of", "require_reference=true", train=files(none, full))
+    # With a term that needs no reference, all rows can be used.
+    mine = os.path.join(tempfile.mkdtemp(), "mine.py")
+    with open(mine, "w") as f:
+        f.write("def fluency(source, hypothesis, reference):\n    return 1.0\nfluency.needs_reference = False\n")
+    exp = experiment(f"reward:\n  terms:\n    {mine}:fluency: 1\n")
+    run(exp=exp, train=files(some, some))
+    refused("metric_for_best_model=bleu needs references", exp=exp, train=files(none, none))
+    run("train.metric_for_best_model=reward", exp=exp, train=files(none, none))
+    refused("not a readable parquet file", f"dev_parquet={DEV}", train=touch(tempfile.mkdtemp(), "d.base.parquet"))
 
 
 def test_references_may_be_null_but_lists_must_match():
@@ -267,7 +306,7 @@ def test_sft_side_and_rl_side_stay_apart():
             pass
         else:
             raise AssertionError("egs/launch.sh accepted an RL experiment")
-    refused("", exp=os.path.join(ROOT, "egs/mmtc/fr-en/sft_lora.yaml"), parquet=None)
+    refused("", exp=os.path.join(ROOT, "egs/mmtc/fr-en/sft_lora.yaml"), train=None)
 
 
 def test_git_ignores_data_files():

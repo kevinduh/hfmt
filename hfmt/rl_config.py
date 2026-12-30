@@ -110,7 +110,7 @@ class RLConfig:
     instruction: str = MISSING
     train_parquet: str = MISSING  # a file name in the experiment's folder, or an absolute path
     dev_parquet: Optional[str] = None  # unset: <dataset>.dev.parquet beside train_parquet
-    require_reference: bool = MISSING  # true: train only on the rows that have a reference
+    require_reference: bool = MISSING  # true: use only the rows (training and dev) that have a reference
     output_root: Optional[str] = None  # unset: <experiment folder>/outputs
     data: RLDataConfig = field(default_factory=RLDataConfig)
     algo: AlgoConfig = field(default_factory=AlgoConfig)
@@ -149,6 +149,9 @@ def _check_choice(key, value, choices) -> None:
 def _check_reward(cfg) -> None:
     if not cfg.reward.terms:
         raise ValueError("reward.terms is empty: give at least one reward term")
+    labels = [name.rpartition(":")[2] for name in cfg.reward.terms]
+    if len(set(labels)) < len(labels) or "score" in labels:
+        raise ValueError(f"reward.terms: {', '.join(labels)}: each term needs a name of its own, other than score")
     for name, weight in cfg.reward.terms.items():
         if weight <= 0:
             raise ValueError(f"reward.terms.{name}={weight}: a weight must be above 0 (leave the term out instead)")

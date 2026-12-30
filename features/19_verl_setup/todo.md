@@ -54,21 +54,23 @@ Not product code: scripts stay in this folder.
 
 ## C. Parquet files and rewards (plan §3, §4)
 
-- [ ] `rl_data.py` conversion: `dataset.base.parquet`, `dataset.dev.parquet`, `.info.yaml`. Rows without a source are dropped
+- [x] `rl_data.py` conversion: `dataset.base.parquet`, `dataset.dev.parquet`, `.info.yaml`. Rows without a source are dropped
       and counted; unequal line counts are an error; an existing file is refused.
-- [ ] Optional references: `null` in `trg`, empty lines; the count is printed.
-- [ ] Dataset class for `data.custom_cls`: prompt from `format_input_prompt` + `instruction`; passes `CHAT_TEMPLATE_KWARGS`;
-      `require_reference`.
-- [ ] `rl_rewards.py`: `sentence_bleu`, `chrf`, `length_ratio`; weighted sum; terms skipped without a reference; custom
+- [x] Optional references: `null` in `trg`, empty lines; the count is printed.
+- [x] Dataset class for `data.custom_cls` (`hfmt/rl_dataset.py`, its own file because only it needs verl): prompt from `format_input_prompt` + `instruction`; `require_reference` (training and
+      dev rows). `CHAT_TEMPLATE_KWARGS` is a verl setting, so D passes it.
+- [x] `rl_rewards.py`: `sentence_bleu`, `chrf`, `length_ratio`; weighted sum; terms skipped without a reference; custom
       `file.py:function`; numbers only.
-- [ ] Check before launch that every row has a usable term.
+- [x] Check before launch that every row has a usable term.
+- [x] `launch.sh data` works; `max_prompt_length` raised to 1024 (Tiny Aya's template takes 370 tokens around a source).
+- Not covered: Qwen3.5 with its image processor (its file isn't in the local Hugging Face cache; `model_merged/` has none).
 
 **Done when**
-- [ ] `test_rl_data.py`: a made-up set with all, some and no references gives the expected rows and counts.
-- [ ] `test_rl_rewards.py`: values equal hand-computed ones; perfect copy scores 1, empty output 0; with one reference missing,
+- [x] `test_rl_data.py`: a made-up set with all, some and no references gives the expected rows and counts.
+- [x] `test_rl_rewards.py`: values equal hand-computed ones; perfect copy scores 1, empty output 0; with one reference missing,
       the weights are rescaled as computed by hand; a BLEU-only reward on it is refused with the right count.
-- [ ] Prompt token ids from verl's path equal `mt_model`'s for Qwen3.5, Gemma 3 and Tiny Aya (login node, verl env).
-- [ ] The real mmtc fr-en conversion has 2,485 training and 2,000 dev rows, and a second run changes nothing.
+- [x] `test_rl_dataset.py`: prompt token ids from verl's path equal `mt_model`'s for Qwen3.5, Gemma 3 and Tiny Aya (login node, verl env).
+- [x] The real mmtc fr-en conversion has 2,485 training and 2,000 dev rows, and a second run changes nothing.
 
 ## D. GRPO end to end (plan §2, §4, §6, §7)
 
@@ -77,7 +79,9 @@ Not product code: scripts stay in this folder.
       checkpoint has `linear_attention` layers; base in fp32; `env`'s attention setting.
 - [ ] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics
       file per attempt, and aggregate scores to W&B if enabled.
-- [ ] How verl averages dev terms that some rows lack: check, and handle.
+- [x] How verl averages dev terms that some rows lack: over the rows that have them (`test_rl_dataset.py`).
+- [ ] verl's data settings as in `test_rl_dataset.py`. `filter_overlong_prompts=true` above all: verl's config has it off, and
+      then one prompt over `max_prompt_length` stops the training with an error. Log how many rows it drops, dev included.
 - [ ] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
       move the best to `model/`, with `training_info.yaml` and tokenizer.
 - [ ] `decode.yaml` in the run folder.

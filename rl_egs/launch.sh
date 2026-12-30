@@ -7,7 +7,12 @@
 #   bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml
 #   bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml train.learning_rate=1e-5,3e-5       # comma list -> grid
 #   bash rl_egs/launch.sh train <run folder>/rl_run_config.yaml [slurm.* overrides]     # continue a run that stopped
-# data, score, filter: not built yet (groups C and F of features/19_verl_setup/todo.md)
+#
+# data: the dataset yaml's train and dev text files -> <dataset>.base.parquet and <dataset>.dev.parquet beside it, once
+# per dataset. Runs here, takes no overrides, and never overwrites a file.
+#   bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/dataset.yaml
+#
+# score, filter: not built yet (group F of features/19_verl_setup/todo.md)
 #
 # LOCAL=1 runs the jobs here, one after another (on a GPU node); DRYRUN=1 writes the run folders and prints the sbatch
 # command without submitting. HFMT_DATA_ROOT comes from the yaml folder's untracked local_setting.sh.
@@ -17,8 +22,8 @@ set -eo pipefail
 usage="usage: bash rl_egs/launch.sh <data|score|filter|train> <yaml> [overrides...]"
 kind=$1
 case "$kind" in
-    train) ;;
-    data|score|filter) echo "rl_egs/launch.sh: '$kind' is not built yet (features/19_verl_setup/todo.md)" >&2; exit 1 ;;
+    data|train) ;;
+    score|filter) echo "rl_egs/launch.sh: '$kind' is not built yet (features/19_verl_setup/todo.md)" >&2; exit 1 ;;
     *) echo "$usage" >&2; exit 1 ;;
 esac
 shift
@@ -30,7 +35,7 @@ else
     exit 1
 fi
 shift
-if [ -z "$DRYRUN" ] && [ ! -f "${HFMT_ROOT}/hfmt/rl_translation.py" ]; then     # remove with group D
+if [ "$kind" = train ] && [ -z "$DRYRUN" ] && [ ! -f "${HFMT_ROOT}/hfmt/rl_translation.py" ]; then     # remove with group D
     echo "rl_egs/launch.sh: training is not built yet (hfmt/rl_translation.py); use DRYRUN=1 to check a config" >&2
     exit 1
 fi
@@ -39,11 +44,13 @@ fi
 unset HFMT_DATA_ROOT
 if [ -f "$(dirname "$yaml")/local_setting.sh" ]; then source "$(dirname "$yaml")/local_setting.sh"; fi
 
-# 3. rl_grid.py only needs Hydra; the jobs run in the config's own `env`, which rl_egs/job.sh activates.
+# 3. rl_grid.py and rl_data.py need little; the jobs run in the config's own `env`, which rl_egs/job.sh activates.
 export HFMT_ENV=hfmt-core-tfmr-5.18
 source "${HFMT_ROOT}/install/path.sh"
 export PYTHONPATH="${HFMT_ROOT}"
 cd "${HFMT_ROOT}"
+
+if [ "$kind" = data ]; then exec python -m hfmt.rl_data "$yaml" "$@"; fi
 
 # 4. Check everything and write the job folders; sets JOBS and SBATCH_ARGS. Any problem exits here.
 jobs=$(python -m hfmt.rl_grid "$yaml" "$@")

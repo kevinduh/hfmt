@@ -122,17 +122,19 @@ Beyond the plan: `modules.sh` turns off vLLM's and Ray's usage reports, W&B's co
 
 ## G. `hfmt-verl-0.10-full` (plan §6)
 
-- [ ] Definition: F's lock, plus `build.sh`.
-- [ ] Stage 1: flash-attn 2.8.3 compiled on a GPU node with the CUDA 13 toolkit module. [cluster]
-- [ ] Run F's script with `flash_attention_2`. [cluster]
-- [ ] Stage 2: pick versions of megatron-core and the NVIDIA apex commit that fit torch 2.14; add them, transformer-engine
+- [x] Definition: F's lock, plus `build.sh`.
+- [x] Stage 1: flash-attn 2.8.3 compiled with the CUDA 13 toolkit module, on a CPU node (no GPU needed). [cluster]
+- [x] Run F's script with `flash_attention_2`. [cluster]
+- [x] Stage 2: pick versions of megatron-core and the NVIDIA apex commit that fit torch 2.14; add them, transformer-engine
       and megatron-bridge. [cluster]
-- [ ] `check.py`: imports each package, checks `apex` is NVIDIA's, and torch is still 2.14.0.
+- [x] `check.py`: imports each package, checks `apex` is NVIDIA's, and torch is still 2.14.0.
 
 ### Done when
-- [ ] Stage 1: output close to F's `sdpa` output on the same sentences.
-- [ ] Stage 2: `check.py` passes on a GPU node; or the failure and the decision to stop at stage 1 are in `data.md`.
-- [ ] A reinstall from the definition alone gives the same versions.
+- [x] Stage 1: output close to F's `sdpa` output on the same sentences.
+- [x] Stage 2: `check.py` passes on a GPU node; or the failure and the decision to stop at stage 1 are in `data.md`.
+- [x] A reinstall from the definition alone gives the same versions.
+
+Reinstall: the trial wheels were built first, then the env was installed from the definition alone, compiling again: same versions.
 
 ## H. Docs
 

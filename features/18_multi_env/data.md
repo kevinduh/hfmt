@@ -9,6 +9,7 @@ Versions, sizes and scores only; no dataset content.
 | `hfmt-core-tfmr-5.8` | 2026-12-28 | 105 locked + pip | 8.0 GB | equal to the lock, `pip check` and `check.py` pass |
 | `hfmt-core-tfmr-5.18` | 2026-12-29 | 115 locked + pip | 8.0 GB | the same; the five test scripts pass in it |
 | `hfmt-verl-0.10` | 2026-12-29 | 261 locked + pip | 11 GB | equal to the lock, `pip check` and `check.py` pass |
+| `hfmt-verl-0.10-full` | 2026-12-29 | 300 locked + 4 from `build.sh` + pip | 12 GB | the same; 44 minutes on a CPU node with 40 cores, compiling included |
 
 ## Launch path in `hfmt-core-tfmr-5.8` (group B)
 
@@ -118,7 +119,8 @@ sentences, greedy, bf16; checkpoint: a Qwen3.5-2B LoRA run trained and merged in
 
 - Prompt token ids are identical. Eight sentences show that it works, not that scores are equal on a test set.
 - The job was submitted with the core env's CUDA 12.8 and NCCL modules on `LD_LIBRARY_PATH`. In the verl env they are gone from
-  it, and every CUDA library the process loaded (cuBLAS, cuDNN, NCCL, ...) is the env's own, CUDA 13.
+  it, and every CUDA library the process loaded (cuBLAS, cuDNN, NCCL, ...) is the env's own, CUDA 13 (one harmless
+  exception on an H100: group G).
 - vLLM took about 4 minutes to start (profiling, compiling, CUDA graphs), for seconds of decoding.
 - An earlier try (job 1495401, rack10n07) failed in all three runs, the control included: "No CUDA GPUs are available" for
   10 minutes. A small test on the same node worked later, so the cause is unknown; it isn't specific to the verl env.
@@ -132,3 +134,34 @@ sentences, greedy, bf16; checkpoint: a Qwen3.5-2B LoRA run trained and merged in
 `trainer_sync.py` says "Trainer and rollout are colocated": if those are two processes on one GPU, the second can't use it. To
 test first, with a tiny run. Possible ways out: `trainer_separate_async.py` with hybrid replicas off (separate GPUs for each), or
 asking the admins about the mode.
+
+## `hfmt-verl-0.10-full` (group G)
+
+Every package of `hfmt-verl-0.10` at the same version, 39 more from PyPI, and: flash-attn 2.8.3, NVIDIA apex (tag 26.09, commit
+8a6508aa) and transformer-engine-torch 2.20.2 compiled from sources with checked hashes, and megatron-bridge 0.6.2. megatron-core
+is 0.19.2, the version verl's `pyproject.toml` pairs with that bridge. Both stages worked.
+
+**Compiling** needs the CUDA 13.1 compiler (`cuda/toolkit/13.1.2-1`) but no GPU, so it runs on a CPU node. Changes needed:
+flash-attn is compiled as C++20 instead of 17 (torch 2.14's headers require it); apex's refusal of CUDA 13.1 for a torch built
+with 13.0 is relaxed to the major version; transformer-engine takes its headers from the env's NVIDIA packages.
+megatron-bridge's own requirements (transformers<=5.12.1, wandb==0.29.0, ...) are removed from its metadata, as verl does itself.
+
+The verl project also has these packages prebuilt. Not used: its transformer-engine needs glibc 2.38 (the cluster has 2.34), and
+for the others no hash is published to check a download against.
+
+**Checks** on an H100 (jobs 1495825 and 1495826), submitted with the core env's modules loaded:
+
+| | env | outputs equal to the control | BLEU |
+|---|---|---|---|
+| Transformers, sdpa (control) | `hfmt-core-tfmr-5.18` | | 82.77 |
+| Transformers, `flash_attention_2` | `hfmt-verl-0.10-full` | 8 of 8 | 82.77 |
+| vLLM | `hfmt-verl-0.10-full` | 8 of 8 | 82.77 |
+
+- The same 8 made-up sentences and the same outputs as in group F.
+- `check.py` on the GPU: flash-attn equals torch's attention, apex's LayerNorm equals torch's, apex's FusedAdam updates weights,
+  transformer-engine's Linear equals torch's within 2e-3 (it uses TF32 for float32: error 1.7e-4, the same as torch's own TF32; in
+  bf16 there is no difference). It passed on an A100 with the trial build and on an H100 with the installed env.
+- Two libraries can come from the cluster's CUDA 13.1 folder (`/usr/local/cuda`, on every node's system library list): on the H100
+  vLLM's FlashInfer tuning opened its cuBLAS, only to read the version number (`_get_cublas_version`; reproduced in both verl
+  envs), and transformer-engine looks there first for nvrtc and cuRAND (read in its code). Same major version as the env's.
+- Not tested: a model running on the Megatron backend, conversion with megatron-bridge, several GPUs, verl training.

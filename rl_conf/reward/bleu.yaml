@@ -1,0 +1,3 @@
+# Sentence BLEU against the reference.
+terms:
+  sentence_bleu: 1.0

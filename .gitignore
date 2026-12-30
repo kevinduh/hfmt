@@ -19,6 +19,11 @@ data/
 # with `git add -f <file>`. List the ignored ones with `git status --short --ignored egs`.
 egs/**/sft_*.yaml
 egs/**/cpt_*.yaml
+# RL (feature 19): parquet files hold dataset text, their .info.yaml goes with them. Experiment yamls as above.
+rl_egs/**/local_setting.sh
+rl_egs/**/*.parquet
+rl_egs/**/*.info.yaml
+rl_egs/**/rl_*.yaml
 # Dataset preprocessing (feature 17): per-machine paths and the installed conda environments.
 dataset_preprocessing/local_setting.sh
 dataset_preprocessing/**/env/

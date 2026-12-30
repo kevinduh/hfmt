@@ -1,0 +1,16 @@
+# This experiment is for running GRPO with a BLEU reward on mmtc fr-en (the README example).
+defaults:
+  - config                          # rl_conf/config.yaml: schema + default components
+  - dataset                         # ./dataset.yaml: data root, languages, train/dev/test files
+  - override algo: grpo
+  - override reward: bleu
+  - override lora: default
+  - _self_
+
+run_name: rl_grpo
+checkpoint: Qwen/Qwen3.5-2B         # or an SFT run's model_merged/ (absolute path)
+instruction: "Translate French to English"
+train_parquet: dataset.base.parquet
+
+wandb:
+  tags: [rl, fr-en, grpo]

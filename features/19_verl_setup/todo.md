@@ -28,25 +28,29 @@ Not product code: scripts stay in this folder.
 
 ## B. Config and launcher (plan §1, §2, §5)
 
-- [ ] `hfmt/rl_config.py`: schema (types only) and `check_config`. Reuses `SlurmConfig` and `WandbConfig`; its own data block
+- [x] `hfmt/rl_config.py`: schema (types only) and `check_config`. Reuses `SlurmConfig` and `WandbConfig`; its own data block
       allows `null` in `trg` lists.
-- [ ] `rl_conf/config.yaml` and first options: `algo/grpo`, `reward/{bleu,chrf}`, `train/default`, `lora/{none,default}`.
+- [x] `rl_conf/config.yaml` and first options: `algo/grpo`, `reward/{bleu,chrf}`, `train/default`, `lora/{none,default}`.
       Slurm defaults from A's measurements.
-- [ ] Checks: V100 refused; adapter folder as `checkpoint` refused, with the merge command; `verl:` block refuses
+- [x] Checks: V100 refused; adapter folder as `checkpoint` refused, with the merge command; `verl:` block refuses
       `trainer.logger`, `log_val_generations`, `rollout.trace`; `instruction` compared with the SFT run's (warning).
-- [ ] `hfmt/rl_grid.py`: grids, run folders, `rl_run_config.yaml`, `git_rev`; imports `grid.py`'s helpers.
-- [ ] `rl_egs/launch.sh` (`data|score|filter|train`, `LOCAL=1`, `DRYRUN=1`) and `rl_egs/job.sh` (A's GPU setup, `trap` to stop
-      MPS and the COMET server).
-- [ ] `rl_egs/mmtc/fr-en/`: `dataset.yaml`, `local_setting.sh.example`, `rl_grpo.yaml`.
-- [ ] `.gitignore`: `rl_egs/**` parquet, `.info.yaml`, `local_setting.sh`; experiment yamls as for `egs/`.
+- [x] `hfmt/rl_grid.py`: grids, run folders, `rl_run_config.yaml`, `git_rev`; imports `grid.py`'s helpers.
+- [x] `rl_egs/launch.sh` (`data|score|filter|train`, `LOCAL=1`, `DRYRUN=1`) and `rl_egs/job.sh` (A's GPU setup, `trap` to stop
+      MPS; the COMET server joins it in E). `data`, `score` and `filter` say "not built yet" until C and F; `train` runs only
+      with `DRYRUN=1` until D.
+- [x] `rl_egs/mmtc/fr-en/`: `dataset.yaml`, `local_setting.sh.example`, `rl_grpo.yaml`.
+- [x] `.gitignore`: `rl_egs/**` parquet, `.info.yaml`, `local_setting.sh`; experiment yamls as for `egs/`.
+- [x] Added while building: an experiment is refused when its run folder already has `checkpoints/` or `model/` (verl would
+      silently continue the old run); a warning for a full fine-tune with a learning rate above 1e-5 (see A).
+- `job.sh` was tested with stand-ins for the GPU tools; D runs it on a GPU for the first time.
 
 **Done when**
-- [ ] `test_rl_grid.py` passes: the example composes; a 2x2 grid gives 4 folders; each refusal above is triggered once and a
+- [x] `test_rl_grid.py` passes: the example composes; a 2x2 grid gives 4 folders; each refusal above is triggered once and a
       valid config passes.
-- [ ] `test_grid.py` and `test_run_status.py` pass unchanged; `git diff main -- hfmt/grid.py hfmt/hydra_config.py conf egs` is
+- [x] `test_grid.py` and `test_run_status.py` pass unchanged; `git diff main -- hfmt/grid.py hfmt/hydra_config.py conf egs` is
       empty; no core module imports `rl_*`.
-- [ ] `run_status.py` on a folder with an RL run doesn't list it.
-- [ ] `git status --ignored` shows made-up parquet and info files as ignored.
+- [x] `run_status.py` on a folder with an RL run doesn't list it.
+- [x] `git status --ignored` shows made-up parquet and info files as ignored.
 
 ## C. Parquet files and rewards (plan §3, §4)
 
@@ -68,6 +72,7 @@ Not product code: scripts stay in this folder.
 
 ## D. GRPO end to end (plan §2, §4, §6, §7)
 
+- [ ] Remove the "training is not built yet" lines from `rl_egs/launch.sh`.
 - [ ] `rl_translation.py`: one function maps our config to verl's; logger set explicitly; `use_fused_kernels=false` (see A); `use_remove_padding=false` when the
       checkpoint has `linear_attention` layers; base in fp32; `env`'s attention setting.
 - [ ] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics

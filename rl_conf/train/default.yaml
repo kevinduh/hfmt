@@ -1,0 +1,16 @@
+# This config is the default RL schedule (200 steps, best step chosen on dev BLEU).
+max_steps: 200
+learning_rate: 1e-5
+lr_scheduler_type: constant
+warmup_steps: 0
+seed: 42
+
+# batch size
+sources_per_step: 64       # sources whose translations are sampled in one step
+samples_per_source: 8
+sources_per_update: 16     # sources in one update of the weights
+
+# evaluation and checkpoints
+eval_steps: 20
+save_steps: ${train.eval_steps}
+metric_for_best_model: bleu

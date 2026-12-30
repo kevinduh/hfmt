@@ -1,0 +1,195 @@
+"""Turn an RL experiment yaml + overrides into checked job folders for rl_egs/launch.sh (login node; feature 19).
+
+The RL counterpart of grid.py, with the same grid rules, output and folder names; it uses grid.py's helpers.
+
+  launch.sh train <experiment.yaml> [overrides]                 ->  main_train
+      Expands the grid, checks every job, writes <output_root>/<run_name>[-<idx>]/rl_run_config.yaml (+ git_rev).
+  launch.sh train <run folder>/rl_run_config.yaml [slurm.* overrides]   ->  main_resume
+      Continue a run that stopped, from its last checkpoint. Writes nothing.
+
+A run folder keeps verl's checkpoints in checkpoints/. verl continues from what it finds there, so an experiment yaml
+is refused when its folder has some: that would silently mix two runs.
+
+stdout is bash for launch.sh (JOBS, SBATCH_ARGS); messages go to stderr.
+"""
+
+import os
+import sys
+
+from hydra import compose, initialize_config_dir
+from hydra._internal.core_plugins.basic_sweeper import BasicSweeper
+from hydra.core.override_parser.overrides_parser import OverridesParser
+from omegaconf import OmegaConf
+
+from hfmt import grid
+from hfmt.rl_config import check_config, register_configs
+
+SAVED = "rl_run_config"     # not run_config: the SFT tools must not take an RL run for one of theirs
+CHECKPOINTS = "checkpoints"
+LATEST = "latest_checkpointed_iteration.txt"    # verl writes it last, so it names a complete checkpoint
+FULL_LR_LIMIT = 1e-5
+
+
+def _compose(exp_dir, exp_name, overrides, with_hydra=False):
+    """Compose an experiment with rl_conf/ on the search path. Exits with Hydra's message on an error."""
+    conf_dir = os.path.join(os.environ["HFMT_ROOT"], "rl_conf")
+    try:
+        with initialize_config_dir(config_dir=exp_dir, version_base=None):
+            return compose(exp_name, overrides=overrides + [f"hydra.searchpath=[file://{conf_dir}]"],
+                           return_hydra_config=with_hydra)
+    except Exception as e:
+        sys.exit(f"rl_grid: {' '.join(overrides)}\n{e}")
+
+
+def _resolve_parquet(cfg, exp_dir):
+    """Make both parquet paths absolute. dev is <dataset>.dev.parquet beside <dataset>.<filter>.parquet."""
+    cfg.train_parquet = os.path.join(exp_dir, cfg.train_parquet)
+    if cfg.dev_parquet is None:
+        folder, name = os.path.split(cfg.train_parquet)
+        cfg.dev_parquet = os.path.join(folder, name.split(".", 1)[0] + ".dev.parquet")
+    else:
+        cfg.dev_parquet = os.path.join(exp_dir, cfg.dev_parquet)
+    for path in (cfg.train_parquet, cfg.dev_parquet):
+        if not os.path.isfile(path):
+            sys.exit(f"rl_grid: {path} doesn't exist; make it with: bash rl_egs/launch.sh data <dataset yaml>")
+
+
+def _check_checkpoint(cfg):
+    """The checkpoint must hold full weights. Warn if it was trained with another instruction."""
+    path = cfg.checkpoint
+    if os.path.isabs(path) and not os.path.exists(path):
+        sys.exit(f"rl_grid: checkpoint {path} doesn't exist (a run not finished or merged yet?)")
+    if not os.path.isdir(path):
+        return                           # a hub id
+    run_config = os.path.join(os.path.dirname(os.path.abspath(path)), "run_config.yaml")
+    if os.path.isfile(os.path.join(path, "adapter_config.json")):
+        sys.exit(f"rl_grid: checkpoint {path} is a LoRA adapter, and RL needs full weights. Merge it first:\n"
+                 f"  bash egs/launch.sh merge {run_config}\nthen set checkpoint to the model_merged/ beside it")
+    if os.path.isfile(run_config):
+        trained_with = OmegaConf.load(run_config).get("instruction")
+        if trained_with is not None and trained_with != cfg.instruction:
+            grid._log(f"WARNING: instruction {cfg.instruction!r} differs from the checkpoint's {trained_with!r}")
+
+
+def _compose_checked(exp_dir, exp_name, job):
+    """Compose one job, resolve it and run every check that needs no GPU. Exits with a message on any problem."""
+    cfg = _compose(exp_dir, exp_name, job)
+    try:
+        OmegaConf.resolve(cfg)
+        missing = OmegaConf.missing_keys(cfg)
+        if missing:
+            raise ValueError(f"missing values: {sorted(missing)}")
+        check_config(cfg)
+    except Exception as e:
+        hint = (f"\nCreate {exp_dir}/local_setting.sh (see local_setting.sh.example)"
+                if "HFMT_DATA_ROOT" in str(e) else "")
+        sys.exit(f"rl_grid: {' '.join(job)}\n{e}{hint}")
+    _resolve_parquet(cfg, exp_dir)
+    _check_checkpoint(cfg)
+    if os.sep in cfg.env or not os.path.isfile(os.path.join(grid.ENVS_DIR, cfg.env, ".complete")):
+        sys.exit(f"rl_grid: env={cfg.env} is not installed in {grid.ENVS_DIR}; "
+                 f"run: bash install/install_env.sh {cfg.env}")
+    if cfg.lora is None and cfg.train.learning_rate > FULL_LR_LIMIT:
+        grid._log(f"WARNING: train.learning_rate={cfg.train.learning_rate} without LoRA: at 1e-4 a full fine-tune "
+                  "collapsed in its first step (features/19_verl_setup/data.md)")
+    return cfg
+
+
+def _save(job_dir, cfg, git_rev):
+    """Write rl_run_config.yaml, a complete config that the schema checks again when the job loads it, and git_rev."""
+    if os.path.exists(job_dir):
+        grid._log(f"WARNING: {job_dir} exists; reusing it")
+    os.makedirs(job_dir, exist_ok=True)
+    with open(os.path.join(job_dir, f"{SAVED}.yaml"), "w") as f:
+        f.write("defaults:\n  - rl_base_config\n  - _self_\n\n" + OmegaConf.to_yaml(cfg))
+    with open(os.path.join(job_dir, "git_rev"), "w") as f:
+        f.write(git_rev + "\n")
+
+
+def _expand(exp_dir, exp_name, args, parsed, parser):
+    """The grid, by grid.main_sft's rules: (jobs as lists of overrides, the keys that vary)."""
+    plain = [a for a, o in zip(args, parsed) if not o.is_sweep_override()]
+    params = _compose(exp_dir, exp_name, plain, with_hydra=True).hydra.sweeper.params or {}
+    overrides = parser.parse_overrides([f"{k}={v}" for k, v in params.items()] + args)
+    jobs = BasicSweeper.split_arguments(overrides, None)[0]
+    swept = {o.get_key_element(): o.is_sweep_override() for o in overrides}      # the last one for a key counts
+    swept = [k for k, is_sweep in swept.items() if is_sweep]
+    for key in swept:
+        if key == "env" or key.startswith("slurm."):
+            sys.exit(f"rl_grid: {key} can't be a grid axis (one sbatch array and environment per launch)")
+    return jobs, swept
+
+
+def main_train(exp_dir, exp_name, args, parsed, parser):
+    """Expand the grid, check every job, then write one run folder per job."""
+    jobs, swept = _expand(exp_dir, exp_name, args, parsed, parser)
+    cfgs = [_compose_checked(exp_dir, exp_name, job) for job in jobs]
+
+    n, width = len(cfgs), len(str(len(cfgs) - 1))
+    job_dirs = []
+    for idx, cfg in enumerate(cfgs):
+        cfg.output_root = os.path.abspath(cfg.output_root or os.path.join(exp_dir, "outputs"))
+        job_dirs.append(os.path.join(cfg.output_root, cfg.run_name if n == 1 else f"{cfg.run_name}-{idx:0{width}d}"))
+    for job_dir in job_dirs:
+        for name in (CHECKPOINTS, "model"):
+            if os.path.exists(os.path.join(job_dir, name)):
+                sys.exit(f"rl_grid: {job_dir} already holds a run ({name}/). Use a new run_name, or continue it with\n"
+                         f"  bash rl_egs/launch.sh train {job_dir}/{SAVED}.yaml")
+
+    git_rev, lines = grid._git_rev(), []
+    for idx, (job, cfg, job_dir) in enumerate(zip(jobs, cfgs, job_dirs)):
+        _save(job_dir, cfg, git_rev)
+        lines.append(f"{idx}: " + " ".join(o for o in job if o.split("=", 1)[0] in swept))
+        grid._log(f"  {idx}: {job_dir}  {lines[-1].split(': ', 1)[1]}")
+    run_name, root = cfgs[0].run_name, cfgs[0].output_root
+    if n > 1:
+        with open(os.path.join(root, f"{run_name}.grid.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+    grid._log(f"{n} job(s)")
+
+    index = f"%{width}a" if width > 1 else "%a"
+    log = os.path.join(job_dirs[0], "slurm-%A.out") if n == 1 else \
+        os.path.join(root, f"{run_name}-{index}", "slurm-%A_%a.out")
+    grid._print_jobs(job_dirs, cfgs[0].slurm, run_name, log)
+
+
+def main_resume(run_dir, args, parsed):
+    """Continue a run in its own folder with its saved config; only slurm.* may change. Writes nothing."""
+    if any(o.is_sweep_override() or not o.get_key_element().startswith("slurm.") for o in parsed):
+        sys.exit("rl_grid: resume only takes single slurm.* overrides (use the experiment yaml to change a run)")
+    if os.path.isdir(os.path.join(run_dir, "model")):
+        sys.exit(f"rl_grid: resume: {run_dir} already finished (model/ exists)")
+    latest = os.path.join(run_dir, CHECKPOINTS, LATEST)
+    if not os.path.isfile(latest):
+        sys.exit(f"rl_grid: resume: no complete checkpoint in {run_dir}/{CHECKPOINTS}; delete the folder and launch the "
+                 "experiment again")
+    cfg = _compose_checked(run_dir, SAVED, args)
+    with open(latest) as f:
+        grid._log(f"resuming {run_dir} from step {f.read().strip()} of {cfg.train.max_steps}")
+    rev_file = os.path.join(run_dir, "git_rev")
+    saved_rev = open(rev_file).read().strip() if os.path.isfile(rev_file) else "unknown"
+    if saved_rev != grid._git_rev():
+        grid._log(f"WARNING: code changed since launch (git_rev {saved_rev} -> {grid._git_rev()})")
+    grid._print_jobs([run_dir], cfg.slurm, os.path.basename(run_dir), os.path.join(run_dir, "slurm-%A.out"))
+
+
+def main(argv):
+    """``<yaml> [overrides...]``"""
+    exp_path, args = os.path.abspath(argv[0]), argv[1:]
+    exp_dir, exp_name = os.path.dirname(exp_path), os.path.basename(exp_path).removesuffix(".yaml")
+    if exp_name == "config":
+        sys.exit(f"rl_grid: {exp_path}: an experiment can't be named config.yaml (clashes with rl_conf/config.yaml)")
+    if not os.path.isfile(exp_path):
+        sys.exit(f"rl_grid: experiment not found: {exp_path}")
+    if exp_name == "run_config":
+        sys.exit(f"rl_grid: {exp_path} is an SFT or CPT run; use egs/launch.sh")
+    register_configs()
+    parser = OverridesParser.create()
+    parsed = parser.parse_overrides(args)
+    if exp_name == SAVED:
+        return main_resume(exp_dir, args, parsed)
+    return main_train(exp_dir, exp_name, args, parsed, parser)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

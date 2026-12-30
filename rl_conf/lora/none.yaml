@@ -1,0 +1,3 @@
+# @package _global_
+# No LoRA: trains all weights. Needs a much lower learning rate than LoRA.
+lora: null

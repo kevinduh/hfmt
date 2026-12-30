@@ -79,7 +79,7 @@ Existing files that change: `.gitignore` (its `egs/**` lines don't cover `rl_egs
 
 ```bash
 bash egs/launch.sh    merge  <SFT run>/run_config.yaml              # existing; LoRA/QLoRA SFT runs only
-bash rl_egs/launch.sh data   rl_egs/mmtc/fr-en/dataset.yaml         # once: raw text -> parquet
+bash rl_egs/launch.sh data   rl_egs/mmtc/fr-en/rl_grpo.yaml         # once per dataset: raw text -> parquet
 bash rl_egs/launch.sh score  rl_egs/mmtc/fr-en/rl_grpo.yaml         # optional, GPU: difficulty for its checkpoint
 bash rl_egs/launch.sh filter rl_egs/mmtc/fr-en/rl_grpo.yaml filter=<option>   # optional -> dataset.<option>.parquet
 bash rl_egs/launch.sh train  rl_egs/mmtc/fr-en/rl_grpo.yaml         # many: runs on those files
@@ -92,7 +92,8 @@ defaults: [config, dataset, override algo: grpo, override reward: bleu_cometqe, 
 run_name: rl_grpo_bleu_cometqe
 checkpoint: <SFT run>/model_merged        # or model/ of a full run, or a hub id
 instruction: "Translate French to English"
-train_parquet: dataset.base.parquet       # or a filtered one; dev is the dataset.dev.parquet beside it
+train_parquet: dataset.base.parquet       # or a filtered one
+dev_parquet: dataset.dev.parquet          # never trained on: chooses the best step
 ```
 
 `decode.yaml` is an ordinary small experiment yaml that the RL run writes into its own folder. Test scores then come from the

@@ -44,20 +44,16 @@ def _compose(exp_dir, exp_name, overrides, with_hydra=False):
 
 
 def _resolve_parquet(cfg, exp_dir):
-    """Make both parquet paths absolute. dev is <dataset>.dev.parquet beside <dataset>.<filter>.parquet."""
-    cfg.train_parquet = os.path.normpath(os.path.join(exp_dir, cfg.train_parquet))
-    if cfg.dev_parquet is None:
-        folder, name = os.path.split(cfg.train_parquet)
-        cfg.dev_parquet = os.path.join(folder, name.split(".", 1)[0] + ".dev.parquet")
-    else:
-        cfg.dev_parquet = os.path.normpath(os.path.join(exp_dir, cfg.dev_parquet))
-    for path in (cfg.train_parquet, cfg.dev_parquet):
-        if not os.path.isfile(path):
-            sys.exit(f"rl_grid: {path} doesn't exist; make it with: bash rl_egs/launch.sh data <dataset yaml>")
+    """Make both parquet paths absolute; a file name is looked up in the experiment's folder."""
+    for key in ("train_parquet", "dev_parquet"):
+        cfg[key] = os.path.normpath(os.path.join(exp_dir, cfg[key]))
+        if not os.path.isfile(cfg[key]):
+            sys.exit(f"rl_grid: {key} {cfg[key]} doesn't exist; make it with: bash rl_egs/launch.sh data <this yaml>")
 
 
 def _check_references(cfg):
-    """Every row needs a reward term it can use, and the metric that picks the best step needs dev rows it can score."""
+    """Every row needs a reward term it can use, and the metric that picks the best step needs dev rows it can score.
+    Returns one line per file with its row counts."""
     try:
         needs_reference = all(load_term(name)[1] for name in cfg.reward.terms)
         counts = {path: count_references(path) for path in (cfg.train_parquet, cfg.dev_parquet)}
@@ -73,6 +69,8 @@ def _check_references(cfg):
     if cfg.train.metric_for_best_model in ("bleu", "chrf") and counts[cfg.dev_parquet][1] == 0:
         sys.exit(f"rl_grid: train.metric_for_best_model={cfg.train.metric_for_best_model} needs references, and "
                  f"{cfg.dev_parquet} has none; use reward")
+    return [f"{key}: {cfg[key]} ({rows} rows, {with_reference} with a reference)"
+            for key in ("train_parquet", "dev_parquet") for rows, with_reference in [counts[cfg[key]]]]
 
 
 def _check_checkpoint(cfg):
@@ -93,7 +91,8 @@ def _check_checkpoint(cfg):
 
 
 def _compose_checked(exp_dir, exp_name, job):
-    """Compose one job, resolve it and run every check that needs no GPU. Exits with a message on any problem."""
+    """Compose one job, resolve it and run every check that needs no GPU. Exits with a message on any problem. Returns
+    the config and a description of its data files."""
     cfg = _compose(exp_dir, exp_name, job)
     try:
         OmegaConf.resolve(cfg)
@@ -106,7 +105,7 @@ def _compose_checked(exp_dir, exp_name, job):
                 if "HFMT_DATA_ROOT" in str(e) else "")
         sys.exit(f"rl_grid: {' '.join(job)}\n{e}{hint}")
     _resolve_parquet(cfg, exp_dir)
-    _check_references(cfg)
+    data_files = _check_references(cfg)
     _check_checkpoint(cfg)
     if os.sep in cfg.env or not os.path.isfile(os.path.join(grid.ENVS_DIR, cfg.env, ".complete")):
         sys.exit(f"rl_grid: env={cfg.env} is not installed in {grid.ENVS_DIR}; "
@@ -114,7 +113,7 @@ def _compose_checked(exp_dir, exp_name, job):
     if cfg.lora is None and cfg.train.learning_rate > FULL_LR_LIMIT:
         grid._log(f"WARNING: train.learning_rate={cfg.train.learning_rate} without LoRA: at 1e-4 a full fine-tune "
                   "collapsed in its first step (features/19_verl_setup/data.md)")
-    return cfg
+    return cfg, data_files
 
 
 def _save(job_dir, cfg, git_rev):
@@ -145,7 +144,10 @@ def _expand(exp_dir, exp_name, args, parsed, parser):
 def main_train(exp_dir, exp_name, args, parsed, parser):
     """Expand the grid, check every job, then write one run folder per job."""
     jobs, swept = _expand(exp_dir, exp_name, args, parsed, parser)
-    cfgs = [_compose_checked(exp_dir, exp_name, job) for job in jobs]
+    checked = [_compose_checked(exp_dir, exp_name, job) for job in jobs]
+    cfgs = [cfg for cfg, _ in checked]
+    for line in dict.fromkeys(line for _, data_files in checked for line in data_files):      # each file once
+        grid._log(line)
 
     n, width = len(cfgs), len(str(len(cfgs) - 1))
     job_dirs = []
@@ -185,7 +187,7 @@ def main_resume(run_dir, args, parsed):
     if not os.path.isfile(latest):
         sys.exit(f"rl_grid: resume: no complete checkpoint in {run_dir}/{CHECKPOINTS}; delete the folder and launch the "
                  "experiment again")
-    cfg = _compose_checked(run_dir, SAVED, args)
+    cfg, _ = _compose_checked(run_dir, SAVED, args)
     with open(latest) as f:
         grid._log(f"resuming {run_dir} from step {f.read().strip()} of {cfg.train.max_steps}")
     rev_file = os.path.join(run_dir, "git_rev")

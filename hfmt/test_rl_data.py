@@ -117,7 +117,22 @@ def test_refusals():
     path = dataset()
     os.rename(path, path.replace("dataset.yaml", "data.set.yaml"))
     refused("another dot", path.replace("dataset.yaml", "data.set.yaml"))
-    refused("not a dataset yaml", os.path.join(ROOT, "rl_egs/mmtc/fr-en/rl_grpo.yaml"))
+
+
+def test_an_experiment_names_its_dataset():
+    path = dataset()
+    folder = os.path.dirname(path)
+    os.rename(path, os.path.join(folder, "tweets.yaml"))
+    os.makedirs(os.path.join(folder, "pair"))
+    for exp, entry in (("rl_a.yaml", "tweets"), ("pair/rl_b.yaml", "../tweets")):
+        with open(os.path.join(folder, exp), "w") as f:
+            f.write(f"defaults: [config, {entry}, override algo: grpo, _self_]\nrun_name: x\n")
+    convert(os.path.join(folder, "rl_a.yaml"))
+    assert {"tweets.base.parquet", "tweets.dev.parquet"} <= set(os.listdir(folder))
+    refused("already made", os.path.join(folder, "pair/rl_b.yaml"))      # the same shared dataset
+    with open(os.path.join(folder, "rl_c.yaml"), "w") as f:
+        f.write("defaults: [config, _self_]\n")
+    refused("must name one dataset yaml", os.path.join(folder, "rl_c.yaml"))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,8 @@ def run(*overrides, exp=EXAMPLE, out=None, train=BASE):
     """Launch the example; returns (output_root, job folder names, stdout, stderr)."""
     out = out or tempfile.mkdtemp()
     extra = [f"train_parquet={train}"] if train else []
+    dev = train and os.path.join(os.path.dirname(train), os.path.basename(train).split(".")[0] + ".dev.parquet")
+    extra += [f"dev_parquet={dev if dev and os.path.isfile(dev) else DEV}"] if train else []
     stdout, stderr = call(exp, *extra, *overrides, f"output_root={out}")
     return out, sorted(d for d in os.listdir(out) if os.path.isdir(os.path.join(out, d))), stdout, stderr
 
@@ -108,8 +110,16 @@ def test_parquet_names_are_relative_to_the_experiment():
     parquet(os.path.dirname(exp), "dataset.base.parquet")
     refused("dataset.dev.parquet doesn't exist", exp=exp, train=None)
     parquet(os.path.dirname(exp), "dataset.dev.parquet")
-    out = run(exp=exp, train=None)[0]
-    assert saved(out).train_parquet == os.path.join(os.path.dirname(exp), "dataset.base.parquet")
+    out, _, _, printed = run(exp=exp, train=None)
+    folder = os.path.dirname(exp)
+    assert (saved(out).train_parquet, saved(out).dev_parquet) == \
+        (f"{folder}/dataset.base.parquet", f"{folder}/dataset.dev.parquet")
+    assert f"dev_parquet: {folder}/dataset.dev.parquet (2 rows, 2 with a reference)" in printed
+    with open(exp) as f:
+        text = f.read()
+    with open(exp, "w") as f:                                             # dev is never guessed
+        f.write(re.sub(r"(?m)^dev_parquet:.*\n", "", text))
+    refused("missing values: ['dev_parquet']", exp=exp, train=None)
 
 
 def test_grid():
@@ -125,7 +135,7 @@ def test_grid_from_the_experiment_file_and_over_files():
     exp = experiment("\nhydra:\n  sweeper:\n    params:\n      train.seed: 1,2,3\n")
     assert len(run(exp=exp)[1]) == 3
     assert run("train.seed=2", exp=exp)[1] == ["rl_grpo"]                 # one value pins the axis
-    out, dirs, _, _ = run(f"train_parquet={BASE},{HARD}", train=None)
+    out, dirs, _, _ = run(f"train_parquet={BASE},{HARD}", f"dev_parquet={DEV}", train=None)
     assert [saved(out, d).train_parquet for d in dirs] == [BASE, HARD]
     assert [saved(out, d).dev_parquet for d in dirs] == [DEV, DEV]
     refused("can't be a grid axis", "slurm.mem_gb=32,64")
@@ -208,7 +218,7 @@ def test_rows_without_a_reference():
     run(exp=exp, train=files(some, some))
     refused("metric_for_best_model=bleu needs references", exp=exp, train=files(none, none))
     run("train.metric_for_best_model=reward", exp=exp, train=files(none, none))
-    refused("not a readable parquet file", f"dev_parquet={DEV}", train=touch(tempfile.mkdtemp(), "d.base.parquet"))
+    refused("not a readable parquet file", train=touch(tempfile.mkdtemp(), "d.base.parquet"))
 
 
 def test_references_may_be_null_but_lists_must_match():

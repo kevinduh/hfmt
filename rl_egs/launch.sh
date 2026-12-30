@@ -8,9 +8,9 @@
 #   bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml train.learning_rate=1e-5,3e-5       # comma list -> grid
 #   bash rl_egs/launch.sh train <run folder>/rl_run_config.yaml [slurm.* overrides]     # continue a run that stopped
 #
-# data: the dataset yaml's train and dev text files -> <dataset>.base.parquet and <dataset>.dev.parquet beside it, once
-# per dataset. Runs here, takes no overrides, and never overwrites a file.
-#   bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/dataset.yaml
+# data: train and dev text files -> <dataset>.base.parquet and <dataset>.dev.parquet beside the dataset yaml that the
+# experiment's defaults name (or give that yaml itself). Once per dataset; runs here, never overwrites a file.
+#   bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/rl_grpo.yaml
 #
 # score, filter: not built yet (group F of features/19_verl_setup/todo.md)
 #

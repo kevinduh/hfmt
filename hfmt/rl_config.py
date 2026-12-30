@@ -109,7 +109,7 @@ class RLConfig:
     checkpoint: str = MISSING  # full weights: a hub id, a full fine-tune's model/ or a model_merged/
     instruction: str = MISSING
     train_parquet: str = MISSING  # a file name in the experiment's folder, or an absolute path
-    dev_parquet: Optional[str] = None  # unset: <dataset>.dev.parquet beside train_parquet
+    dev_parquet: str = MISSING  # the same; translated every eval_steps to choose the best step, never trained on
     require_reference: bool = MISSING  # true: use only the rows (training and dev) that have a reference
     output_root: Optional[str] = None  # unset: <experiment folder>/outputs
     data: RLDataConfig = field(default_factory=RLDataConfig)

@@ -1,8 +1,8 @@
 """RL data as parquet files, shared by many runs (feature 19_verl_setup).
 
-    python -m hfmt.rl_data <dataset yaml>          (rl_egs/launch.sh data; login node, no GPU)
+    python -m hfmt.rl_data <experiment or dataset yaml>          (rl_egs/launch.sh data; login node, no GPU)
 
-Reads the text files of ``data.train`` and ``data.dev`` and writes, next to the yaml and named after it,
+Reads the text files of ``data.train`` and ``data.dev`` and writes, next to the dataset yaml and named after it,
 ``<dataset>.base.parquet`` and ``<dataset>.dev.parquet``, each with an ``.info.yaml`` that says how it was made.
 
 One row per source line: ``source``, ``reference`` (null if there is none), and where it came from: ``file`` (index in
@@ -107,9 +107,22 @@ def load_dataset_yaml(path):
     return cfg.data
 
 
+def find_dataset_yaml(path):
+    """The dataset yaml of an experiment: the one that its defaults name (``- dataset``, ``- ../dataset``), whatever it
+    is called. A dataset yaml is returned as it is."""
+    path = os.path.abspath(path)
+    defaults = OmegaConf.load(path).get("defaults")
+    if defaults is None:
+        return path
+    names = [d for d in defaults if isinstance(d, str) and d not in ("config", "_self_")]
+    if len(names) != 1:
+        raise ValueError(f"{path}: its defaults must name one dataset yaml, found {names or 'none'}")
+    return os.path.normpath(os.path.join(os.path.dirname(path), names[0].removesuffix(".yaml") + ".yaml"))
+
+
 def convert(yaml_path):
     """``launch.sh data``: write both parquet files. Reads everything before it writes anything."""
-    yaml_path = os.path.abspath(yaml_path)
+    yaml_path = find_dataset_yaml(yaml_path)
     stem = yaml_path.removesuffix(".yaml")
     if "." in os.path.basename(stem):
         raise ValueError(f"{yaml_path}: a dataset yaml's name can't have another dot (it names the parquet files)")
@@ -133,7 +146,7 @@ def convert(yaml_path):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: bash rl_egs/launch.sh data <dataset yaml>   (no overrides: the files are named after the yaml)")
+        sys.exit("usage: bash rl_egs/launch.sh data <experiment or dataset yaml>   (no overrides: the files are named after the yaml)")
     try:
         convert(sys.argv[1])
     except Exception as e:

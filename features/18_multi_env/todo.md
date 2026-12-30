@@ -107,15 +107,18 @@ change: it finished in 5.8 (PEFT 0.19.1), steps 1 to 50 once each. The two launc
 
 ## F. `hfmt-verl-0.10` (plan §6)
 
-- [ ] Definition and lock (`verl==0.10.0`, `vllm==0.34.0`, `transformers==5.18.0`, Python 3.12; not the `[vllm]` extra).
-- [ ] [cluster] Install, output kept; import check of verl, vLLM, Ray and hfmt's prompting and scoring code.
-- [ ] Script + sbatch wrapper in this folder: load a merged checkpoint with Transformers (`sdpa`) and with vLLM, generate from
+- [x] Definition and lock (`verl==0.10.0`, `vllm==0.34.0`, `transformers==5.18.0`, Python 3.12; the
+      `[verl-core]` extra, which verl's trainer needs, not `[vllm]`).
+- [x] [cluster] Install, output kept; import check of verl, vLLM, Ray and hfmt's prompting and scoring code.
+- [x] Script + sbatch wrapper in this folder: load a merged checkpoint with Transformers (`sdpa`) and with vLLM, generate from
       made-up sentences. Control: the same checkpoint and sentences in `core-tfmr-5.18`.
-- [ ] [cluster] Run it on an A100 or L40S, submitted from a shell that has the core modules loaded (R4).
+- [x] [cluster] Run it on an A100 or L40S, submitted from a shell that has the core modules loaded (R4).
 
 ### Done when
-- [ ] Both generate; the Transformers output is close to the control, and any difference is noted.
-- [ ] The job uses the env's CUDA 13 libraries, not the 12.8 module's (`LD_LIBRARY_PATH` logged).
+- [x] Both generate; the Transformers output is close to the control, and any difference is noted.
+- [x] The job uses the env's CUDA 13 libraries, not the 12.8 module's (`LD_LIBRARY_PATH` logged).
+
+Beyond the plan: `modules.sh` turns off vLLM's and Ray's usage reports, W&B's console capture and its error reports.
 
 ## G. `hfmt-verl-0.10-full` (plan §6)
 

@@ -8,6 +8,7 @@ Versions, sizes and scores only; no dataset content.
 |---|---|---|---|---|
 | `hfmt-core-tfmr-5.8` | 2026-12-28 | 105 locked + pip | 8.0 GB | equal to the lock, `pip check` and `check.py` pass |
 | `hfmt-core-tfmr-5.18` | 2026-12-29 | 115 locked + pip | 8.0 GB | the same; the five test scripts pass in it |
+| `hfmt-verl-0.10` | 2026-12-29 | 261 locked + pip | 11 GB | equal to the lock, `pip check` and `check.py` pass |
 
 ## Launch path in `hfmt-core-tfmr-5.8` (group B)
 
@@ -103,3 +104,31 @@ Training time and peak allocated memory (seed 42): Qwen3.5 325 -> 250 s, 7.0 -> 
 
 `run_status.py` reports no failed check. The run folders were deleted, except `p18dtest_qwen_lora_s42_518`: its merged model is
 the checkpoint for group F.
+
+## `hfmt-verl-0.10` (group F)
+
+verl 0.10.0, vLLM 0.34.0, torch 2.14.0+cu130, transformers 5.18.0. `check_generate.sh`, job 1495440 on an A100 (40 GB), 8 made-up
+sentences, greedy, bf16; checkpoint: a Qwen3.5-2B LoRA run trained and merged in `hfmt-core-tfmr-5.18`.
+
+| | env | outputs equal to the control | BLEU |
+|---|---|---|---|
+| Transformers, sdpa (control) | `hfmt-core-tfmr-5.18` | | 82.77 |
+| Transformers, sdpa | `hfmt-verl-0.10` | 8 of 8 | 82.77 |
+| vLLM | `hfmt-verl-0.10` | 8 of 8 | 82.77 |
+
+- Prompt token ids are identical. Eight sentences show that it works, not that scores are equal on a test set.
+- The job was submitted with the core env's CUDA 12.8 and NCCL modules on `LD_LIBRARY_PATH`. In the verl env they are gone from
+  it, and every CUDA library the process loaded (cuBLAS, cuDNN, NCCL, ...) is the env's own, CUDA 13.
+- vLLM took about 4 minutes to start (profiling, compiling, CUDA graphs), for seconds of decoding.
+- An earlier try (job 1495401, rack10n07) failed in all three runs, the control included: "No CUDA GPUs are available" for
+  10 minutes. A small test on the same node worked later, so the cause is unknown; it isn't specific to the verl env.
+- W&B console capture: with `modules.sh`'s `WANDB_CONSOLE=off`, an offline test run started as verl starts it holds none of the
+  printed text; without it, the text is in `output.log`. Whether the setting reaches verl's Ray processes is to be checked with
+  the first verl run.
+- Not tested: verl training; several GPUs; vLLM with its engine in a second process, which is its default (the check runs it
+  in one process).
+
+**Suspected problem for the RL feature (untested):** our GPUs are in exclusive-process mode, one process per GPU. verl's
+`trainer_sync.py` says "Trainer and rollout are colocated": if those are two processes on one GPU, the second can't use it. To
+test first, with a tiny run. Possible ways out: `trainer_separate_async.py` with hybrid replicas off (separate GPUs for each), or
+asking the admins about the mode.

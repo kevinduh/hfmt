@@ -1,0 +1,227 @@
+# 19_verl_setup: plan (v5, final)
+
+Status: **final** (2026-12-30). Nothing is built or run here yet. Next: `todo.md`.
+
+"Read" means found by reading the installed verl 0.10.0 (`env/hfmt-verl-0.10/`). "Suspected" means a run has to show it.
+
+## Decisions so far (developer, 2026-12-30)
+
+- RL experiments live in a new `rl_egs/`, parallel to `egs/`, with their own `rl_egs/launch.sh`.
+- Parquet files are made by a separate preprocessing step and shared by many RL jobs, not made by each job.
+- `dataset.yaml` belongs to one dataset, so it sits in the pair folder (`rl_egs/mmtc/fr-en/`), as in `egs/`. The parquet files
+  are written next to it as `dataset.<filter option>.parquet`.
+- The instruction is set in the experiment yaml (`rl_grpo.yaml`), as in `egs/`. Scoring and filtering read the experiment yaml
+  too, for its checkpoint, instruction and reward.
+- The two-part difficulty filter (§3) is fine.
+- One GPU is the normal case.
+- RL trains on other data than SFT. mmtc fr-en is only a trial, so its size doesn't matter.
+- Rewards: both BLEU and COMET-QE matter. COMET-QE runs as a small scoring server, with
+  `wmt22-cometkiwi-da` for now.
+- RL data may or may not have reference translations; the code handles both, also within one file (§3, §4).
+- No QLoRA. PPO comes last.
+- No work on specific models for now; one automatic safeguard is proposed (F2).
+
+## What we know already
+
+**The developer's earlier run** (`/exp/kduh/p/mt/rl4mt`, `NOTES.verl.md`, 2026-11-25): Qwen3-0.6B, GRPO on gsm8k, one H200,
+verl 0.10.0.dev, vLLM 0.29, flash attention.
+- Without MPS it failed: "CUDA-capable device(s) is/are busy or unavailable". With MPS, all 580 steps finished in 6.4 hours.
+- `ROCR_VISIBLE_DEVICES` had to be unset.
+- Dev accuracy rose to 0.80, fell to 0.58 around step 340, and ended at 0.83. So the last step isn't reliably the best one.
+- W&B had an `output.log`: verl's console output is captured unless we turn that off.
+- One checkpoint of this 0.6B model took 7.3 GB.
+
+**Not covered by that run:** released verl 0.10.0 with vLLM 0.34 and `sdpa`, `sbatch`, A100/L40S/H100, LoRA, a third process
+(COMET) on the GPU.
+
+**From verl's code:**
+
+| # | Finding (read) | Consequence |
+|---|---|---|
+| F1 | Trainer and vLLM are separate processes on one GPU | MPS in the job script (§5) |
+| F2 | verl trains on several sequences packed into one row. Attention layers can keep them apart; recurrent ("linear attention") layers carry state across unless told where each one ends. verl does that for `qwen3_5`, but our merged checkpoints are `qwen3_5_text`. Effect suspected, not measured | If a checkpoint's config lists `linear_attention` layers, set `use_remove_padding=false` (pad instead of pack). A few lines, no work per model |
+| F3 | A LoRA adapter is cast to the base model's dtype | Keep the base in fp32; in bf16, small updates are rounded away |
+| F4 | `save_contents: [hf_model]` writes full weights with the LoRA merged in | `model/` needs no merge step |
+| F5 | No choice of a best checkpoint | We add it (§6) |
+| F6 | The PPO critic is loaded with `attn_implementation="flash_attention_2"` written into the code (`verl/utils/model.py:475`); our `sdpa` setting doesn't reach it | PPO needs flash-attn, which only `hfmt-verl-0.10-full` has |
+| F7 | `ray.init()` joins a Ray cluster it finds in `/tmp/ray` | Two of our jobs on one node could join each other; each gets its own (§5) |
+| F8 | On resume, verl's file logger overwrites its metrics file | One metrics file per attempt |
+| F9 | `rollout.trace.backend` can send prompts and outputs to outside services | Refused by our check, like `log_val_generations` |
+
+## Design
+
+### 1. Files
+
+```
+rl_egs/
+├── launch.sh                    # launch.sh <data|score|filter|train> <yaml> [overrides]
+├── job.sh                       # one job: environment, MPS, Ray settings, COMET server, then Python
+└── mmtc/fr-en/
+    ├── dataset.yaml             # raw text for RL: same format as egs/mmtc/fr-en/dataset.yaml
+    ├── dataset.base.parquet     # all training rows           (*.parquet and their .info.yaml: gitignored)
+    ├── dataset.<filter>.parquet # the rows a filter keeps
+    ├── dataset.dev.parquet      # dev rows, never filtered
+    ├── rl_grpo.yaml             # one experiment
+    └── outputs/<run_name>/      # run folders (gitignored)
+rl_conf/                         # config.yaml + groups algo/ reward/ train/ lora/ filter/
+hfmt/rl_translation.py           # our config -> verl's config, trains, picks the best step, writes model/
+hfmt/rl_config.py                # schema, types only
+hfmt/rl_grid.py                  # login-node checks and folders; reuses grid.py's helpers
+hfmt/rl_data.py                  # bitext -> parquet, scoring, filter; the dataset class that builds prompts for verl
+hfmt/rl_rewards.py               # reward functions
+hfmt/rl_comet_server.py          # COMET-QE scoring server (runs in its own environment)
+```
+
+Existing files that change: `.gitignore` (its `egs/**` lines don't cover `rl_egs/`) and the docs. Nothing in `hfmt/`,
+`conf/` or `egs/` changes, and no core file imports an `rl_*` module. Tests check that `test_grid.py` passes unchanged.
+
+### 2. Usage
+
+```bash
+bash egs/launch.sh    merge  <SFT run>/run_config.yaml              # existing; LoRA/QLoRA SFT runs only
+bash rl_egs/launch.sh data   rl_egs/mmtc/fr-en/dataset.yaml         # once: raw text -> parquet
+bash rl_egs/launch.sh score  rl_egs/mmtc/fr-en/rl_grpo.yaml         # optional, GPU: difficulty for its checkpoint
+bash rl_egs/launch.sh filter rl_egs/mmtc/fr-en/rl_grpo.yaml filter=<option>   # optional -> dataset.<option>.parquet
+bash rl_egs/launch.sh train  rl_egs/mmtc/fr-en/rl_grpo.yaml         # many: runs on those files
+bash egs/launch.sh    inf    <RL run>/decode.yaml                   # existing; decodes the RL model as SFT decodes
+```
+
+```yaml
+# rl_grpo.yaml: this experiment is for running GRPO with a BLEU + COMET-QE reward on mmtc fr-en.
+defaults: [config, dataset, override algo: grpo, override reward: bleu_cometqe, _self_]
+run_name: rl_grpo_bleu_cometqe
+checkpoint: <SFT run>/model_merged        # or model/ of a full run, or a hub id
+instruction: "Translate French to English"
+train_parquet: dataset.base.parquet       # or a filtered one; dev is the dataset.dev.parquet beside it
+```
+
+`decode.yaml` is an ordinary small experiment yaml that the RL run writes into its own folder. Test scores then come from the
+same code and environment as every SFT score. `model/` can also be the `checkpoint:` of another SFT round.
+
+### 3. Parquet files
+
+All are written next to the `dataset.yaml` they come from, and named after it:
+
+| File | Written by | Holds |
+|---|---|---|
+| `dataset.base.parquet` | `launch.sh data` | all training rows |
+| `dataset.dev.parquet` | `launch.sh data` | dev rows, never filtered, so dev scores stay comparable |
+| `dataset.scores.<name>.parquet` | `launch.sh score` | the sampled translations' rewards per source, for one checkpoint |
+| `dataset.<filter>.parquet` | `launch.sh filter` | the training rows that `rl_conf/filter/<filter>.yaml` keeps |
+
+Each has a small `.info.yaml` beside it (same name) that says how it was made: input files, row count, checksum and, for
+scores and filters, the checkpoint, instruction, reward and thresholds. `base`, `dev` and `scores` can't be used as filter names.
+
+- **A row:** the source, the reference (may be empty), the line number. No prompt, so one file works for every instruction,
+  checkpoint and reward.
+- **Prompts are built when verl loads the file**, by a small dataset class of ours (verl's `data.custom_cls`) that calls
+  `mt_model.format_input_prompt` with the experiment's `instruction`: the same code as SFT. The chat template is applied after
+  that, with the checkpoint's own tokenizer.
+- **References are optional, row by row.** In `dataset.yaml`, a `null` in a `trg` list means that `src` file has no references
+  (as `data.test.trg` already allows), and an empty line in a `trg` file means that row has none. `launch.sh data` prints how
+  many rows have one. §4 says what the rewards do without it.
+- **A file is not overwritten** once written; delete it to make it again. Runs record its name and checksum.
+
+**Difficulty filter:**
+
+1. `launch.sh score <experiment yaml>` (GPU): with the experiment's checkpoint, instruction and reward, samples k translations
+   per source and scores each one. It writes `dataset.scores.<score_name>.parquet` and prints the distribution (numbers only).
+   `score_name` is the `run_name` unless set.
+2. `launch.sh filter <experiment yaml> filter=<option>` (no GPU, seconds): applies the option's thresholds to those scores and
+   writes `dataset.<option>.parquet`. Other thresholds need no new scoring.
+3. To train on it, set `train_parquet: dataset.<option>.parquet`. Any number of experiments can use the file.
+
+A filtered file depends on the checkpoint and instruction it was scored with. To filter the same way for a second checkpoint,
+set `filter_name=` so that the first file is kept.
+
+Filter on **spread first, then mean**: GRPO learns from differences between samples of the same source, so a source whose
+samples all score the same teaches nothing. Training warns when its checkpoint or instruction differs from the filtered file's.
+
+### 4. Algorithms, options and rewards
+
+| `algo` | verl settings |
+|---|---|
+| `grpo` | `adv_estimator=grpo`, n samples per source, no critic |
+| `drgrpo` | `grpo` + `norm_adv_by_std_in_grpo=false`, `loss_agg_mode=seq-mean-token-sum-norm`, fixed `loss_scale_factor` |
+| `dapo` | `grpo` + separate lower/upper clip, `loss_agg_mode=token-mean`, group filtering, optional length penalty |
+| `ppo` (last) | `adv_estimator=gae` + critic; needs `hfmt-verl-0.10-full` |
+
+**Typed keys:** steps, learning rate, schedule, seed, sources per batch, n, mini-batch size, clip range, KL and entropy
+coefficients, temperature, top-p, `max_new_tokens`, LoRA settings, vLLM memory share, eval and save frequency. Everything
+else goes through one free-form block, `verl:`, merged last. A check refuses the keys that could send data out.
+
+**Rewards** are functions `(source, hypothesis, reference) -> number`, combined as a weighted sum:
+
+```yaml
+terms: {sentence_bleu: 0.5, comet_qe: 0.5}      # names in rl_rewards.py, or path/to/file.py:function
+```
+
+- Provided: `sentence_bleu` (flores200 tokenization, smoothed), `chrf`, `comet_qe`, `length_ratio`.
+- **Rows without a reference:** each term declares whether it needs one (`sentence_bleu`, `chrf` and `length_ratio` do,
+  `comet_qe` doesn't). Terms that need one are left out for such a row and the other weights are scaled up to the same total.
+  GRPO compares only samples of the same source, which all use the same terms, so mixed files are fine.
+- If a row has no usable term (e.g. a BLEU-only reward), the launch stops and says how many rows that concerns.
+  `require_reference: true` trains on the rows with a reference instead.
+- Each term is logged separately, as an average over the rows it applies to. Reward functions return numbers only, never text.
+- BLEU and COMET-QE have different ranges and spreads, so equal weights don't mean equal influence. The scoring step prints
+  each term's spread, to choose weights from.
+
+**COMET-QE server.** COMET needs `numpy<2` and `transformers<5`, so it can't share verl's environment. `job.sh` starts it in
+the `comet_quality` environment (feature 17's definition; not installed in this checkout yet) when the reward uses it. It
+listens on that node only, groups requests into batches, and is stopped with the job. It is a third process on the GPU, so
+it works through MPS and takes memory from vLLM's share; both are to be measured.
+
+### 5. Environment and GPU setup
+
+`env: hfmt-verl-0.10` is the default in `rl_conf/config.yaml` and is saved with the run. `job.sh`, before Python starts:
+
+- `unset ROCR_VISIBLE_DEVICES`.
+- Starts MPS as in the request, stops it when the job ends, and checks that two processes can use the GPU at the same time.
+  If not, the job fails right away with a clear message.
+- `RAY_ADDRESS=local`, Ray's files under `$TMPDIR`, a fixed CPU count for Ray.
+
+Slurm defaults: one A100, 8 CPUs, 64 GB (first guesses, to be measured). V100s are refused.
+
+### 6. Checkpoints, best step, resume
+
+- Dev is decoded greedily every `eval_steps`; we compute corpus scores from the outputs with `mt_model.score`, as in SFT.
+- The step with the best dev score becomes `model/`, with `training_info.yaml` as in SFT. The metric is configurable: BLEU,
+  chrF, COMET-QE or the mean reward. BLEU and chrF are computed on the dev rows with a reference; if there are none, choosing
+  them as the metric is refused before launch.
+- Only the best and the latest checkpoint are kept. `/expscratch/kduh` is 89% full.
+- A requeued job, or launching the run's saved config again, continues from the last complete checkpoint.
+
+### 7. Confidentiality
+
+`logger=[console, file]`, plus `wandb` when enabled; `log_val_generations=0`; tracing refused; `WANDB_CONSOLE=off`. Before the
+first real run, a test with made-up text and `WANDB_MODE=offline` searches the W&B folder for that text. Parquet files
+and decoded dev outputs hold dataset text and are gitignored.
+
+## Risks
+
+| # | Risk | What we do |
+|---|---|---|
+| R1 | MPS worked on one H200 with an older verl; it may not with our versions, other cards, or COMET as a third process | Smoke test (A), again with COMET (E). Way out for COMET: a second GPU, or CPU |
+| R2 | The model exploits the reward, e.g. copying the source or the wrong language for COMET-QE | Log each term separately; watch dev BLEU and chrF even when COMET-QE is the reward |
+| R3 | COMET-QE slows every step | Measure in E; batch size and 16-bit weights are the first settings to try |
+| R4 | RL gives no gain over SFT | Always compare with the starting checkpoint, decoded the same way |
+| R5 | verl's key names change between versions | The mapping lives in one function, tested against the installed version |
+| R6 | Exported weights don't load back for some model families | Round-trip test when a family is first used |
+
+## Work order
+
+- **A. Smoke test:** the earlier Qwen3-0.6B run for a few steps, in `hfmt-verl-0.10` with `sbatch` on an A100, with made-up
+  sentences; includes the W&B check of §7.
+- **B. Config and launcher:** `rl_conf/`, schema, `rl_grid.py`, `launch.sh`, `job.sh`, isolation tests.
+- **C. Parquet files and rewards:** `launch.sh data`; BLEU, chrF, length; prompts compared with SFT's token by token.
+- **D. GRPO end to end:** train, best step, `model/`, `decode.yaml`, resume; a trial on mmtc fr-en.
+- **E. COMET-QE:** environment, server, combined reward.
+- **F. Difficulty scoring and filter.**
+- **G. Dr. GRPO and DAPO.**
+- **H. PPO.**
+
+README, `CLAUDE.md` and `decisions.md` are updated with D and with each later group.
+
+## Out of scope
+
+Megatron, several nodes, vision input, reward models trained by us, RL support in `run_status.py`.

@@ -1,0 +1,142 @@
+# 19_verl_setup: todo
+
+From `plan.md` (v5, final). "[cluster]" = needs Slurm or a GPU; the developer runs it with commands given here at that time.
+Tests use made-up sentences only, and send nothing to W&B. Order: A to E in sequence; F and G each need only D; H is last.
+
+## A. Smoke test of verl on our grid (plan "What we know already", §5, §7)
+
+Not product code: scripts stay in this folder.
+
+- [x] `check_verl.py`: writes 64 made-up sentence pairs in verl's parquet format; a chrF reward; the checks below.
+- [x] `check_verl.sh` (sbatch, one A100, `hfmt-verl-0.10`): unset `ROCR_VISIBLE_DEVICES`; start MPS in `$TMPDIR`; test two
+      processes on the GPU at once; `RAY_ADDRESS=local`; Ray's files in `$TMPDIR`; stop MPS at the end.
+- [x] It runs 5 GRPO steps of Qwen3-0.6B with `sdpa`, full and LoRA, with `save_contents` including `hf_model`.
+- [x] W&B check: W&B offline, then search its folder for two marker words: one in the sentences, one printed by the process
+      that calls `wandb.init` (the one whose console W&B captures).
+- [x] Checked without a GPU: the helpers on cases that must pass and must fail; verl's own config validation of both runs.
+- [x] [cluster] First run (job 1501736, A100, 2026-12-30): MPS and vLLM's generation work; training stopped at the first
+      log-prob computation, because `use_fused_kernels=true` (verl's default) compiles with an `nvcc` (13.5) that doesn't match
+      the env's CUDA headers (13.0). Now off in `check_verl.sh`.
+- [x] [cluster] Second run (job 1501830, A100): LoRA is right; the full fine-tune collapsed in step 1. Numbers in `data.md`.
+
+**Done when**
+- [x] [cluster] Both runs finish 5 steps; LoRA learns. The full fine-tune's collapse is moved to D (developer, 2026-12-30). Control: without MPS, a second process on the GPU fails with "busy or unavailable"
+      (a small test; that verl itself fails without MPS is known from the run of 2026-11-25).
+- [x] [cluster] The marker word is not in the W&B folder; with `WANDB_CONSOLE` unset it is (control, the LoRA run).
+- [x] [cluster] Both `hf_model` exports load in `hfmt-core-tfmr-5.18` and generate; in the LoRA one
+      exactly the `q_proj` and `v_proj` weights differ from the base.
+
+## B. Config and launcher (plan §1, §2, §5)
+
+- [ ] `hfmt/rl_config.py`: schema (types only) and `check_config`. Reuses `SlurmConfig` and `WandbConfig`; its own data block
+      allows `null` in `trg` lists.
+- [ ] `rl_conf/config.yaml` and first options: `algo/grpo`, `reward/{bleu,chrf}`, `train/default`, `lora/{none,default}`.
+      Slurm defaults from A's measurements.
+- [ ] Checks: V100 refused; adapter folder as `checkpoint` refused, with the merge command; `verl:` block refuses
+      `trainer.logger`, `log_val_generations`, `rollout.trace`; `instruction` compared with the SFT run's (warning).
+- [ ] `hfmt/rl_grid.py`: grids, run folders, `rl_run_config.yaml`, `git_rev`; imports `grid.py`'s helpers.
+- [ ] `rl_egs/launch.sh` (`data|score|filter|train`, `LOCAL=1`, `DRYRUN=1`) and `rl_egs/job.sh` (A's GPU setup, `trap` to stop
+      MPS and the COMET server).
+- [ ] `rl_egs/mmtc/fr-en/`: `dataset.yaml`, `local_setting.sh.example`, `rl_grpo.yaml`.
+- [ ] `.gitignore`: `rl_egs/**` parquet, `.info.yaml`, `local_setting.sh`; experiment yamls as for `egs/`.
+
+**Done when**
+- [ ] `test_rl_grid.py` passes: the example composes; a 2x2 grid gives 4 folders; each refusal above is triggered once and a
+      valid config passes.
+- [ ] `test_grid.py` and `test_run_status.py` pass unchanged; `git diff main -- hfmt/grid.py hfmt/hydra_config.py conf egs` is
+      empty; no core module imports `rl_*`.
+- [ ] `run_status.py` on a folder with an RL run doesn't list it.
+- [ ] `git status --ignored` shows made-up parquet and info files as ignored.
+
+## C. Parquet files and rewards (plan §3, §4)
+
+- [ ] `rl_data.py` conversion: `dataset.base.parquet`, `dataset.dev.parquet`, `.info.yaml`. Rows without a source are dropped
+      and counted; unequal line counts are an error; an existing file is refused.
+- [ ] Optional references: `null` in `trg`, empty lines; the count is printed.
+- [ ] Dataset class for `data.custom_cls`: prompt from `format_input_prompt` + `instruction`; passes `CHAT_TEMPLATE_KWARGS`;
+      `require_reference`.
+- [ ] `rl_rewards.py`: `sentence_bleu`, `chrf`, `length_ratio`; weighted sum; terms skipped without a reference; custom
+      `file.py:function`; numbers only.
+- [ ] Check before launch that every row has a usable term.
+
+**Done when**
+- [ ] `test_rl_data.py`: a made-up set with all, some and no references gives the expected rows and counts.
+- [ ] `test_rl_rewards.py`: values equal hand-computed ones; perfect copy scores 1, empty output 0; with one reference missing,
+      the weights are rescaled as computed by hand; a BLEU-only reward on it is refused with the right count.
+- [ ] Prompt token ids from verl's path equal `mt_model`'s for Qwen3.5, Gemma 3 and Tiny Aya (login node, verl env).
+- [ ] The real mmtc fr-en conversion has 2,485 training and 2,000 dev rows, and a second run changes nothing.
+
+## D. GRPO end to end (plan §2, §4, §6, §7)
+
+- [ ] `rl_translation.py`: one function maps our config to verl's; logger set explicitly; `use_fused_kernels=false` (see A); `use_remove_padding=false` when the
+      checkpoint has `linear_attention` layers; base in fp32; `env`'s attention setting.
+- [ ] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics
+      file per attempt, and aggregate scores to W&B if enabled.
+- [ ] How verl averages dev terms that some rows lack: check, and handle.
+- [ ] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
+      move the best to `model/`, with `training_info.yaml` and tokenizer.
+- [ ] `decode.yaml` in the run folder.
+- [ ] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
+- [ ] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
+      cause of the collapse in job 1501830: learning rate 1e-4. Until then use LoRA, and don't default full runs to 1e-4.
+- [ ] [cluster] A short run from `p18dtest_qwen_lora_s42_518/model_merged` on mmtc fr-en, `wandb.enabled=false`.
+- [ ] Docs: README section, `CLAUDE.md`, `decisions.md`.
+
+**Done when**
+- [ ] `test_rl_translation.py`: every key the mapping sets exists in the installed verl's config; the best-step choice and pruning
+      are right on made-up score series, including one that falls and recovers.
+- [ ] [cluster] vLLM's and the trainer's log-probs agree on the merged Qwen3.5 checkpoint (`training/rollout_probs_diff_*`), as
+      on Qwen3-0.6B (control).
+- [ ] [cluster] `launch.sh inf <run>/decode.yaml` works, and the dev BLEU of `model/` decoded there is within 1.0 of the best
+      step's.
+- [ ] [cluster] A run cancelled and resumed continues at the right step and keeps its earlier metrics.
+- [ ] [cluster] At most two checkpoints exist during the run.
+- [ ] [cluster] A longer trial reports test BLEU/chrF next to its starting checkpoint's, decoded the same way. (Better scores
+      are not required: mmtc is a trial.)
+
+## E. COMET-QE (plan §4)
+
+- [ ] [cluster] Install `comet_quality` (`dataset_preprocessing/install.sh`), with the checks of `CLAUDE.md` in their order.
+- [ ] `rl_comet_server.py`: standard library + COMET only; `wmt22-cometkiwi-da` (name in the config); batches requests; listens on
+      127.0.0.1 at a free port; logs no text.
+- [ ] `job.sh` starts it when a reward term needs it, waits until it answers, and stops it at the end; its death fails the job.
+- [ ] `comet_qe` reward term; `reward/{cometqe,bleu_cometqe}` options; COMET-QE as a best-step metric.
+- [ ] [cluster] Measure memory and seconds per step on one A100; set vLLM's memory share from that.
+
+**Done when**
+- [ ] Server test with a stand-in model: concurrent requests get their own scores, in order; an error reaches the caller.
+- [ ] [cluster] Server scores equal COMET's own `predict` on made-up pairs, and a good translation beats a wrong one.
+- [ ] [cluster] A 5-step `bleu_cometqe` run finishes on one A100 with a set that mixes rows with and without references, and a
+      `cometqe` run with a set that has none.
+- [ ] [cluster] No server process is left after the job, also after `scancel`.
+
+## F. Difficulty scoring and filter (plan §3)
+
+- [ ] `launch.sh score`: k samples per source with vLLM, the experiment's reward, `dataset.scores.<score_name>.parquet`; prints
+      quantiles of mean and spread, per term.
+- [ ] `launch.sh filter`: `rl_conf/filter/` options (spread, then mean); `filter_name`; reserved names refused.
+- [ ] Training warns when the filtered file's checkpoint or instruction differs.
+
+**Done when**
+- [ ] `test_rl_data.py`: made-up scores give exactly the rows picked by hand; new thresholds need no new scoring.
+- [ ] [cluster] Scoring twice with the same seed gives the same file; a filtered file trains for a few steps.
+- [ ] [cluster] The filtered file's sources, scored again with another seed, have a larger mean spread than all sources.
+
+## G. Dr. GRPO and DAPO (plan §4)
+
+- [ ] `algo/drgrpo.yaml`, `algo/dapo.yaml`; a limit on DAPO's resampling, so that a group filter can't loop forever.
+- [ ] Docs: when to use which, one line each in the option files and README.
+
+**Done when**
+- [ ] A small test calls verl's own advantage and loss functions with each option's settings; the results equal hand-computed
+      values and differ from `grpo`'s.
+- [ ] [cluster] 5 steps of each finish.
+
+## H. PPO (plan F6)
+
+- [ ] `algo/ppo.yaml` with `env: hfmt-verl-0.10-full`; critic settings.
+- [ ] Refuse checkpoints whose model type has no token-classification class, with a clear message.
+
+**Done when**
+- [ ] [cluster] 5 steps finish on a supported model; the critic's loss is logged.
+- [ ] The refusal is tested with our merged Qwen3.5 checkpoint's config.

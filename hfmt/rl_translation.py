@@ -3,8 +3,8 @@
     python -m hfmt.rl_translation <run folder>          (started by rl_egs/job.sh)
 
 Reads ``rl_run_config.yaml`` in the run folder, translates it into verl's config (``build_verl_config``, the one place
-that knows verl's key names), trains, and puts the best step's weights into ``model/`` (``finish_run``). What happens
-inside verl's trainer (dev scores, W&B, which checkpoints to keep) is in hfmt/rl_trainer.py.
+that knows verl's key names), trains, and puts the best step's weights into ``model/`` (``finish_run``). What we plug
+into verl (dataset, dev scores, W&B, which checkpoints to keep) is in hfmt/rl_trainer.py.
 
 The run folder:
     checkpoints/global_step_N/     the best and the latest step only; removed once model/ is complete
@@ -53,7 +53,7 @@ def verl_settings(cfg, run_dir, attention, recurrent):
         "algorithm": {"adv_estimator": "grpo"},
         "data": {
             "train_files": [cfg.train_parquet], "val_files": [cfg.dev_parquet],
-            "custom_cls": {"path": "pkg://hfmt.rl_dataset", "name": "RLTranslationDataset"},
+            "custom_cls": {"path": "pkg://hfmt.rl_trainer", "name": "RLTranslationDataset"},
             "instruction": cfg.instruction, "require_reference": cfg.require_reference,       # read by our class
             "apply_chat_template_kwargs": dict(CHAT_TEMPLATE_KWARGS),
             "train_batch_size": train.sources_per_step, "seed": train.seed, "dataloader_num_workers": 1,

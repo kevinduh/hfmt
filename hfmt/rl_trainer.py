@@ -1,12 +1,18 @@
-"""verl's trainer with our dev scores, W&B run and checkpoint choice (feature 19_verl_setup). Needs verl.
+"""Everything we plug into verl: the dataset class, the trainer and the task runner (feature 19_verl_setup). Needs verl,
+so nothing imports it at the top of a file that has to work without.
 
-verl lets a recipe bring its own task runner, the Ray process that holds the trainer. Ours registers a subclass of
-verl's synchronous trainer, which adds three things around its methods and changes none of its training:
+RLTranslationDataset (verl's ``data.custom_cls``) turns a row of hfmt/rl_data.py's parquet files into what verl expects:
+the prompt from ``data.instruction`` with the function SFT uses, and the source and reference for the reward.
+
+verl lets a recipe bring its own task runner, the Ray process that holds the trainer. Ours registers RLTrainer, a
+subclass of verl's synchronous trainer, which adds four things around its methods and changes none of its training:
 
 - after each dev decoding: corpus BLEU, chrF and TER as SFT computes them, into dev_scores.jsonl and the metrics
 - W&B: the run is opened by train_common.init_wandb, as for SFT. verl's own W&B code, which can also upload prompts and
   translations, never runs: its config doesn't name W&B.
 - after each save and each evaluation: only the best and the latest checkpoint stay
+- a sample that failed, for example because a reward term raised an error, stops the run. verl would log it and go on
+  with the others, and dev scores of different steps could then be about different sentences.
 """
 
 import os
@@ -14,9 +20,39 @@ import os
 import ray
 from verl.trainer.main_ppo import TaskRunnerV1
 from verl.trainer.ppo.v1 import PPOTrainerSync
+from verl.utils.dataset.rl_dataset import RLHFDataset
 
+from hfmt.mt_model import format_input_prompt
 from hfmt.rl_rewards import load_term
 from hfmt.rl_translation import add_dev_scores, latest_step, load_run_config, prune_checkpoints, score_dev
+
+
+DATA_SOURCE = "mt"      # part of verl's validation metric names; the same for every row, so that they are averaged
+
+
+def to_verl_row(row, index, instruction):
+    """One parquet row in verl's format."""
+    return {"data_source": DATA_SOURCE,
+            "prompt": format_input_prompt(instruction, row["source"]),
+            "reward_model": {"style": "rule", "ground_truth": row["reference"]},
+            "extra_info": {"index": index, "source": row["source"]}}
+
+
+class RLTranslationDataset(RLHFDataset):
+    """Reads two extra keys of verl's data config: ``instruction``, and ``require_reference`` (true: use only the rows
+    that have a reference)."""
+
+    def maybe_filter_out_long_prompts(self, dataframe=None):
+        """verl calls this right after loading the files, before it needs any prompt."""
+        if self.config.require_reference:
+            dataframe = dataframe.filter(lambda reference: reference is not None, input_columns="reference")
+            print(f"rows with a reference: {len(dataframe)}")
+        dataframe = dataframe.map(to_verl_row, with_indices=True, remove_columns=dataframe.column_names,
+                                  fn_kwargs={"instruction": self.config.instruction}, desc="Building prompts")
+        kept = super().maybe_filter_out_long_prompts(dataframe)
+        print(f"{', '.join(self.data_files)}: {len(dataframe) - len(kept)} of {len(dataframe)} prompts are longer than "
+              f"{self.max_prompt_length} tokens and are left out")
+        return kept
 
 
 class RLTrainer(PPOTrainerSync):
@@ -27,6 +63,20 @@ class RLTrainer(PPOTrainerSync):
         self.run_dir = os.path.dirname(config.trainer.default_local_dir)
         self.run_config = load_run_config(self.run_dir)
         self.dev_scores = None
+
+    def _build_replay_buffer(self):
+        """The buffer that collects the finished samples. It reads their status here, in training and evaluation."""
+        buffer = super()._build_replay_buffer()
+        read_status = buffer._sync_metadata_from_transfer_queue
+
+        def read_and_check_status():
+            read_status()
+            for partition, failed in buffer.failure_keys.items():
+                if failed:
+                    raise RuntimeError(f"{len(failed)} source(s) failed ({partition}), in generation or in the reward; "
+                                       "the reason is above in the log, at 'Error in _run_prompt'")
+        buffer._sync_metadata_from_transfer_queue = read_and_check_status
+        return buffer
 
     def _start_wandb(self):
         """Add our W&B run to verl's loggers. Called from the first evaluation, which comes before any logging."""
@@ -51,6 +101,8 @@ class RLTrainer(PPOTrainerSync):
         metrics = super()._validate()
         if self.dev_scores is None:
             raise RuntimeError("verl evaluated without handing over the dev translations")
+        if self.dev_scores["rows"] != len(self.val_dataset):
+            raise RuntimeError(f"only {self.dev_scores['rows']} of {len(self.val_dataset)} dev sentences were evaluated")
         add_dev_scores(self.run_dir, self.global_steps, self.dev_scores)
         prune_checkpoints(self.run_dir, self.run_config.train.metric_for_best_model)
         return {**metrics, **{f"eval/{name}": value for name, value in self.dev_scores.items()}}

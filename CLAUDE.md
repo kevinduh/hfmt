@@ -146,10 +146,11 @@ hfmt/
 - **RL with verl (feature 19_verl_setup)** — `bash rl_egs/launch.sh <data|train> <yaml>`, separate from `egs/` and `conf/`; core
   code must not import `hfmt/rl_*.py`. `rl_config.py` (schema) and `rl_grid.py` (login-node checks, `rl_run_config.yaml`) are the
   counterparts of `hydra_config.py` and `grid.py`. `rl_translation.verl_settings` is the only place that knows verl's key names; a
-  key verl doesn't have is an error. `rl_trainer.py` subclasses verl's trainer for dev scores, W&B and checkpoint choice. verl's own
+  key verl doesn't have is an error. `rl_trainer.py` holds what we plug into verl: the dataset class,
+  and a trainer subclass for dev scores, W&B, checkpoint choice and stopping on failed samples (verl only logs them). verl's own
   W&B logger is never named in its config: the run is opened by `train_common.init_wandb`, with our privacy settings. Data goes
   through parquet files (`launch.sh data`), references may be missing. The result is `model/` (full weights) + `decode.yaml` for
-  `egs/launch.sh inf`. Tests: `test_rl_{grid,data,rewards,translation}.py` in the core env, `test_rl_{dataset,trainer}.py` in the
+  `egs/launch.sh inf`. Tests: `test_rl_{grid,data,rewards,translation}.py` in the core env, `test_rl_trainer.py` in the
   verl env. README "Reinforcement learning (RL) with verl".
 - **Dev decoding and model saving** — the MT callback decodes dev + BLEU every
   `train.inference_callback_interval` evaluations (0 = never) and adds the scores to `log_history`;

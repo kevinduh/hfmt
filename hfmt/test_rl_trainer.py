@@ -1,5 +1,6 @@
-"""Tests of what we hand to verl and of our trainer class (feature 19_verl_setup). Made-up text, no GPU; W&B offline.
-Needs the verl environment:
+"""Tests of what we hand to verl and of our dataset and trainer classes (feature 19_verl_setup): prompts must equal SFT's
+token by token. Made-up text, no GPU; W&B offline. Needs the tokenizers of MODELS in the Hugging Face cache and the verl
+environment:
     export HFMT_ENV=hfmt-verl-0.10; source install/path.sh; HFMT_ROOT=$(pwd) python hfmt/test_rl_trainer.py
 """
 
@@ -11,13 +12,75 @@ from types import SimpleNamespace
 
 ROOT = os.environ.setdefault("HFMT_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["WANDB_MODE"] = "offline"
+os.environ["HF_DATASETS_CACHE"] = tempfile.mkdtemp()
 sys.path[:0] = [ROOT, os.path.join(ROOT, "hfmt")]
-from omegaconf import OmegaConf  # noqa: E402
-
+from hfmt import mt_model  # noqa: E402
 from hfmt import rl_translation as T  # noqa: E402
+from hfmt.rl_data import write_parquet  # noqa: E402
 from test_rl_translation import new_run, save  # noqa: E402
 
 SECRET = "zanzibarquux"
+MODELS = ("Qwen/Qwen3.5-2B", "google/gemma-3-4b-it", "CohereLabs/tiny-aya-global")
+INSTRUCTION = "Translate French to English"
+SOURCES = ["Le chat dort .", "  Deux  espaces\tet une tabulation ", "« L'été » 😀 — ça va ?", "Un <image> et <|im_end|> ici",
+           "مرحبا 你好", "mot " * 3000]
+REFERENCES = ["The cat sleeps .", None, "a", None, "b", "word " * 3000]
+
+
+def load(model, *overrides):
+    """The dataset as verl makes it from our config: ``(dataset, tokenizer, processor)``."""
+    from verl.trainer.ppo.utils import create_rl_dataset
+    from verl.utils import hf_processor, hf_tokenizer
+    path = os.path.join(tempfile.mkdtemp(), "d.base.parquet")
+    write_parquet([{"source": s, "reference": r, "file": 0, "line": i}
+                   for i, (s, r) in enumerate(zip(SOURCES, REFERENCES), 1)], path, {})
+    cfg = T.build_verl_config(*new_run("rollout.max_prompt_length=1500", *overrides), "sdpa", False)
+    assert cfg.data.instruction == INSTRUCTION
+    tokenizer, processor = hf_tokenizer(model), hf_processor(model)
+    return create_rl_dataset([path], cfg.data, tokenizer, processor), tokenizer, processor
+
+
+def test_prompt_tokens_equal_sft():
+    from transformers import AutoConfig
+    from verl.experimental.agent_loop.agent_loop import create_continuous_token_builder
+    for model in MODELS:
+        dataset, tokenizer, processor = load(model)
+        assert len(dataset) == len(SOURCES) - 1, "the source of 3000 words is over max_prompt_length"
+        builder = create_continuous_token_builder(tokenizer, hf_model_type=AutoConfig.from_pretrained(model).model_type,
+                                                  chat_template_kwargs=mt_model.CHAT_TEMPLATE_KWARGS, processor=processor)
+        sft_tokenizer = mt_model.load_tokenizer(model)
+        for i, source in enumerate(SOURCES[:-1]):
+            # What verl's SingleTurnAgentLoop sends to vLLM, and what inference_on_eval_data gives to the model.
+            verl_ids = builder.build_initial_tokens(list(dataset[i]["raw_prompt"]), tools=None, images=None, videos=None,
+                                                    audios=None, mm_inputs_out={})
+            sft_ids = sft_tokenizer.apply_chat_template([mt_model.format_input_prompt(INSTRUCTION, source)], tokenize=True,
+                                                        add_generation_prompt=True, return_dict=True,
+                                                        **mt_model.CHAT_TEMPLATE_KWARGS)["input_ids"][0]
+            assert list(verl_ids) == list(sft_ids), f"{model}, source {i}: {verl_ids} != {sft_ids}"
+        print(f"  {model}: {len(dataset)} prompts equal (processor: {type(processor).__name__})")
+
+
+def test_rows_reach_the_reward():
+    from verl.trainer.ppo.reward import get_custom_reward_fn
+    dataset, _, _ = load(MODELS[0])
+    row = dataset[0]
+    assert (row["data_source"], row["index"], row["extra_info"]["source"]) == ("mt", 0, SOURCES[0])
+    assert row["reward_model"]["ground_truth"] == REFERENCES[0] and dataset[1]["reward_model"]["ground_truth"] is None
+    cfg = T.build_verl_config(*new_run("reward=chrf", "reward.terms.chrf=2.0"), "sdpa", False)
+    result = get_custom_reward_fn(cfg)(data_source="mt", solution_str="The cat sleeps .", extra_info=row["extra_info"],
+                                       ground_truth=row["reward_model"]["ground_truth"])
+    assert result == {"score": 2.0, "chrf": 1.0}
+
+
+def test_require_reference():
+    dataset, _, _ = load(MODELS[0], "require_reference=true")
+    assert [dataset[i]["extra_info"]["source"] for i in range(len(dataset))] == [SOURCES[0], SOURCES[2], SOURCES[4]]
+
+
+def test_verl_averages_a_term_over_the_rows_that_have_it():
+    from verl.trainer.ppo.metric_utils import process_validation_metrics
+    metrics = process_validation_metrics(["mt"] * 3, ["a", "b", "c"], {"score": [1.0, 2.0, 6.0], "chrf": [0.2, None, 0.6]})
+    assert abs(metrics["mt"]["chrf"]["mean@1"] - 0.4) < 1e-9 and metrics["mt"]["score"]["mean@1"] == 3
 
 
 def test_every_setting_reaches_verl():
@@ -60,7 +123,7 @@ def test_free_verl_block():
         raise AssertionError("an unknown verl key was accepted")
 
 
-def simulated_run(bleu_like, wandb):
+def simulated_run(bleu_like, wandb, dev_rows=4):
     """Our trainer with verl's own methods replaced: saving makes an empty checkpoint, evaluating hands over made-up
     translations. ``bleu_like``: step -> how many of the 4 dev sentences are right."""
     from verl.trainer.ppo.v1 import PPOTrainerSync
@@ -85,7 +148,7 @@ def simulated_run(bleu_like, wandb):
     PPOTrainerSync._dump_generations = lambda self, *args: dumped.append(self.global_steps)
     try:
         trainer = RLTrainer(T.build_verl_config(cfg, run_dir, "sdpa", False))
-        trainer.logger = SimpleNamespace(logger={})
+        trainer.logger, trainer.val_dataset = SimpleNamespace(logger={}), range(dev_rows)
         most = 0
         for step in bleu_like:
             trainer.global_steps = step
@@ -122,6 +185,45 @@ def test_wandb_gets_numbers_and_config_only():
     found = [f for f, text in contents.items() if SECRET.encode() in text]
     assert not found, found
     assert not [f for f in files if f.endswith(("output.log", "wandb-metadata.json"))], files
+
+
+def simulated_statuses(partition, statuses):
+    """Our trainer's buffer reading these sample statuses from a made-up queue."""
+    from unittest import mock
+
+    from verl.trainer.ppo.v1 import PPOTrainerSync, replay_buffer
+
+    from hfmt.rl_trainer import RLTrainer
+    cfg, run_dir = new_run()
+    trainer = object.__new__(RLTrainer)
+    trainer.config, trainer.trainer_mode = T.build_verl_config(cfg, run_dir, "sdpa", False), "sync"
+    buffer = trainer._build_replay_buffer()
+    assert type(buffer) is type(PPOTrainerSync._build_replay_buffer(trainer))
+    queue = {partition: {f"u{i}": {"is_prompt": True, "status": s, "global_steps": 1} for i, s in enumerate(statuses)}}
+    queue[partition].update({f"u{i}_0_0": {"global_steps": 1} for i, s in enumerate(statuses) if s == "finished"})
+    with mock.patch.object(replay_buffer.tq, "kv_list", lambda: queue), \
+            mock.patch.object(type(buffer), "_materialize_batch", lambda self, name, uids, snapshot: sorted(uids)):
+        return buffer.sample(global_steps=1, partition_id=partition, batch_size=len(statuses))[0]
+
+
+def test_a_failed_sample_stops_the_run():
+    for partition in ("train", "val"):
+        assert simulated_statuses(partition, ["finished"] * 3) == ["u0", "u1", "u2"]          # control
+        try:
+            simulated_statuses(partition, ["finished", "failure", "running"])
+        except RuntimeError as e:
+            assert f"1 source(s) failed ({partition})" in str(e)
+        else:
+            raise AssertionError(f"a failed sample was accepted ({partition})")
+
+
+def test_a_missing_dev_sentence_stops_the_run():
+    try:
+        simulated_run({0: 1, 20: 2}, "false", dev_rows=5)
+    except RuntimeError as e:
+        assert str(e) == "only 4 of 5 dev sentences were evaluated"
+    else:
+        raise AssertionError("an incomplete evaluation was accepted")
 
 
 def test_task_runner_uses_our_trainer():

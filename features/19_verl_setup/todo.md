@@ -57,7 +57,7 @@ Not product code: scripts stay in this folder.
 - [x] `rl_data.py` conversion: `dataset.base.parquet`, `dataset.dev.parquet`, `.info.yaml`. Rows without a source are dropped
       and counted; unequal line counts are an error; an existing file is refused.
 - [x] Optional references: `null` in `trg`, empty lines; the count is printed.
-- [x] Dataset class for `data.custom_cls` (`hfmt/rl_dataset.py`, its own file because only it needs verl): prompt from `format_input_prompt` + `instruction`; `require_reference` (training and
+- [x] Dataset class for `data.custom_cls` (in `hfmt/rl_trainer.py`, which needs verl): prompt from `format_input_prompt` + `instruction`; `require_reference` (training and
       dev rows). `CHAT_TEMPLATE_KWARGS` is a verl setting, so D passes it.
 - [x] `rl_rewards.py`: `sentence_bleu`, `chrf`, `length_ratio`; weighted sum; terms skipped without a reference; custom
       `file.py:function`; numbers only.
@@ -69,7 +69,7 @@ Not product code: scripts stay in this folder.
 - [x] `test_rl_data.py`: a made-up set with all, some and no references gives the expected rows and counts.
 - [x] `test_rl_rewards.py`: values equal hand-computed ones; perfect copy scores 1, empty output 0; with one reference missing,
       the weights are rescaled as computed by hand; a BLEU-only reward on it is refused with the right count.
-- [x] `test_rl_dataset.py`: prompt token ids from verl's path equal `mt_model`'s for Qwen3.5, Gemma 3 and Tiny Aya (login node, verl env).
+- [x] `test_rl_trainer.py`: prompt token ids from verl's path equal `mt_model`'s for Qwen3.5, Gemma 3 and Tiny Aya (login node, verl env).
 - [x] The real mmtc fr-en conversion has 2,485 training and 2,000 dev rows, and a second run changes nothing.
 
 ## D. GRPO end to end (plan §2, §4, §6, §7)
@@ -79,12 +79,13 @@ Not product code: scripts stay in this folder.
       checkpoint has `linear_attention` layers; base in fp32; `env`'s attention setting.
 - [x] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics
       file per attempt, and aggregate scores to W&B if enabled.
-- [x] How verl averages dev terms that some rows lack: over the rows that have them (`test_rl_dataset.py`).
-- [x] verl's data settings as in `test_rl_dataset.py`. `filter_overlong_prompts=true` above all: verl's config has it off, and
+- [x] How verl averages dev terms that some rows lack: over the rows that have them (`test_rl_trainer.py`).
+- [x] verl's data settings as in `test_rl_trainer.py`. `filter_overlong_prompts=true` above all: verl's config has it off, and
       then one prompt over `max_prompt_length` stops the training with an error. Log how many rows it drops, dev included.
 - [x] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
       move the best to `model/`, with `training_info.yaml` and tokenizer.
 - [x] `decode.yaml` in the run folder.
+- [x] A failed sample (reward error, generation error) or a missing dev sentence stops the run: verl logs it and goes on.
 - [x] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
 - [ ] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
       cause of the collapse in job 1501830: learning rate 1e-4. Until then use LoRA, and don't default full runs to 1e-4.

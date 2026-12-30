@@ -497,6 +497,7 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
 - **Our config, translated in one function.** verl's config has hundreds of keys and changes between versions. A key it
   doesn't know stops the run, so an upgrade can't silently drop a setting. A free `verl:` block covers the rest.
 - **A subclass of verl's trainer, not its checkpoint callback.** The best step is chosen by corpus BLEU, which verl doesn't
-  compute, and the callback runs before the step it saves is evaluated. The subclass wraps three methods and changes no training.
+  compute, and the callback runs before the step it saves is evaluated. The subclass wraps a few methods and changes no training. It also stops
+  the run when a sample fails, which verl only logs.
 - **We open the W&B run, verl doesn't.** Its logger also uploads the run metadata and can upload prompts and translations.
 - **The result is full weights plus `decode.yaml`.** Test scores come from the same decoding code as for SFT, so they compare.

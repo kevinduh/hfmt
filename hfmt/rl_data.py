@@ -6,7 +6,7 @@ Reads the text files of ``data.train`` and ``data.dev`` and writes, next to the 
 ``<dataset>.base.parquet`` and ``<dataset>.dev.parquet``, each with an ``.info.yaml`` that says how it was made.
 
 One row per source line: ``source``, ``reference`` (null if there is none), and where it came from: ``file`` (index in
-the yaml's src list) and ``line`` (from 1). There is no prompt in it: hfmt/rl_dataset.py builds that from the
+the yaml's src list) and ``line`` (from 1). There is no prompt in it: hfmt/rl_trainer.py builds that from the
 experiment's instruction when verl loads the file, so one file serves every instruction, checkpoint and reward.
 
 The files hold dataset text: they stay on this machine and out of git. What is printed is counts only.

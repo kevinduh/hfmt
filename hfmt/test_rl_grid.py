@@ -240,6 +240,13 @@ def test_verl_block_refuses_what_could_send_data_out():
     assert saved(out).verl.actor_rollout_ref.actor.ppo_epochs == 2
 
 
+def test_verl_block_cannot_replace_our_trainer():
+    for text in ("trainer:\n    v1:\n      trainer_mode: colocate_async", "trainer.v1.trainer_mode: separate_async"):
+        refused("sync trainer only", exp=experiment(f"\nverl:\n  {text}\n"))
+    out = run(exp=experiment("\nverl:\n  trainer:\n    v1:\n      sampler:\n        poll_interval: 1.0\n"))[0]
+    assert saved(out).verl.trainer.v1.sampler.poll_interval == 1.0
+
+
 def test_checkpoint_checks():
     sft = tempfile.mkdtemp()
     with open(os.path.join(sft, "run_config.yaml"), "w") as f:

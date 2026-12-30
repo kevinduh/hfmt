@@ -92,6 +92,7 @@ def verl_settings(cfg, run_dir, attention, recurrent):
                                        "reward_kwargs": {"terms": dict(cfg.reward.terms)}},
         },
         "trainer": {
+            "v1": {"trainer_mode": "sync"},         # the one that rl_trainer.py replaces with ours
             # Never "wandb" here: rl_trainer.py opens the W&B run itself, with our privacy settings.
             "logger": ["console", "file"], "log_val_generations": 0,
             "project_name": cfg.wandb.project, "experiment_name": os.path.basename(run_dir),

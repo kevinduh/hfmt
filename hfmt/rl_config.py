@@ -135,11 +135,14 @@ def _leaf_keys(node, prefix=()):
 
 
 def _check_verl_block(cfg) -> None:
-    """Refuse the verl keys that could send prompts or translations to an outside service (CLAUDE.md)."""
+    """Refuse the verl keys that could send prompts or translations to an outside service (CLAUDE.md), and the one that
+    would replace our trainer."""
     for path in _leaf_keys(OmegaConf.to_container(cfg.verl)):
         if path == ("trainer",) or path[:2] in (("trainer", "logger"), ("trainer", "log_val_generations")) \
                 or "trace" in path:
             raise ValueError(f"verl.{'.'.join(path)}: not allowed, it could send data out (use wandb.enabled for W&B)")
+        if path == ("trainer", "v1") or path[:3] == ("trainer", "v1", "trainer_mode"):
+            raise ValueError(f"verl.{'.'.join(path)}: not allowed, hfmt/rl_trainer.py works with verl's sync trainer only")
 
 
 def _check_choice(key, value, choices) -> None:

@@ -382,6 +382,15 @@ bash egs/launch.sh inf rl_egs/mmtc/fr-en/outputs/rl_grpo/decode.yaml        # de
 weights). Comma lists make a grid, as for SFT. Settings of verl that have no key of ours go in the experiment's `verl:` block,
 with verl's own names; they are applied last.
 
+**Algorithms** (`algo=<option>`):
+
+* `grpo` (default). Start here.
+* `drgrpo` (Dr. GRPO): GRPO blows up small differences: a source whose translations score 0.70 and 0.71 counts as much as one with
+  0.2 and 0.9. Dr. GRPO doesn't, so noise in the reward matters less. Try it with COMET-QE, whose differences are small.
+* `dapo`: replaces sources whose translations all get the same reward, from which nothing can be learned. Before training there are few of
+  them; they become many once the model has settled on one translation per source, so it is for longer runs. Such steps take a little longer.
+  `algo.max_replaced` (4) limits the replacing to 4 times `train.sources_per_step` per step; the log says when it is reached.
+
 **Rewards** are `reward.terms`, a weighted sum of `sentence_bleu`, `chrf`, `length_ratio`, `comet_qe` or your own function
 (`/path/to/file.py:function`). Options: `reward=bleu` (default), `chrf`, `cometqe`, `bleu_cometqe`. A term with weight 0 is
 only logged. On a row without a reference, the terms that need one are left out; every row needs at least one term that works.

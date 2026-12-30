@@ -153,6 +153,12 @@ def test_config_refusals():
     for message, override in [
         ("Could not override 'train.typo'", "train.typo=1"),
         ("algo.name=foo", "algo.name=foo"),
+        ("algo.clip_ratio=0", "algo.clip_ratio=0"),
+        ("algo.clip_ratio_high=-1", "algo.clip_ratio_high=-1"),
+        ("only dapo uses it, not grpo", "algo.max_replaced=2"),
+        ("only drgrpo uses it, not grpo", "algo.loss_scale_factor=2"),
+        ("dapo needs a number of at least 0", "algo.name=dapo"),
+        ("drgrpo needs a number of at least 1", "algo.name=drgrpo"),
         ("lr_scheduler_type=linear", "train.lr_scheduler_type=linear"),
         ("metric_for_best_model=ter", "train.metric_for_best_model=ter"),
         ("must be at least 1", "train.eval_steps=0"),

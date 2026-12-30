@@ -16,7 +16,7 @@ from omegaconf import MISSING, OmegaConf
 
 from hfmt.hydra_config import SlurmConfig, TestSet, WandbConfig
 
-ALGORITHMS = ("grpo",)
+ALGORITHMS = ("grpo", "drgrpo", "dapo")
 # The rewards of rl_rewards.py, and whether each needs a reference translation.
 REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True, "comet_qe": False}
 CHECKS = ("copied", "wrong_language")      # names of the reward's checks in the metrics
@@ -53,6 +53,11 @@ class AlgoConfig:
     clip_ratio: float = MISSING  # how far one update may move a token's probability ratio from 1
     entropy_coef: float = MISSING  # weight of the entropy bonus; 0 = off
     kl_coef: float = MISSING  # weight of the KL penalty towards the starting checkpoint; 0 = off
+    clip_ratio_high: Optional[float] = None  # the same as clip_ratio, for moves above 1 only; null = clip_ratio
+    # drgrpo only: the loss of a translation is the sum over its tokens, divided by this fixed number.
+    loss_scale_factor: Optional[int] = None
+    # dapo only: a step replaces at most this many times sources_per_step sources; after that it keeps them.
+    max_replaced: Optional[int] = None
 
 
 @dataclass
@@ -179,6 +184,19 @@ def _check_choice(key, value, choices) -> None:
         raise ValueError(f"{key}={value}: must be one of {' | '.join(choices)}")
 
 
+def _check_algo(cfg) -> None:
+    algo = cfg.algo
+    _check_choice("algo.name", algo.name, ALGORITHMS)
+    for key in ("clip_ratio", "clip_ratio_high"):
+        if algo[key] is not None and algo[key] <= 0:
+            raise ValueError(f"algo.{key}={algo[key]}: must be above 0")
+    for key, owner, least in (("loss_scale_factor", "drgrpo", 1), ("max_replaced", "dapo", 0)):
+        if algo.name == owner and (algo[key] is None or algo[key] < least):
+            raise ValueError(f"algo.{key}={algo[key]}: {owner} needs a number of at least {least}")
+        if algo.name != owner and algo[key] is not None:
+            raise ValueError(f"algo.{key}={algo[key]}: only {owner} uses it, not {algo.name}")
+
+
 def _check_reward(cfg) -> None:
     if not cfg.reward.terms:
         raise ValueError("reward.terms is empty: give at least one reward term")
@@ -242,7 +260,7 @@ def check_config(cfg) -> None:
     if test is not None and test.trg is not None and len(test.trg) != len(test.src):
         raise ValueError(f"data.test.trg has {len(test.trg)} entries for {len(test.src)} src files: "
                          "give one per src file (null = no reference), or omit trg")
-    _check_choice("algo.name", cfg.algo.name, ALGORITHMS)
+    _check_algo(cfg)
     _check_reward(cfg)
     if cfg.lora is not None and not cfg.lora.target_modules:
         raise ValueError("lora.target_modules is empty: list the module names to wrap, e.g. [q_proj,v_proj]")

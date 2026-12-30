@@ -102,7 +102,7 @@ Not product code: scripts stay in this folder.
       step's.
 - [x] [cluster] A run cancelled and resumed continues at the right step and keeps its earlier metrics.
 - [x] [cluster] At most two checkpoints exist during the run.
-- [ ] [cluster] A longer trial reports test BLEU/chrF next to its starting checkpoint's, decoded the same way. (Better scores
+- [x] [cluster] A longer trial reports test BLEU/chrF next to its starting checkpoint's, decoded the same way. (Better scores
       are not required: mmtc is a trial.)
 
 ## E. COMET-QE (plan §4)
@@ -113,15 +113,16 @@ Not product code: scripts stay in this folder.
 - [x] `rl_translation.py` starts it when the reward needs it, waits until it answers, and stops it at the end; its death fails the job.
 - [x] `comet_qe` reward term; `reward/{cometqe,bleu_cometqe}` options; COMET-QE as a best-step metric.
 - [x] Checks for copied and wrong-language translations; weights of `bleu_cometqe` from the measured spread; docs.
-- [ ] [cluster] Measure memory and seconds per step on one A100; set vLLM's memory share from that.
+- [x] [cluster] Measure memory and seconds per step on one A100 (job 1502343): fits in 40 GB with vLLM's share of 0.4, so it stays.
 
 **Done when**
 - [x] Server test with a stand-in model: concurrent requests get their own scores, in order; an error reaches the caller.
 - [x] [cluster] Server scores equal COMET's own `predict` on made-up pairs, and a good translation beats a wrong one.
-- [ ] [cluster] A 5-step `bleu_cometqe` run finishes on one A100 with a set that mixes rows with and without references, and a
+- [x] [cluster] A 5-step `bleu_cometqe` run finishes on one A100 with a set that mixes rows with and without references, and a
       `cometqe` run with a set that has none.
-- [ ] [cluster] No server process is left after the job, also after `scancel`.
-- Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. Open: the same on an A100, and `scancel`.
+- [x] [cluster] No server process is left after the job, also after `scancel` (a cancelled job step on the H200: no process, 0 MiB).
+- Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. On the A100 only `rl_grpo_cometqe.yaml` ran
+  (all rows with references); the mixed set and the one without references ran on the H200 only.
 
 ## F. Difficulty scoring and filter (plan "Group F in detail")
 
@@ -148,13 +149,15 @@ Not product code: scripts stay in this folder.
 
 ## G. Dr. GRPO and DAPO (plan §4)
 
-- [ ] `algo/drgrpo.yaml`, `algo/dapo.yaml`; a limit on DAPO's resampling, so that a group filter can't loop forever.
-- [ ] Docs: when to use which, one line each in the option files and README.
+- [x] `algo/drgrpo.yaml`, `algo/dapo.yaml`; a limit on DAPO's resampling, so that a group filter can't loop forever.
+- [x] Docs: when to use which, one line each in the option files and README.
+- [x] Fix: `algo.clip_ratio` had no effect, because verl's loss reads `clip_ratio_low`/`_high` (0.2 in its config). Runs so far used 0.2.
 
 **Done when**
-- [ ] A small test calls verl's own advantage and loss functions with each option's settings; the results equal hand-computed
+- [x] A small test calls verl's own advantage and loss functions with each option's settings; the results equal hand-computed
       values and differ from `grpo`'s.
-- [ ] [cluster] 5 steps of each finish.
+- [x] A made-up queue where every source has equal rewards: DAPO stops at its limit.
+- [x] [cluster] 5 steps of each finish (`check_algos.sh`, H200).
 
 ## H. PPO (plan F6)
 

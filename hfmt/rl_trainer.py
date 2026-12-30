@@ -5,7 +5,7 @@ RLTranslationDataset (verl's ``data.custom_cls``) turns a row of hfmt/rl_data.py
 the prompt from ``data.instruction`` with the function SFT uses, and the source and reference for the reward.
 
 verl lets a recipe bring its own task runner, the Ray process that holds the trainer. Ours registers RLTrainer, a
-subclass of verl's synchronous trainer, which adds four things around its methods and changes none of its training:
+subclass of verl's synchronous trainer, which adds five things around its methods and changes none of its training:
 
 - after each dev decoding: corpus BLEU, chrF and TER as SFT computes them, into dev_scores.jsonl and the metrics
 - W&B: the run is opened by train_common.init_wandb, as for SFT. verl's own W&B code, which can also upload prompts and
@@ -13,8 +13,11 @@ subclass of verl's synchronous trainer, which adds four things around its method
 - after each save and each evaluation: only the best and the latest checkpoint stay
 - a sample that failed, for example because a reward term raised an error, stops the run. verl would log it and go on
   with the others, and dev scores of different steps could then be about different sentences.
+- a limit on DAPO's replacing of sources whose translations all get the same reward. verl has none, and would sample
+  forever once the model gives every source only one translation.
 """
 
+import logging
 import os
 
 import ray
@@ -56,13 +59,33 @@ class RLTranslationDataset(RLHFDataset):
         return kept
 
 
+def limit_replacements(buffer, limit):
+    """Let verl's buffer replace at most ``limit`` sources per step. Further ones without a difference in reward are kept;
+    their advantages are 0, as in GRPO."""
+    find_evictions = buffer._terminal_eviction_reasons
+    replaced = {"step": None, "sources": 0}
+
+    def find_limited(global_steps, partition_id):
+        stale, same_reward, failed, counts = find_evictions(global_steps, partition_id)
+        if replaced["step"] != global_steps:
+            replaced.update(step=global_steps, sources=0)
+        left = limit - replaced["sources"]
+        if len(same_reward) > left:
+            logging.warning(f"step {global_steps}: {limit} sources were replaced, the most algo.max_replaced allows; "
+                            f"{len(same_reward) - left} more without a difference in reward are kept")
+            same_reward = set(sorted(same_reward)[:left])
+        replaced["sources"] += len(same_reward)
+        return stale, same_reward, failed, counts
+    buffer._terminal_eviction_reasons = find_limited
+
+
 class RLTrainer(PPOTrainerSync):
     """See the module's docstring."""
 
     def __init__(self, config):
-        super().__init__(config)
         self.run_dir = os.path.dirname(config.trainer.default_local_dir)
         self.run_config = load_run_config(self.run_dir)
+        super().__init__(config)            # builds the buffer below, which needs run_config
         self.dev_scores = None
 
     def _build_replay_buffer(self):
@@ -77,6 +100,8 @@ class RLTrainer(PPOTrainerSync):
                     raise RuntimeError(f"{len(failed)} source(s) failed ({partition}), in generation or in the reward; "
                                        "the reason is above in the log, at 'Error in _run_prompt'")
         buffer._sync_metadata_from_transfer_queue = read_and_check_status
+        if self.run_config.algo.name == "dapo":
+            limit_replacements(buffer, self.run_config.algo.max_replaced * self.run_config.train.sources_per_step)
         return buffer
 
     def _start_wandb(self):

@@ -52,7 +52,10 @@ def verl_settings(cfg, run_dir, attention, recurrent):
     train, rollout, algo = cfg.train, cfg.rollout, cfg.algo
     workers = max(1, cfg.slurm.cpus // 2)
     settings = {
-        "algorithm": {"adv_estimator": "grpo"},
+        "algorithm": {
+            "adv_estimator": "grpo", "norm_adv_by_std_in_grpo": algo.name != "drgrpo",
+            "filter_groups": {"enable": algo.name == "dapo", "metric": "reward"},     # its limit is in rl_trainer.py
+        },
         "data": {
             "train_files": [cfg.train_parquet], "val_files": [cfg.dev_parquet],
             "custom_cls": {"path": "pkg://hfmt.rl_trainer", "name": "RLTranslationDataset"},
@@ -72,7 +75,11 @@ def verl_settings(cfg, run_dir, attention, recurrent):
             },
             "actor": {
                 "ppo_mini_batch_size": train.sources_per_update, "ppo_max_token_len_per_gpu": train.max_tokens_per_pass,
-                "clip_ratio": algo.clip_ratio, "entropy_coeff": algo.entropy_coef,
+                # verl's loss reads low and high, and never clip_ratio when they are set, as they are in its config.
+                "clip_ratio": algo.clip_ratio, "clip_ratio_low": algo.clip_ratio,
+                "clip_ratio_high": algo.clip_ratio if algo.clip_ratio_high is None else algo.clip_ratio_high,
+                "loss_agg_mode": "seq-mean-token-sum-norm" if algo.name == "drgrpo" else "token-mean",
+                "loss_scale_factor": algo.loss_scale_factor, "entropy_coeff": algo.entropy_coef,
                 "use_kl_loss": algo.kl_coef > 0, "kl_loss_coef": algo.kl_coef,
                 "optim": {"lr": train.learning_rate, "lr_scheduler_type": train.lr_scheduler_type,
                           "lr_warmup_steps": train.warmup_steps},

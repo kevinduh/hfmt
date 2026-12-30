@@ -1,4 +1,4 @@
-# GRPO: compares several sampled translations of the same source. No critic.
+# GRPO: compares several sampled translations of the same source. No critic. The default.
 name: grpo
 clip_ratio: 0.2
 entropy_coef: 0.0

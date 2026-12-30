@@ -147,7 +147,7 @@ hfmt/
   code must not import `hfmt/rl_*.py`. `rl_config.py` (schema) and `rl_grid.py` (login-node checks, `rl_run_config.yaml`) are the
   counterparts of `hydra_config.py` and `grid.py`. `rl_translation.verl_settings` is the only place that knows verl's key names; a
   key verl doesn't have is an error. `rl_trainer.py` holds what we plug into verl: the dataset class,
-  and a trainer subclass for dev scores, W&B, checkpoint choice and stopping on failed samples (verl only logs them). verl's own
+  and a trainer subclass for dev scores, W&B, checkpoint choice, stopping on failed samples (verl only logs them) and a limit on DAPO's resampling (verl has none). verl's own
   W&B logger is never named in its config: the run is opened by `train_common.init_wandb`, with our privacy settings. Data goes
   through parquet files (`launch.sh data`), references may be missing. Optional difficulty filter: `launch.sh score`
   (a GPU job; numbers only), then `launch.sh data <yaml> filter=<option of rl_conf/filter/>`, both in `rl_data.py`. `rl_score_server.py` runs COMET-QE and GlotLID in the

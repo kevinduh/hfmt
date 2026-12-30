@@ -46,6 +46,15 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
   Test, both decoded by hfmt: BLEU 67.49 to 67.96, chrF 74.48 to 74.85.
 - **`comet_quality` environment** on the H200 (its own tests, made-up pairs): correct pairs score 0.860, mismatched ones 0.544; 16-bit
   against 32-bit scores differ by at most 0.0013.
+- **`p19d_trial`** (job 1502273, 200 steps, LoRA, BLEU reward; one run each). Test, all decoded by hfmt:
+
+  | | best step | dev BLEU | test BLEU | chrF | bleu_13a | TER |
+  |---|---|---|---|---|---|---|
+  | before RL | | 65.9 | 67.49 | 74.48 | | |
+  | lr 1e-5 | 80 | 66.57 | 68.26 | 74.85 | 61.93 | 28.59 |
+  | lr 1e-4 | 40 | 66.40 | 68.41 | 74.98 | 62.25 | 28.28 |
+
+  The samples become alike: entropy per token falls from 0.66 to 0.09 (1e-5) and 0.06 (1e-4) by step 200.
 
 ## Group E: COMET-QE on an H200 (2026-12-30)
 
@@ -59,6 +68,8 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
   COMET-QE), at most 70.8 GB of GPU memory, of which vLLM's 40 % are 56 GB.
 - **Spread among the 8 samples of a source** (320 sources, merged Qwen3.5-2B): sentence BLEU 0.120, COMET-QE 0.064, correlation 0.32.
   So 0.35 / 0.65 gives both the same influence. Of 2,560 samples, 1 was a copy and 26 were in another language.
+- **A100, 40 GB** (job 1502343, `rl_grpo_cometqe.yaml`, 5 steps): finishes; about 37 s per step. The trainer alone reserves 34 GB, so there is
+  little room for longer sentences: then lower `train.max_tokens_per_pass`.
 
 ## Group F: difficulty filter on an H200 (2026-12-30)
 
@@ -75,3 +86,11 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
 - **Stricter beats more samples** (gain in mean spread over all sources, measured with the other seed): keeping the top 50 % 13 %, 30 % 22 %,
   20 % 29 %, 10 % 37 %. Predicted from the correlation of 0.38: 32 samples would raise the 13 % to about 17 %, unlimited samples to about
   20 %. So scoring stays at 8 samples, and `filter=strict` keeps the top 20 % of more sources.
+
+## Group G: Dr. GRPO and DAPO on an H200 (2026-12-30)
+
+- **`algo.clip_ratio` had no effect** before group G: with 0.1 and 0.01 verl's loss still clipped at 0.2.
+- `check_algos.sh`, 5 steps each, BLEU reward: both finish. These runs don't show which algorithm trains better.
+- **Dr. GRPO** from the merged SFT model: 20 s per step, as GRPO. Gradient norm 0.016 to 0.019, against 0.20 for GRPO's first step.
+- **DAPO** from the 1e-4 trial's `model/`: 15 to 24 sources replaced per step, 17 to 25 % of those sampled; the limit of 256 is far off. 21 to 23 s
+  per step. Before RL only 0.4 % of the sources have equal rewards (group F's scores), so there DAPO is nearly GRPO.

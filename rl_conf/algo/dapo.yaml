@@ -1,0 +1,7 @@
+# DAPO: like GRPO, but sources whose translations all get the same reward are replaced by others. Steps take a little longer.
+name: dapo
+clip_ratio: 0.2
+clip_ratio_high: 0.28
+max_replaced: 4
+entropy_coef: 0.0
+kl_coef: 0.0

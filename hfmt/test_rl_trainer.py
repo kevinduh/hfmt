@@ -92,6 +92,7 @@ def test_every_setting_reaches_verl():
     assert (c.trainer.total_training_steps, c.trainer.test_freq, c.trainer.save_freq, c.trainer.n_gpus_per_node) == (80, 20, 20, 1)
     assert (c.data.train_batch_size, ar.rollout.n, ar.actor.ppo_mini_batch_size) == (64, 8, 16)
     assert (ar.actor.optim.lr, ar.actor.optim.lr_warmup_steps, ar.actor.clip_ratio) == (1e-5, 3, 0.1)
+    assert (ar.actor.clip_ratio_low, ar.actor.clip_ratio_high) == (0.1, 0.1) and not c.algorithm.filter_groups.enable
     assert (ar.model.lora_rank, ar.model.lora_alpha, list(ar.model.target_modules), ar.model.lora.merge) == (4, 32, ["q_proj", "v_proj"], True)
     assert ar.model.use_fused_kernels is False and ar.model.use_remove_padding is False
     assert ar.model.override_config.attn_implementation == "sdpa"
@@ -109,6 +110,84 @@ def test_every_setting_reaches_verl():
     c = T.build_verl_config(cfg, run_dir, "flash_attention_2", recurrent=False)
     assert c.actor_rollout_ref.model.lora_rank == 0 and c.actor_rollout_ref.model.use_remove_padding is True
     assert c.actor_rollout_ref.actor.kl_loss_coef == 0.01 and need_reference_policy(c)
+
+
+def policy_loss(*overrides):
+    """verl's own advantages and loss, with the settings from our config: one source, two translations of 1 and 3 tokens
+    with the rewards 1 and 0; the update has made every token 1.5 times as likely."""
+    import torch
+    from verl.trainer.ppo.core_algos import compute_grpo_outcome_advantage, compute_policy_loss_vanilla
+    from verl.utils.config import omega_conf_to_dataclass
+    config = T.build_verl_config(*new_run(*overrides), "sdpa", False)
+    actor = omega_conf_to_dataclass(config.actor_rollout_ref.actor)
+    actor.global_batch_info["loss_scale_factor"] = actor.loss_scale_factor       # as verl/workers/utils/losses.py does
+    mask = torch.tensor([[1.0, 0, 0], [1, 1, 1]])
+    rewards = torch.tensor([[1.0, 0, 0], [0, 0, 0]])
+    advantages, _ = compute_grpo_outcome_advantage(rewards, mask, ["a", "a"],
+                                                   norm_adv_by_std_in_grpo=config.algorithm.norm_adv_by_std_in_grpo)
+    return compute_policy_loss_vanilla(torch.zeros(2, 3), torch.full((2, 3), 1.5).log(), advantages, mask, actor.loss_agg_mode, actor)[0].item()
+
+
+def test_each_algorithm_gives_the_loss_computed_by_hand():
+    # The advantages are +-0.5; GRPO divides them by the standard deviation 0.7071, which makes +-0.7071. The loss of a
+    # token is -advantage * ratio. The ratio 1.5 is clipped where the advantage is positive: to 1.2, in DAPO to 1.28.
+    for overrides, expected in [
+            (["algo=grpo"], 0.70711 * (-1.2 + 3 * 1.5) / 4),                      # mean over the 4 tokens
+            (["algo=grpo", "algo.clip_ratio=0.1"], 0.70711 * (-1.1 + 3 * 1.5) / 4),
+            (["algo=dapo"], 0.70711 * (-1.28 + 3 * 1.5) / 4),
+            (["algo=drgrpo", "algo.loss_scale_factor=10"], 0.5 * (-1.2 + 3 * 1.5) / 2 / 10)]:     # over the 2 translations
+        assert abs(policy_loss(*overrides) - expected) < 1e-5, (overrides, policy_loss(*overrides), expected)
+
+
+def dapo_batch(same, *overrides, step_sources=4):
+    """One step's sampling by our trainer's buffer, on a made-up queue where the translations of source number i all get
+    the same reward if ``same(i)``. Returns the sources of the batch and how many were sampled."""
+    from unittest import mock
+
+    import torch
+    from verl.trainer.ppo.v1 import replay_buffer
+
+    from hfmt.rl_trainer import RLTrainer
+    cfg, run_dir = new_run("algo=dapo", f"train.sources_per_step={step_sources}", "train.sources_per_update=1", *overrides)
+    trainer = object.__new__(RLTrainer)
+    trainer.config, trainer.run_config, trainer.trainer_mode = T.build_verl_config(cfg, run_dir, "sdpa", False), cfg, "sync"
+    queue, sampled = {}, []
+
+    def add(n):
+        for i in range(len(sampled), len(sampled) + n):
+            sampled.append(i)
+            queue[f"u{i}"] = {"is_prompt": True, "status": "finished", "global_steps": 1}
+            queue.update({f"u{i}_{k}_0": {"global_steps": 1} for k in range(8)})
+        assert len(sampled) < 1000, "it samples without end"
+
+    def rewards(keys, **_):
+        numbers = [key[1:].split("_") for key in keys]
+        return {"rm_scores": [torch.tensor([0.0, 0.3 if same(int(i)) else int(k) / 8]) for i, k, _ in numbers]}
+
+    def clear(partition_id, keys):
+        for key in keys:
+            queue.pop(key, None)
+    trainer._add_prompts_to_generate = add
+    buffer = trainer._build_replay_buffer()
+    buffer.poll_interval = 0
+    add(step_sources)
+    with mock.patch.multiple(replay_buffer.tq, kv_list=lambda: {"train": dict(queue)}, kv_batch_get=rewards, kv_clear=clear):
+        batch, metrics = buffer.sample(global_steps=1, partition_id="train", batch_size=step_sources)
+    return {int(key[1:].split("_")[0]) for key in batch.keys}, len(sampled), metrics
+
+
+def test_dapo_replaces_sources_without_a_difference():
+    assert dapo_batch(lambda i: False)[:2] == ({0, 1, 2, 3}, 4)                   # control: nothing to replace
+    batch, sampled, metrics = dapo_batch(lambda i: i in (1, 2))
+    assert len(batch) == 4 and not batch & {1, 2} and sampled == 8               # two new ones for each
+    assert metrics["training/filter_groups/evicted_samples"] == 2
+
+
+def test_dapo_stops_replacing_at_the_limit():
+    batch, _, metrics = dapo_batch(lambda i: True)
+    assert len(batch) == 4 and metrics["training/filter_groups/evicted_samples"] == 16      # max_replaced 4, times 4 sources
+    batch, sampled, metrics = dapo_batch(lambda i: True, "algo.max_replaced=0")
+    assert (batch, sampled, metrics) == ({0, 1, 2, 3}, 4, {})
 
 
 def test_free_verl_block():
@@ -199,6 +278,7 @@ def simulated_statuses(partition, statuses):
     cfg, run_dir = new_run()
     trainer = object.__new__(RLTrainer)
     trainer.config, trainer.trainer_mode = T.build_verl_config(cfg, run_dir, "sdpa", False), "sync"
+    trainer.run_config = cfg
     buffer = trainer._build_replay_buffer()
     assert type(buffer) is type(PPOTrainerSync._build_replay_buffer(trainer))
     queue = {partition: {f"u{i}": {"is_prompt": True, "status": s, "global_steps": 1} for i, s in enumerate(statuses)}}

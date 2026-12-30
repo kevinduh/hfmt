@@ -131,7 +131,7 @@ scores and filters, the checkpoint, instruction, reward and thresholds. `base`, 
 |---|---|
 | `grpo` | `adv_estimator=grpo`, n samples per source, no critic |
 | `drgrpo` | `grpo` + `norm_adv_by_std_in_grpo=false`, `loss_agg_mode=seq-mean-token-sum-norm`, fixed `loss_scale_factor` |
-| `dapo` | `grpo` + separate lower/upper clip, `loss_agg_mode=token-mean`, group filtering, optional length penalty |
+| `dapo` | `grpo` + separate lower/upper clip, group filtering with our limit (`algo.max_replaced`; verl's V1 trainer has none). No length penalty: translations are short, and the term `length_ratio` exists |
 | `ppo` (last) | `adv_estimator=gae` + critic; needs `hfmt-verl-0.10-full` |
 
 **Typed keys:** steps, learning rate, schedule, seed, sources per batch, n, mini-batch size, clip range, KL and entropy

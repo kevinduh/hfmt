@@ -13,8 +13,20 @@ need into `env/hfmt-core-tfmr-5.18/` (git-ignored, about 8 GB). It is complete w
 "Installed versions: ...". On another system, first edit the conda path in `install/conda.sh` and the
 cluster modules in `install/envs/<name>/modules.sh`.
 
-* **Definitions.** Each folder of `install/envs/` defines one environment, with the exact version of
-  every package in `requirements.lock`; `install_env.sh` without a name lists them.
+Each folder of `install/envs/` defines one environment, with the exact version of every package in
+`requirements.lock`. Install the ones you need, each with `install_env.sh <name>`:
+
+| Environment | For | Size |
+|---|---|---|
+| `hfmt-core-tfmr-5.18` | everything `egs/launch.sh` runs (the default) | 8 GB |
+| `hfmt-core-tfmr-5.8` | the same with Transformers 5.8: runs started in it, and the shell recipes in `egs/translation/` and `egs/summarization/` | 8 GB |
+| `hfmt-verl-0.10` | reinforcement learning with [verl](https://github.com/verl-project/verl) (FSDP backend) and vLLM; needs `attn_implementation=sdpa`; not for V100s | 11 GB |
+| `hfmt-verl-0.10-full` | the same plus flash attention and verl's Megatron backend | 12 GB |
+
+No script here uses the verl environments yet. `hfmt-verl-0.10-full` compiles some packages for 20 to 40 minutes,
+so install it on a CPU node: `srun -p cpu -c 40 --mem=150G --time=2:00:00 bash install/install_env.sh hfmt-verl-0.10-full`.
+(`dataset_preprocessing/` has its own environments and installer.)
+
 * **Which one a job uses** is the `env` key: the default is in `conf/config.yaml`, and an experiment yaml
   or the command line (`env=<name>`) can override it. It is saved with the run, so resuming and merging use the
   same environment. It can't be swept.

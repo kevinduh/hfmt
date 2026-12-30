@@ -26,6 +26,10 @@ hypotheses/translations — anything derived from the data.
 - **Keep W&B console capture off** (`WANDB_CONSOLE=off`, `wandb.Settings(console="off")`): by
   default W&B uploads the run's stdout/stderr as `output.log`, and our local logs contain
   example text. Any new W&B entry point must turn it off too.
+- **verl logs to W&B by default** (`trainer.logger=["console","wandb"]`). Set `trainer.logger` explicitly in every verl run,
+  `["console"]` for tests, and keep `trainer.log_val_generations=0`: above 0 it uploads validation prompts and outputs.
+  verl doesn't turn console capture off; the verl envs' `modules.sh` does (`WANDB_CONSOLE=off`). Before the first real run,
+  check with made-up text and `WANDB_MODE=offline` that this reaches verl's Ray processes.
 - When adding or changing code, check every W&B call against this rule before running it,
   and make sure nothing data-bearing is routed to W&B (directly or via `report_to`).
 

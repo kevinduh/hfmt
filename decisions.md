@@ -463,3 +463,26 @@ the report pages give the training sets. Design: `features/17_dataset_preprocess
 - **Dropped:** the check of the quality models against published WMT24 annotations (thresholds were
   set on the pages with all six scores side by side), further work on requeued tasks, and the
   half-against-full precision comparison on real rows.
+
+## 2026-12-29: Several pinned conda envs inside the checkout, chosen by an `env` key (18_multi_env)
+
+**Decision:** the single conda env `hfmt` and the `transformers` submodule are replaced by several environments defined in
+`install/envs/<name>/`, installed in `env/<name>/` of the checkout by `install/install_env.sh`, and chosen per run with the
+config key `env`. Design: `features/18_multi_env/plan.md`; measurements: `data.md` there.
+
+- **Several environments, because versions conflict.** A new Transformers has to be compared with the old one before it
+  replaces it, and verl with vLLM needs another torch, CUDA and Python than training here does. A problem in one env
+  doesn't touch the others.
+- **Transformers from pip, not a submodule.** Nothing in the submodule was changed, and the old env loaded an editable
+  install from another clone, so an edit there would have changed our runs without a trace in `git_rev`.
+- **Complete locks, never repaired by hand.** `requirements.lock` names every package and is installed with `--no-deps`; the
+  installer compares the result with it. Other versions are a new definition under a new name. In the checkout, so that each
+  checkout has its own; the price is that it can't be moved.
+- **`env` is saved in `run_config.yaml` and `job.sh` activates that one**, so a resume or merge uses the run's own
+  environment even after the default changes. It isn't sweepable: one launch has one environment.
+- **Default: `hfmt-core-tfmr-5.18`** (Transformers 5.18, trl 1.20, torch still 2.10). Against 5.8, on Qwen3.5, Gemma 3 and
+  Tiny Aya: identical prompts and token ids, zero-shot BLEU within 0.25, short LoRA runs within 0.11 dev BLEU.
+- **Two verl environments.** `hfmt-verl-0.10` is wheels only; `hfmt-verl-0.10-full` adds what must be
+  compiled (flash-attn, NVIDIA's apex, transformer-engine) and Megatron, so a build problem can't block the first. The
+  verl project's prebuilt wheels weren't used: its transformer-engine needs a newer glibc than the cluster has, and the
+  others come without published hashes. deep-ep is left out (mixture-of-experts models only).

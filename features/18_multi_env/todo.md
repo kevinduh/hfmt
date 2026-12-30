@@ -141,12 +141,15 @@ Reinstall: the trial wheels were built first, then the env was installed from th
 Installation, the `env` key and the env rules for the core env were written with group C; what is left is the envs
 added since (which env for what, sizes), verl, and `decisions.md`.
 
-- [ ] README: installation (which env for what, `install_env.sh`, disk size from `data.md`), the `env` key, using an env by hand.
-- [ ] `CLAUDE.md`: project structure, configuration and commands sections; env rules (never change an env, a checkout can't
-      be moved); verl W&B rule (`log_val_generations` 0, W&B off by default there, console capture off).
-- [ ] `decisions.md`: why several pinned envs in the checkout, pip instead of the submodule, `job.sh` reading the saved env.
-- [ ] Decide what happens to `claudechat.env-redesign.md` (developer): move it into this folder or delete it.
+- [x] README: installation (which env for what, `install_env.sh`, disk size from `data.md`), the `env` key, using an env by hand.
+- [x] `CLAUDE.md`: project structure, configuration and commands sections; env rules (never change an env, a checkout can't
+      be moved); verl W&B rule (`log_val_generations` 0, `trainer.logger` set explicitly, console capture off).
+- [x] `decisions.md`: why several pinned envs in the checkout, pip instead of the submodule, `job.sh` reading the saved env.
+- [x] `claudechat.env-redesign.md`: deleted (developer, 2026-12-29).
 
 ### Done when
-- [ ] A fresh clone set up by following only the README runs `test_grid.py`. [cluster]
-- [ ] No doc still describes the `hfmt` env as the default or the submodule.
+- [x] A fresh clone set up by following only the README runs `test_grid.py`. [cluster]
+- [x] No doc still describes the `hfmt` env as the default or the submodule.
+
+Fresh clone: a local clone of the branch with these docs applied, on a CPU node: the README's install line, then `test_grid.py`
+(43 passed) and `test_run_status.py` (26 passed).

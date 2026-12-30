@@ -504,3 +504,6 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
 - **COMET-QE and language identification run as servers of their own**, because COMET can't be installed with verl. They reuse the
   environments of `dataset_preprocessing/`. Translations that copy the source or are in another language get reward 0: on
   mmtc fr-en, COMET-QE gives an untranslated source 0.73 on average and a reference 0.80.
+- **Difficulty filter: two commands and shares.** `score` is a GPU job per checkpoint, `data filter=` takes seconds, so thresholds can be
+  tried freely. They are shares of the scored sources and so mean the same for every reward. A filter is applied only when it is
+  asked for, never because scores happen to exist.

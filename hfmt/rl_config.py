@@ -108,6 +108,26 @@ class RolloutConfig:
 
 
 @dataclass
+class ScoreConfig:
+    """Scoring the training sources (``launch.sh score``): translations are sampled as in training (``rollout``) and get
+    the experiment's reward."""
+
+    samples: int = MISSING  # translations per source
+    max_sources: Optional[int] = None  # a random subset of this size; null = all
+    seed: int = MISSING
+    name: Optional[str] = None  # of the scores file; null = run_name
+
+
+@dataclass
+class FilterConfig:
+    """Which scored sources to keep (``launch.sh data filter=<option>``, the ``filter`` group). All values are shares."""
+
+    keep_spread: float = MISSING  # of the scored sources: those whose samples' rewards differ most
+    drop_hardest: float = MISSING  # of these: those with the lowest mean reward
+    drop_easiest: float = MISSING  # of these: those with the highest mean reward
+
+
+@dataclass
 class RLConfig:
     """Top-level config. ``run_name`` names the run folder(s) and the W&B group."""
 
@@ -125,6 +145,9 @@ class RLConfig:
     train: RLTrainConfig = field(default_factory=RLTrainConfig)
     lora: Optional[RLLoraConfig] = None
     rollout: RolloutConfig = field(default_factory=RolloutConfig)
+    score: Optional[ScoreConfig] = None  # always set by rl_conf/config.yaml; missing in configs saved before group F
+    filter: Optional[FilterConfig] = None
+    filter_name: Optional[str] = None  # of the filtered file; null = the filter option's name
     wandb: WandbConfig = field(default_factory=WandbConfig)
     slurm: SlurmConfig = field(default_factory=SlurmConfig)
     verl: Dict[str, Any] = field(default_factory=dict)  # verl's own keys, nested as in its config
@@ -184,6 +207,23 @@ def _check_reward(cfg) -> None:
         raise ValueError("train.metric_for_best_model=comet_qe needs the term comet_qe in reward.terms (weight 0 is enough)")
 
 
+def _check_score_and_filter(cfg) -> None:
+    score, chosen = cfg.score, cfg.filter
+    if score is not None:
+        if score.samples < 2:
+            raise ValueError(f"score.samples={score.samples}: a spread needs at least 2")
+        if score.max_sources is not None and score.max_sources < 1:
+            raise ValueError(f"score.max_sources={score.max_sources}: must be at least 1, or null for all")
+    for key, name in (("score.name", score.name if score else None), ("filter_name", cfg.filter_name)):
+        if name is not None and not re.fullmatch(r"[\w-]+", name):
+            raise ValueError(f"{key}={name}: use letters, digits, _ and - only (it becomes part of a file name)")
+    if chosen is not None:
+        if not 0 < chosen.keep_spread <= 1:
+            raise ValueError(f"filter.keep_spread={chosen.keep_spread}: must be above 0 and at most 1")
+        if chosen.drop_hardest < 0 or chosen.drop_easiest < 0 or chosen.drop_hardest + chosen.drop_easiest >= 1:
+            raise ValueError("filter.drop_hardest and filter.drop_easiest are shares: 0 or more, and together below 1")
+
+
 def _check_slurm(cfg) -> None:
     parts = cfg.slurm.gres.split(":")
     if len(parts) != 3 or parts[0] != "gpu":
@@ -230,6 +270,7 @@ def check_config(cfg) -> None:
         raise ValueError("rollout.temperature must be above 0: greedy samples of one source are all the same")
     if not 0 < cfg.rollout.gpu_memory_utilization < 1:
         raise ValueError(f"rollout.gpu_memory_utilization={cfg.rollout.gpu_memory_utilization}: must be between 0 and 1")
+    _check_score_and_filter(cfg)
     _check_slurm(cfg)
     _check_verl_block(cfg)
 

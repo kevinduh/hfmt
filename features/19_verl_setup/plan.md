@@ -54,7 +54,7 @@ verl 0.10.0.dev, vLLM 0.29, flash attention.
 
 ```
 rl_egs/
-├── launch.sh                    # launch.sh <data|score|filter|train> <yaml> [overrides]
+├── launch.sh                    # launch.sh <data|score|train> <yaml> [overrides]
 ├── job.sh                       # one job: environment, MPS, Ray settings, COMET server, then Python
 └── mmtc/fr-en/
     ├── dataset.yaml             # raw text for RL: same format as egs/mmtc/fr-en/dataset.yaml
@@ -81,7 +81,7 @@ Existing files that change: `.gitignore` (its `egs/**` lines don't cover `rl_egs
 bash egs/launch.sh    merge  <SFT run>/run_config.yaml              # existing; LoRA/QLoRA SFT runs only
 bash rl_egs/launch.sh data   rl_egs/mmtc/fr-en/rl_grpo.yaml         # once per dataset: raw text -> parquet
 bash rl_egs/launch.sh score  rl_egs/mmtc/fr-en/rl_grpo.yaml         # optional, GPU: difficulty for its checkpoint
-bash rl_egs/launch.sh filter rl_egs/mmtc/fr-en/rl_grpo.yaml filter=<option>   # optional -> dataset.<option>.parquet
+bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/rl_grpo.yaml filter=<option>   # optional -> dataset.<option>.parquet
 bash rl_egs/launch.sh train  rl_egs/mmtc/fr-en/rl_grpo.yaml         # many: runs on those files
 bash egs/launch.sh    inf    <RL run>/decode.yaml                   # existing; decodes the RL model as SFT decodes
 ```
@@ -108,7 +108,7 @@ All are written next to the `dataset.yaml` they come from, and named after it:
 | `dataset.base.parquet` | `launch.sh data` | all training rows |
 | `dataset.dev.parquet` | `launch.sh data` | dev rows, never filtered, so dev scores stay comparable |
 | `dataset.scores.<name>.parquet` | `launch.sh score` | the sampled translations' rewards per source, for one checkpoint |
-| `dataset.<filter>.parquet` | `launch.sh filter` | the training rows that `rl_conf/filter/<filter>.yaml` keeps |
+| `dataset.<filter>.parquet` | `launch.sh data filter=<filter>` | the training rows that `rl_conf/filter/<filter>.yaml` keeps |
 
 Each has a small `.info.yaml` beside it (same name) that says how it was made: input files, row count, checksum and, for
 scores and filters, the checkpoint, instruction, reward and thresholds. `base`, `dev` and `scores` can't be used as filter names.
@@ -123,20 +123,7 @@ scores and filters, the checkpoint, instruction, reward and thresholds. `base`, 
   many rows have one. §4 says what the rewards do without it.
 - **A file is not overwritten** once written; delete it to make it again. Runs record its name and checksum.
 
-**Difficulty filter:**
-
-1. `launch.sh score <experiment yaml>` (GPU): with the experiment's checkpoint, instruction and reward, samples k translations
-   per source and scores each one. It writes `dataset.scores.<score_name>.parquet` and prints the distribution (numbers only).
-   `score_name` is the `run_name` unless set.
-2. `launch.sh filter <experiment yaml> filter=<option>` (no GPU, seconds): applies the option's thresholds to those scores and
-   writes `dataset.<option>.parquet`. Other thresholds need no new scoring.
-3. To train on it, set `train_parquet: dataset.<option>.parquet`. Any number of experiments can use the file.
-
-A filtered file depends on the checkpoint and instruction it was scored with. To filter the same way for a second checkpoint,
-set `filter_name=` so that the first file is kept.
-
-Filter on **spread first, then mean**: GRPO learns from differences between samples of the same source, so a source whose
-samples all score the same teaches nothing. Training warns when its checkpoint or instruction differs from the filtered file's.
+**Difficulty filter:** see "Group F in detail" at the end.
 
 ### 4. Algorithms, options and rewards
 
@@ -267,3 +254,38 @@ Steps, each checked before the next:
 | Processes under MPS aren't isolated: a GPU fault in one can end the others | Accepted; the run can be resumed |
 | 16-bit scores differ from 32-bit ones | Measure in step 2; 32-bit if it changes the order of the samples |
 | COMET cuts input beyond 512 tokens | Harmless at our lengths; the server counts such pairs and logs the number |
+
+## Group F in detail: difficulty filter (2026-12-30)
+
+Two commands, not three: filtering is part of `data` (decided with the developer).
+
+```bash
+bash rl_egs/launch.sh data  exp.yaml                 # dataset.base.parquet, dataset.dev.parquet (as now)
+bash rl_egs/launch.sh score exp.yaml                 # a GPU job -> dataset.scores.<score_name>.parquet; prints the distribution
+bash rl_egs/launch.sh data  exp.yaml filter=medium   # login node, seconds -> dataset.medium.parquet; then train_parquet: that file
+```
+
+**`score`** samples translations with the experiment's checkpoint, instruction, rollout settings and reward.
+- Keys `score.samples` (8), `score.max_sources` (50,000; null = all), `score.seed`, `score.name` (default: `run_name`). A random
+  subset is enough for large bitext: 200 steps of 64 sources use 12,800.
+- vLLM directly, without verl's trainer; prompts from `format_input_prompt`, rewards from `rl_rewards.combine` with its servers,
+  so both are the ones training uses. Prompts over `max_prompt_length` are left out and counted.
+- The file holds numbers only: `file` and `line` of the source, the reward and each term for every sample. So other weights need no
+  new scoring. No translations are kept.
+- Written in parts of 5,000 sources, so that a requeued or relaunched job continues.
+
+**`data filter=<option>`** (`rl_conf/filter/<option>.yaml`), all thresholds as shares:
+1. `keep_spread: 0.5`: of the scored sources, the half whose samples' rewards vary most (standard deviation).
+2. `drop_hardest: 0.1`, `drop_easiest: 0.1`: of those, without the 10 % with the lowest and the 10 % with the highest mean reward.
+- So 0.4 of the scored sources remain, whatever the reward. It prints the count, and the reward values the shares correspond to.
+- Rows with and without a reference are ranked separately: their rewards have different terms and so different spreads.
+- Unscored sources are left out. Missing scores: it stops and names the `score` command. `base`, `dev`, `scores` are refused as names;
+  `filter_name=` gives the file another name, for a second checkpoint. Existing files are never overwritten.
+- `.info.yaml` records the scores' checkpoint, instruction, reward and seed; `train` warns if its own differ.
+
+| Risk | What we do |
+|---|---|
+| With 8 samples a spread is a noisy estimate, so part of the selection is luck | Score the kept sources again with another seed: their mean spread must still be clearly above that of all sources |
+| A large spread can come from bad data: misaligned pairs, wrong references | `drop_hardest` removes the worst; for raw bitext, run `dataset_preprocessing/` first |
+| The filter fits the starting checkpoint; difficulty changes while the model learns | Accepted; score again from the new `model/` for a second round |
+| It may not help training | Compare with a run on as many random sources |

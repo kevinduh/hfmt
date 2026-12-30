@@ -59,3 +59,16 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
   COMET-QE), at most 70.8 GB of GPU memory, of which vLLM's 40 % are 56 GB.
 - **Spread among the 8 samples of a source** (320 sources, merged Qwen3.5-2B): sentence BLEU 0.120, COMET-QE 0.064, correlation 0.32.
   So 0.35 / 0.65 gives both the same influence. Of 2,560 samples, 1 was a copy and 26 were in another language.
+
+## Group F: difficulty filter on an H200 (2026-12-30)
+
+`check_filter.sh`, mmtc fr-en train (2,485 sources), merged Qwen3.5-2B, reward `bleu_cometqe`, 8 samples per source:
+
+- Prompts equal verl's token by token (1,000 of 1,000).
+- Scoring: 44 s for 2,485 sources (56 per second), 2 to 3 minutes with start-up; at most 90 GB of GPU memory (vLLM's share is 60 %).
+- Scored twice with two seeds: a source's mean reward is reliable (correlation 0.92), its spread isn't (0.38).
+- `filter=medium` keeps 995. Their mean spread is 0.103 in the scores they were picked from, 0.084 with the other seed, against
+  0.075 for all sources (largest of 2,000 random picks: 0.079). So the filter works, but by 13 %, not the 38 % it seems to.
+- 5 training steps on the filtered file finish.
+- The same seed again: 2,132 of 2,485 sources get exactly the same rewards, and the mean reward is the same (0.6603). Suspected cause of
+  the rest: rounding on the GPU, which depends on how vLLM batches the requests.

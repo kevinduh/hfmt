@@ -366,7 +366,7 @@ def test_git_ignores_data_files():
     assert result.stdout.split() == paths, result
 
 
-def fake_root(mps_works=True, exit_code=0):
+def fake_root(mps_works=True, exit_code=0, kind="train"):
     """A root folder with the real job.sh and stand-ins that write what they are asked to do into calls.log."""
     root = tempfile.mkdtemp()
     log = os.path.join(root, "calls.log")
@@ -379,6 +379,7 @@ def fake_root(mps_works=True, exit_code=0):
         "nvidia-cuda-mps-control": f'if [ "$1" = -d ]; then echo "mps start" >> {log}; else echo "mps $(cat)" >> {log}; fi',
         "python": f'''case "$*" in
             *hfmt.rl_translation*) echo "train $* rocr=${{ROCR_VISIBLE_DEVICES-unset}} cuda=$CUDA_VISIBLE_DEVICES ray=$RAY_ADDRESS" >> {log}; exit {exit_code} ;;
+            *hfmt.rl_data*) echo "score $*" >> {log} ;;
             *subprocess*) echo "two processes" >> {log}; exit {0 if mps_works else 1} ;;
             *) echo "gpu check" >> {log} ;;
         esac''',
@@ -395,7 +396,7 @@ def fake_root(mps_works=True, exit_code=0):
             f.write(f"run_name: x\nenv: env-{i}\n")
     env = {**os.environ, "HFMT_ROOT": root, "SLURM_JOB_ID": "1", "SLURM_ARRAY_TASK_ID": "1", "TMPDIR": tempfile.mkdtemp(),
            "ROCR_VISIBLE_DEVICES": "3", "CUDA_VISIBLE_DEVICES": "3"}
-    result = subprocess.run(["bash", os.path.join(ROOT, "rl_egs/job.sh"), "train", *folders], env=env, capture_output=True, text=True)
+    result = subprocess.run(["bash", os.path.join(ROOT, "rl_egs/job.sh"), kind, *folders], env=env, capture_output=True, text=True)
     return result, open(log).read().splitlines(), folders
 
 
@@ -406,6 +407,8 @@ def test_job_sh_prepares_the_gpu_and_cleans_up():
     assert result.returncode == 0
     result, calls, _ = fake_root(exit_code=3)                            # a failed run fails the job, and MPS still stops
     assert result.returncode == 3 and calls[-1] == "mps quit"
+    result, calls, folders = fake_root(kind="score")
+    assert calls[-2:] == [f"score -m hfmt.rl_data score {folders[1]}", "mps quit"] and result.returncode == 0
     result, calls, _ = fake_root(mps_works=False)
     assert result.returncode == 1 and "can't share the GPU" in result.stderr
     assert calls[-1] == "mps quit" and not any(c.startswith("train") for c in calls)

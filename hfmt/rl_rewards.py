@@ -96,16 +96,30 @@ def load_term(name):
     return function, getattr(function, "needs_reference", True), function_name
 
 
+def weigh(terms, values, failed=False):
+    """The reward from the ``values`` (label -> value) of the terms a row could use: their weighted sum, scaled up for the
+    weight of the terms it couldn't. ``failed``: a check failed, so the reward is at most 0. None if no term with a
+    weight has a value."""
+    used = score = 0.0
+    for name, weight in terms.items():
+        label = name.rpartition(":")[2]
+        if label in values:
+            used += weight
+            score += weight * values[label]
+    if not used:
+        return None
+    score = score * sum(terms.values()) / used
+    return min(score, 0.0) if failed else score
+
+
 def combine(terms, source, hypothesis, reference, target_language=None, max_source_copy=None):
     """``{"score": the reward, <label>: value of each term used}`` for one translation, and 1 or 0 for each check that is
     on (1: failed). ``terms``: name -> weight."""
     source, hypothesis = source.strip(), hypothesis.strip()
     has_reference = reference is not None and bool(reference.strip())
-    values, total, used = {}, 0.0, 0.0
-    score = 0.0
-    for name, weight in terms.items():
+    values = {}
+    for name in terms:
         function, needs_reference, label = load_term(name)
-        total += weight
         if needs_reference and not has_reference:
             continue
         value = function(source, hypothesis, reference.strip() if has_reference else None)
@@ -113,12 +127,9 @@ def combine(terms, source, hypothesis, reference, target_language=None, max_sour
             # The value itself isn't shown: it could be text.
             raise ValueError(f"reward term {label} returned a {type(value).__name__} that is not a finite number")
         values[label] = float(value)
-        used += weight
-        score += weight * float(value)
-    if not used:
+    if weigh(terms, values) is None:
         raise ValueError("a row without a reference, and no reward term that works without one "
                          "(set require_reference: true)")
-    score = score * total / used
     reference = reference.strip() if has_reference else None
     checks = {}
     if max_source_copy is not None:
@@ -126,9 +137,7 @@ def combine(terms, source, hypothesis, reference, target_language=None, max_sour
     if target_language is not None:
         checks["wrong_language"] = is_wrong_language(hypothesis, target_language)
     assert set(checks) <= set(CHECKS)
-    if any(checks.values()):
-        score = min(score, 0.0)
-    return {"score": score, **values, **{name: float(failed) for name, failed in checks.items()}}
+    return {"score": weigh(terms, values, any(checks.values())), **values, **{name: float(failed) for name, failed in checks.items()}}
 
 
 def compute_score(data_source, solution_str, ground_truth, extra_info=None, terms=None, target_language=None,

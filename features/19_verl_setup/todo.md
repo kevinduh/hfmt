@@ -123,17 +123,28 @@ Not product code: scripts stay in this folder.
 - [ ] [cluster] No server process is left after the job, also after `scancel`.
 - Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. Open: the same on an A100, and `scancel`.
 
-## F. Difficulty scoring and filter (plan §3)
+## F. Difficulty scoring and filter (plan "Group F in detail")
 
-- [ ] `launch.sh score`: k samples per source with vLLM, the experiment's reward, `dataset.scores.<score_name>.parquet`; prints
-      quantiles of mean and spread, per term.
-- [ ] `launch.sh filter`: `rl_conf/filter/` options (spread, then mean); `filter_name`; reserved names refused.
-- [ ] Training warns when the filtered file's checkpoint or instruction differs.
+- [x] Schema and yaml: `score.{samples,max_sources,seed,name}`; `rl_conf/filter/medium.yaml` with `keep_spread`, `drop_hardest`,
+      `drop_easiest`.
+- [x] `launch.sh score` in `hfmt/rl_data.py`: random subset, vLLM sampling, rewards with the scoring servers, parts of 5,000 sources, resume;
+      numbers only in the file.
+- [x] `launch.sh score` through `rl_grid.py` and `job.sh score`; prints the distribution of mean and spread, per term.
+- [x] `launch.sh data filter=<option>` in `rl_data.py`; `filter_name`; reserved names refused.
+- [x] Training warns when its checkpoint, instruction or reward differs from the filtered file's; a missing filtered file
+      names the command that makes it.
+- [x] Docs: README, `CLAUDE.md`.
 
 **Done when**
-- [ ] `test_rl_data.py`: made-up scores give exactly the rows picked by hand; new thresholds need no new scoring.
-- [ ] [cluster] Scoring twice with the same seed gives the same file; a filtered file trains for a few steps.
-- [ ] [cluster] The filtered file's sources, scored again with another seed, have a larger mean spread than all sources.
+- [x] `test_rl_filter.py`: made-up scores give exactly the rows picked by hand, also with and without references mixed; the counts
+      equal the shares; other thresholds and other term weights need no new scoring.
+- [x] `test_rl_filter.py` with a stand-in for vLLM: every sample's score belongs to its source; the same seed gives the same subset;
+      a job cut off after one part continues and gives the same file.
+- [x] [cluster] Prompts sent to vLLM equal training's token by token; the mean reward on mmtc is close to training's step 1.
+- [x] [cluster] The kept sources, scored again with another seed, have a larger mean spread than all sources.
+- [x] [cluster] A filtered file trains for a few steps. Sources per second measured.
+- Open: more samples per source (the spread of 8 is noisy, data.md), and whether a filtered file trains better than as many random
+  sources.
 
 ## G. Dr. GRPO and DAPO (plan §4)
 

@@ -6,6 +6,8 @@ The RL counterpart of grid.py, with the same grid rules, output and folder names
       Expands the grid, checks every job, writes <output_root>/<run_name>[-<idx>]/rl_run_config.yaml (+ git_rev).
   launch.sh train <run folder>/rl_run_config.yaml [slurm.* overrides]   ->  main_resume
       Continue a run that stopped, from its last checkpoint. Writes nothing.
+  launch.sh score <experiment.yaml> [overrides]                 ->  main_score
+      One job that scores the training sources: <output_root>/scores/<score name>/rl_run_config.yaml.
 
 A run folder keeps verl's checkpoints in checkpoints/. verl continues from what it finds there, so an experiment yaml
 is refused when its folder has some: that would silently mix two runs.
@@ -23,7 +25,7 @@ from omegaconf import OmegaConf
 
 from hfmt import grid
 from hfmt.rl_config import check_config, register_configs
-from hfmt.rl_data import count_references
+from hfmt.rl_data import count_references, info_path, sibling
 from hfmt.rl_rewards import load_term
 from hfmt.rl_score_server import GLOTLID, needed_servers, python_of
 
@@ -49,7 +51,9 @@ def _resolve_parquet(cfg, exp_dir):
     for key in ("train_parquet", "dev_parquet"):
         cfg[key] = os.path.normpath(os.path.join(exp_dir, cfg[key]))
         if not os.path.isfile(cfg[key]):
-            sys.exit(f"rl_grid: {key} {cfg[key]} doesn't exist; make it with: bash rl_egs/launch.sh data <this yaml>")
+            name = os.path.basename(cfg[key]).split(".")
+            how = f" filter={name[1]}" if len(name) == 3 and name[1] not in ("base", "dev", "scores") else ""
+            sys.exit(f"rl_grid: {key} {cfg[key]} doesn't exist; make it with: bash rl_egs/launch.sh data <this yaml>{how}")
 
 
 def _check_references(cfg):
@@ -111,9 +115,19 @@ def _check_checkpoint(cfg):
             grid._log(f"WARNING: instruction {cfg.instruction!r} differs from the checkpoint's {trained_with!r}")
 
 
-def _compose_checked(exp_dir, exp_name, job):
-    """Compose one job, resolve it and run every check that needs no GPU. Exits with a message on any problem. Returns
-    the config and a description of its data files."""
+def _check_filtered_file(cfg):
+    """Warn if the training file was filtered for another checkpoint, instruction or reward."""
+    info = info_path(cfg.train_parquet)
+    made_for = OmegaConf.load(info).get("scored_with") if os.path.isfile(info) else None
+    if made_for is None:
+        return
+    for key, value in (("checkpoint", cfg.checkpoint), ("instruction", cfg.instruction), ("reward", dict(cfg.reward.terms))):
+        if made_for[key] != value:
+            grid._log(f"WARNING: {cfg.train_parquet} was filtered with {key} {made_for[key]}, and this run has {value}")
+
+
+def compose_experiment(exp_dir, exp_name, job):
+    """Compose one job, resolve it and check its values. Exits with a message on any problem."""
     cfg = _compose(exp_dir, exp_name, job)
     try:
         OmegaConf.resolve(cfg)
@@ -125,7 +139,18 @@ def _compose_checked(exp_dir, exp_name, job):
         hint = (f"\nCreate {exp_dir}/local_setting.sh (see local_setting.sh.example)"
                 if "HFMT_DATA_ROOT" in str(e) else "")
         sys.exit(f"rl_grid: {' '.join(job)}\n{e}{hint}")
+    return cfg
+
+
+def _compose_checked(exp_dir, exp_name, job, train_parquet=None):
+    """``compose_experiment`` and every other check that needs no GPU. Returns the config and a description of its data
+    files. ``train_parquet`` replaces the experiment's."""
+    cfg = compose_experiment(exp_dir, exp_name, job)
+    if cfg.filter is not None:
+        sys.exit("rl_grid: filter is only for launch.sh data; to train on a filtered file, set train_parquet to it")
+    cfg.train_parquet = train_parquet or cfg.train_parquet
     _resolve_parquet(cfg, exp_dir)
+    _check_filtered_file(cfg)
     data_files = _check_references(cfg)
     _check_checkpoint(cfg)
     _check_servers(cfg)
@@ -219,7 +244,38 @@ def main_resume(run_dir, args, parsed):
     grid._print_jobs([run_dir], cfg.slurm, os.path.basename(run_dir), os.path.join(run_dir, "slurm-%A.out"))
 
 
-def main(argv):
+# What decides the scores. A job folder that has other values for these holds another job's scores.
+SCORING_KEYS = ("checkpoint", "instruction", "train_parquet", "require_reference", "reward", "rollout", "score")
+
+
+def main_score(exp_dir, exp_name, args, parsed, parser):
+    """Check the experiment and write the folder of its scoring job. The same launch again continues a job that stopped."""
+    if len(_expand(exp_dir, exp_name, args, parsed, parser)[0]) > 1:
+        sys.exit("rl_grid: score takes one experiment at a time, not a grid")
+    cfg, data_files = _compose_checked(exp_dir, exp_name, args, train_parquet=sibling(f"{exp_dir}/{exp_name}.yaml", "base"))
+    cfg.score.name = cfg.score.name or cfg.run_name
+    if "." in cfg.score.name or os.sep in cfg.score.name:
+        sys.exit(f"rl_grid: run_name={cfg.run_name} can't name a scores file; set score.name")
+    result = sibling(f"{exp_dir}/{exp_name}.yaml", f"scores.{cfg.score.name}")
+    if os.path.exists(result):
+        sys.exit(f"rl_grid: {result} exists already. Filter with it, set another score.name, or delete it first")
+    cfg.output_root = os.path.abspath(cfg.output_root or os.path.join(exp_dir, "outputs"))
+    job_dir = os.path.join(cfg.output_root, "scores", cfg.score.name)
+    saved = os.path.join(job_dir, f"{SAVED}.yaml")
+    if os.path.isfile(saved):
+        before = OmegaConf.load(saved)
+        changed = [key for key in SCORING_KEYS if before.get(key) != cfg[key]]
+        if changed:
+            sys.exit(f"rl_grid: {job_dir} holds scores made with another {', '.join(changed)}. Set another score.name, or "
+                     "delete the folder first")
+        grid._log(f"continuing the scoring in {job_dir}")
+    grid._log(data_files[0])
+    _save(job_dir, cfg, grid._git_rev())
+    grid._log(f"scores: {result}")
+    grid._print_jobs([job_dir], cfg.slurm, f"score_{cfg.score.name}", os.path.join(job_dir, "slurm-%A.out"))
+
+
+def main(argv, kind="train"):
     """``<yaml> [overrides...]``"""
     exp_path, args = os.path.abspath(argv[0]), argv[1:]
     exp_dir, exp_name = os.path.dirname(exp_path), os.path.basename(exp_path).removesuffix(".yaml")
@@ -232,10 +288,14 @@ def main(argv):
     register_configs()
     parser = OverridesParser.create()
     parsed = parser.parse_overrides(args)
+    if kind == "score":
+        if exp_name == SAVED:
+            sys.exit("rl_grid: score takes an experiment yaml; the same launch again continues a job that stopped")
+        return main_score(exp_dir, exp_name, args, parsed, parser)
     if exp_name == SAVED:
         return main_resume(exp_dir, args, parsed)
     return main_train(exp_dir, exp_name, args, parsed, parser)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main(sys.argv[2:], kind=sys.argv[1])

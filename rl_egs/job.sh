@@ -1,12 +1,16 @@
 #!/bin/bash
-# One RL job (feature 19_verl_setup):  bash rl_egs/job.sh train <run folder>...
+# One RL job (feature 19_verl_setup):  bash rl_egs/job.sh <train|score> <run folder>...
 # Started by rl_egs/launch.sh, as an sbatch array or with LOCAL=1; array task i works on folder number i.
-# It activates the environment of the saved config, prepares the GPU for verl, and runs hfmt.rl_translation. A job that
-# Slurm started again continues by itself: verl picks up the last complete checkpoint in the run folder.
+# It activates the environment of the saved config, prepares the GPU for verl, and runs hfmt.rl_translation or
+# hfmt.rl_data score. A job that Slurm started again continues by itself, from what the run folder holds.
 cd "${HFMT_ROOT}" || exit 1
 kind=$1
 shift
-if [ "$kind" != train ]; then echo "usage: bash rl_egs/job.sh train <run folder>..." >&2; exit 1; fi
+case "$kind" in
+    train) command=(hfmt.rl_translation) ;;
+    score) command=(hfmt.rl_data score) ;;
+    *) echo "usage: bash rl_egs/job.sh <train|score> <run folder>..." >&2; exit 1 ;;
+esac
 shift "${SLURM_ARRAY_TASK_ID:-0}"
 run_dir=$1
 
@@ -59,4 +63,4 @@ export RAY_ADDRESS=local RAY_TMPDIR=$TMPDIR
 
 export PYTHONUNBUFFERED=1      # what Ray's processes print reaches the log at once
 # Not exec: the EXIT trap has to stop MPS afterwards.
-python -m hfmt.rl_translation "$run_dir"
+python -m "${command[@]}" "$run_dir"

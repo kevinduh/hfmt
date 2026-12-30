@@ -71,6 +71,8 @@ def test_pick_by_hand():
     assert rl_data.pick(varied, everything)[0] == [0, 1, 2, 3, 4]
     medium = OmegaConf.load(f"{ROOT}/rl_conf/filter/medium.yaml")
     assert len(rl_data.pick([[i / 7 % 1, i / 3 % 1] for i in range(1000)], medium)[0]) == 400
+    strict = OmegaConf.load(f"{ROOT}/rl_conf/filter/strict.yaml")
+    assert len(rl_data.pick([[i / 7 % 1, i / 3 % 1] for i in range(1000)], strict)[0]) == 160
 
 
 def test_rewards_with_other_weights():
@@ -243,7 +245,7 @@ def test_score_launch():
     job = f"{root}/scores/exp"
     saved = OmegaConf.load(f"{job}/rl_run_config.yaml")
     assert f"JOBS=({job})" in out and saved.train_parquet == f"{folder}/dataset.base.parquet"
-    assert (saved.score.name, saved.score.samples, saved.score.max_sources) == ("exp", 8, 50000) and "dataset.scores.exp.parquet" in err
+    assert (saved.score.name, saved.score.samples, saved.score.max_sources) == ("exp", 8, 100000) and "dataset.scores.exp.parquet" in err
     assert "continuing" in launch("slurm.time=1:00:00")[1]
     refused("made with another score", launch, "score.seed=1")
     refused("made with another reward", launch, "reward=chrf")

@@ -266,7 +266,7 @@ bash rl_egs/launch.sh data  exp.yaml filter=medium   # login node, seconds -> da
 ```
 
 **`score`** samples translations with the experiment's checkpoint, instruction, rollout settings and reward.
-- Keys `score.samples` (8), `score.max_sources` (50,000; null = all), `score.seed`, `score.name` (default: `run_name`). A random
+- Keys `score.samples` (8), `score.max_sources` (100,000; null = all), `score.seed`, `score.name` (default: `run_name`). A random
   subset is enough for large bitext: 200 steps of 64 sources use 12,800.
 - vLLM directly, without verl's trainer; prompts from `format_input_prompt`, rewards from `rl_rewards.combine` with its servers,
   so both are the ones training uses. Prompts over `max_prompt_length` are left out and counted.
@@ -277,7 +277,7 @@ bash rl_egs/launch.sh data  exp.yaml filter=medium   # login node, seconds -> da
 **`data filter=<option>`** (`rl_conf/filter/<option>.yaml`), all thresholds as shares:
 1. `keep_spread: 0.5`: of the scored sources, the half whose samples' rewards vary most (standard deviation).
 2. `drop_hardest: 0.1`, `drop_easiest: 0.1`: of those, without the 10 % with the lowest and the 10 % with the highest mean reward.
-- So 0.4 of the scored sources remain, whatever the reward. It prints the count, and the reward values the shares correspond to.
+- So 0.4 of the scored sources remain, whatever the reward. `strict` has `keep_spread: 0.2`, which leaves 0.16: for large bitext. It prints the count, and the reward values the shares correspond to.
 - Rows with and without a reference are ranked separately: their rewards have different terms and so different spreads.
 - Unscored sources are left out. Missing scores: it stops and names the `score` command. `base`, `dev`, `scores` are refused as names;
   `filter_name=` gives the file another name, for a second checkpoint. Existing files are never overwritten.

@@ -27,7 +27,7 @@ rollout:
 # Scoring the training sources (launch.sh score), for the difficulty filter.
 score:
   samples: 8               # translations per source
-  max_sources: 50000       # score a random subset of this size; null = all
+  max_sources: 100000      # score a random subset of this size; null = all
   seed: 42
   name: null               # names the scores file; null = run_name
 

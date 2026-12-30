@@ -405,9 +405,11 @@ bash rl_egs/launch.sh score <experiment yaml>                  # GPU job -> data
 bash rl_egs/launch.sh data  <experiment yaml> filter=medium    # seconds -> dataset.medium.parquet
 ```
 
-then set `train_parquet: dataset.medium.parquet`. `score` samples `score.samples` (8) translations of `score.max_sources` (50,000)
+then set `train_parquet: dataset.medium.parquet`. `score` samples `score.samples` (8) translations of `score.max_sources` (100,000)
 random sources with the experiment's checkpoint and reward; `null` scores all. Launching it again continues a job that stopped.
 `filter=medium` keeps the half with the largest spread, without its hardest and easiest 10 %: 40 % of the scored sources.
+`filter=strict` starts from the top 20 % and keeps 16 %: better if you have enough sources (100,000 scored give 16,000; a run of 200
+steps uses 12,800).
 Other shares: `filter.keep_spread=0.3 filter_name=narrow`, or a new file in `rl_conf/filter/`. They need no new scoring, nor do
 other reward weights. The scores belong to one checkpoint and instruction (`score.name` tells several apart); training warns if
 its own differ from the filtered file's. Clean raw bitext first (`dataset_preprocessing/`): misaligned pairs can have a large

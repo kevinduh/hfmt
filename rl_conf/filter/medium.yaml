@@ -1,4 +1,4 @@
-# Keep sources whose translations differ in quality, without the hardest and easiest: 40 % of the scored sources.
+# For small datasets: keep sources whose translations differ in quality, without the hardest and easiest: 40 % of the scored sources.
 keep_spread: 0.5
 drop_hardest: 0.1
 drop_easiest: 0.1

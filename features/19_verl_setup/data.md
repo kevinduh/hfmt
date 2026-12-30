@@ -72,3 +72,6 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
 - 5 training steps on the filtered file finish.
 - The same seed again: 2,132 of 2,485 sources get exactly the same rewards, and the mean reward is the same (0.6603). Suspected cause of
   the rest: rounding on the GPU, which depends on how vLLM batches the requests.
+- **Stricter beats more samples** (gain in mean spread over all sources, measured with the other seed): keeping the top 50 % 13 %, 30 % 22 %,
+  20 % 29 %, 10 % 37 %. Predicted from the correlation of 0.38: 32 samples would raise the 13 % to about 17 %, unlimited samples to about
+  20 %. So scoring stays at 8 samples, and `filter=strict` keeps the top 20 % of more sources.

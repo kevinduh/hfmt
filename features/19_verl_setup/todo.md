@@ -143,7 +143,7 @@ Not product code: scripts stay in this folder.
 - [x] [cluster] Prompts sent to vLLM equal training's token by token; the mean reward on mmtc is close to training's step 1.
 - [x] [cluster] The kept sources, scored again with another seed, have a larger mean spread than all sources.
 - [x] [cluster] A filtered file trains for a few steps. Sources per second measured.
-- Open: more samples per source (the spread of 8 is noisy, data.md), and whether a filtered file trains better than as many random
+- 8 samples per source stay: a stricter filter gains more than more samples (data.md). Open: whether a filtered file trains better than as many random
   sources.
 
 ## G. Dr. GRPO and DAPO (plan §4)

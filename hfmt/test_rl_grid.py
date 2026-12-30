@@ -35,10 +35,10 @@ grid.ENVS_DIR = tempfile.mkdtemp()
 touch(grid.ENVS_DIR, OmegaConf.load(os.path.join(ROOT, "rl_conf/config.yaml")).env, ".complete")
 
 
-def parquet(folder, name, references=("a", "b")):
-    """A made-up parquet file with one row per reference."""
+def parquet(folder, name, references=("a", "b"), copies=50):
+    """A made-up parquet file with ``copies`` rows per reference."""
     path = os.path.join(folder, name)
-    write_parquet([{"source": "x", "reference": r, "file": 0, "line": i} for i, r in enumerate(references, 1)], path, {})
+    write_parquet([{"source": "x", "reference": r, "file": 0, "line": i} for i, r in enumerate(references * copies, 1)], path, {})
     return path
 
 
@@ -114,7 +114,7 @@ def test_parquet_names_are_relative_to_the_experiment():
     folder = os.path.dirname(exp)
     assert (saved(out).train_parquet, saved(out).dev_parquet) == \
         (f"{folder}/dataset.base.parquet", f"{folder}/dataset.dev.parquet")
-    assert f"dev_parquet: {folder}/dataset.dev.parquet (2 rows, 2 with a reference)" in printed
+    assert f"dev_parquet: {folder}/dataset.dev.parquet (100 rows, 100 with a reference)" in printed
     with open(exp) as f:
         text = f.read()
     with open(exp, "w") as f:                                             # dev is never guessed
@@ -159,6 +159,8 @@ def test_config_refusals():
         ("needs at least 2", "train.samples_per_source=1"),
         ("sources_per_update=10", "train.sources_per_update=10"),
         ("train.save_steps=15", "train.save_steps=15"),
+        ("one sequence can have 1280 tokens", "train.max_tokens_per_pass=1000"),
+        ("has only 100 usable rows", "train.sources_per_step=128"),
         ("must be above 0: greedy", "rollout.temperature=0"),
         ("must be between 0 and 1", "rollout.gpu_memory_utilization=1.5"),
         ("weight must be above 0", "reward.terms.sentence_bleu=0"),
@@ -206,8 +208,8 @@ def test_rows_without_a_reference():
         return parquet(folder, "d.base.parquet", train)
 
     some, none, full = ("a", None, "b", None, None), (None, None), ("a", "b")
-    refused("3 of 5 rows", train=files(some, full))                       # BLEU only: 3 rows have no usable term
-    refused("2 of 2 rows", train=files(full, none))
+    refused("150 of 250 rows", train=files(some, full))                       # BLEU only: 3 rows have no usable term
+    refused("100 of 100 rows", train=files(full, none))
     run("require_reference=true", train=files(some, full))
     refused("no row of", "require_reference=true", train=files(none, full))
     # With a term that needs no reference, all rows can be used.
@@ -362,8 +364,7 @@ def fake_root(mps_works=True, exit_code=0):
 
 def test_job_sh_prepares_the_gpu_and_cleans_up():
     result, calls, folders = fake_root()
-    train = (f"train -m hfmt.rl_translation --config-dir {folders[1]} --config-name rl_run_config hydra.run.dir={folders[1]} "
-             "rocr=unset cuda=0 ray=local")
+    train = f"train -m hfmt.rl_translation {folders[1]} rocr=unset cuda=0 ray=local"
     assert calls == ["env env-1", "gpu check", "mps start", "two processes", train, "mps quit"], (calls, result.stderr)
     assert result.returncode == 0
     result, calls, _ = fake_root(exit_code=3)                            # a failed run fails the job, and MPS still stops

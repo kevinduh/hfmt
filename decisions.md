@@ -486,3 +486,17 @@ config key `env`. Design: `features/18_multi_env/plan.md`; measurements: `data.m
   compiled (flash-attn, NVIDIA's apex, transformer-engine) and Megatron, so a build problem can't block the first. The
   verl project's prebuilt wheels weren't used: its transformer-engine needs a newer glibc than the cluster has, and the
   others come without published hashes. deep-ep is left out (mixture-of-experts models only).
+
+## 2026-12-30: RL with verl as a separate add-on (19_verl_setup)
+
+**Decision:** RL has its own launcher (`rl_egs/`), config (`rl_conf/`) and code (`hfmt/rl_*.py`), runs in its own conda env, and
+returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measurements: `data.md` there.
+
+- **Separate, not another kind of `egs/launch.sh`.** verl needs other versions, other GPU preparation (MPS) and other settings.
+  This way it can change or be removed without touching SFT, CPT or inference.
+- **Our config, translated in one function.** verl's config has hundreds of keys and changes between versions. A key it
+  doesn't know stops the run, so an upgrade can't silently drop a setting. A free `verl:` block covers the rest.
+- **A subclass of verl's trainer, not its checkpoint callback.** The best step is chosen by corpus BLEU, which verl doesn't
+  compute, and the callback runs before the step it saves is evaluated. The subclass wraps three methods and changes no training.
+- **We open the W&B run, verl doesn't.** Its logger also uploads the run metadata and can upload prompts and translations.
+- **The result is full weights plus `decode.yaml`.** Test scores come from the same decoding code as for SFT, so they compare.

@@ -58,4 +58,4 @@ fi
 export RAY_ADDRESS=local RAY_TMPDIR=$TMPDIR
 
 # Not exec: the EXIT trap has to stop MPS afterwards.
-python -m hfmt.rl_translation --config-dir "$run_dir" --config-name rl_run_config hydra.run.dir="$run_dir"
+python -m hfmt.rl_translation "$run_dir"

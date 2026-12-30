@@ -84,6 +84,7 @@ class RLTrainConfig:
     sources_per_step: int = MISSING
     samples_per_source: int = MISSING
     sources_per_update: int = MISSING
+    max_tokens_per_pass: int = MISSING  # tokens in one forward/backward pass: memory and speed, not the result
     eval_steps: int = MISSING
     save_steps: int = MISSING
     metric_for_best_model: str = MISSING  # one of DEV_METRICS, on the dev set; higher is better
@@ -202,6 +203,10 @@ def check_config(cfg) -> None:
     if train.eval_steps % train.save_steps:
         raise ValueError(f"train.eval_steps={train.eval_steps} must be a multiple of train.save_steps={train.save_steps}: "
                          "the best step is chosen among evaluated steps, so each needs a checkpoint")
+    longest = cfg.rollout.max_prompt_length + cfg.rollout.max_new_tokens
+    if train.max_tokens_per_pass < longest:
+        raise ValueError(f"train.max_tokens_per_pass={train.max_tokens_per_pass}: one sequence can have {longest} tokens "
+                         "(rollout.max_prompt_length + rollout.max_new_tokens), and it must fit")
     if cfg.rollout.temperature <= 0:
         raise ValueError("rollout.temperature must be above 0: greedy samples of one source are all the same")
     if not 0 < cfg.rollout.gpu_memory_utilization < 1:

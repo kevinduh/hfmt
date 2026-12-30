@@ -28,8 +28,9 @@ hypotheses/translations — anything derived from the data.
   example text. Any new W&B entry point must turn it off too.
 - **verl logs to W&B by default** (`trainer.logger=["console","wandb"]`). Set `trainer.logger` explicitly in every verl run,
   `["console"]` for tests, and keep `trainer.log_val_generations=0`: above 0 it uploads validation prompts and outputs.
-  verl doesn't turn console capture off; the verl envs' `modules.sh` does (`WANDB_CONSOLE=off`). Before the first real run,
-  check with made-up text and `WANDB_MODE=offline` that this reaches verl's Ray processes.
+  verl doesn't turn console capture off; the verl envs' `modules.sh` does (`WANDB_CONSOLE=off`), and it reaches verl's Ray
+  processes (checked with made-up text, job 1501830). `hfmt/rl_translation.py` never names `wandb` in `trainer.logger`: it opens
+  the run itself, with our privacy settings.
 - When adding or changing code, check every W&B call against this rule before running it,
   and make sure nothing data-bearing is routed to W&B (directly or via `report_to`).
 
@@ -62,6 +63,7 @@ hfmt/
 │   │                        #   outputs/<run_name>[-<idx>]/ (gitignored)
 │   ├── synlrl/<src>-eng/    # SFT + CPT examples (Tiny Aya, tuk/shn/ewe-eng) sharing synlrl/dataset.yaml (- ../dataset)
 │   ├── translation/  summarization/   # shell recipes for the two command-line entry points
+├── rl_conf/  rl_egs/        # RL with verl (hfmt/rl_*.py): own config, launch.sh/job.sh and env, see "RL with verl" below
 ├── tools/                   # gpu_free.sh, run_on_free_gpu.sh (pick the freest GPU type),
 │                            #   inspect_model.py <checkpoint> (module names, LoRA candidates, memory estimate, prompt overhead),
 │                            #   run_status.py <outputs dir> (training + inference states and scores, fix commands,
@@ -141,6 +143,14 @@ hfmt/
   `<run folder>/model_merged/` for lora/qlora runs (qlora: onto the dequantized 4-bit base), usable as
   another experiment's `checkpoint`. A full fine-tune's `model/` is a checkpoint already. README
   "Merging and a second round of SFT".
+- **RL with verl (feature 19_verl_setup)** — `bash rl_egs/launch.sh <data|train> <yaml>`, separate from `egs/` and `conf/`; core
+  code must not import `hfmt/rl_*.py`. `rl_config.py` (schema) and `rl_grid.py` (login-node checks, `rl_run_config.yaml`) are the
+  counterparts of `hydra_config.py` and `grid.py`. `rl_translation.verl_settings` is the only place that knows verl's key names; a
+  key verl doesn't have is an error. `rl_trainer.py` subclasses verl's trainer for dev scores, W&B and checkpoint choice. verl's own
+  W&B logger is never named in its config: the run is opened by `train_common.init_wandb`, with our privacy settings. Data goes
+  through parquet files (`launch.sh data`), references may be missing. The result is `model/` (full weights) + `decode.yaml` for
+  `egs/launch.sh inf`. Tests: `test_rl_{grid,data,rewards,translation}.py` in the core env, `test_rl_{dataset,trainer}.py` in the
+  verl env. README "Reinforcement learning (RL) with verl".
 - **Dev decoding and model saving** — the MT callback decodes dev + BLEU every
   `train.inference_callback_interval` evaluations (0 = never) and adds the scores to `log_history`;
   early stopping runs at every evaluation. At the end training saves `<run folder>/trainer_state.json`

@@ -35,10 +35,6 @@ else
     exit 1
 fi
 shift
-if [ "$kind" = train ] && [ -z "$DRYRUN" ] && [ ! -f "${HFMT_ROOT}/hfmt/rl_translation.py" ]; then     # remove with group D
-    echo "rl_egs/launch.sh: training is not built yet (hfmt/rl_translation.py); use DRYRUN=1 to check a config" >&2
-    exit 1
-fi
 
 # 2. Machine-specific settings from the yaml's folder. Unset first, so that a value left in your shell isn't used.
 unset HFMT_DATA_ROOT

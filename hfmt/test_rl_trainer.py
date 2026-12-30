@@ -1,0 +1,167 @@
+"""Tests of what we hand to verl and of our trainer class (feature 19_verl_setup). Made-up text, no GPU; W&B offline.
+Needs the verl environment:
+    export HFMT_ENV=hfmt-verl-0.10; source install/path.sh; HFMT_ROOT=$(pwd) python hfmt/test_rl_trainer.py
+"""
+
+import glob
+import os
+import sys
+import tempfile
+from types import SimpleNamespace
+
+ROOT = os.environ.setdefault("HFMT_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["WANDB_MODE"] = "offline"
+sys.path[:0] = [ROOT, os.path.join(ROOT, "hfmt")]
+from omegaconf import OmegaConf  # noqa: E402
+
+from hfmt import rl_translation as T  # noqa: E402
+from test_rl_translation import new_run, save  # noqa: E402
+
+SECRET = "zanzibarquux"
+
+
+def test_every_setting_reaches_verl():
+    from verl.trainer.ppo.utils import need_critic, need_reference_policy
+    from verl.utils.config import validate_config
+    cfg, run_dir = new_run("train.warmup_steps=3", "lora.r=4", "algo.clip_ratio=0.1", "slurm.gres=gpu:h200:1")
+    c = T.build_verl_config(cfg, run_dir, "sdpa", recurrent=True)
+    ar = c.actor_rollout_ref
+    assert (c.trainer.total_training_steps, c.trainer.test_freq, c.trainer.save_freq, c.trainer.n_gpus_per_node) == (80, 20, 20, 1)
+    assert (c.data.train_batch_size, ar.rollout.n, ar.actor.ppo_mini_batch_size) == (64, 8, 16)
+    assert (ar.actor.optim.lr, ar.actor.optim.lr_warmup_steps, ar.actor.clip_ratio) == (1e-5, 3, 0.1)
+    assert (ar.model.lora_rank, ar.model.lora_alpha, list(ar.model.target_modules), ar.model.lora.merge) == (4, 32, ["q_proj", "v_proj"], True)
+    assert ar.model.use_fused_kernels is False and ar.model.use_remove_padding is False
+    assert ar.model.override_config.attn_implementation == "sdpa"
+    assert (ar.rollout.prompt_length, ar.rollout.response_length) == (1024, 256)
+    assert ar.actor.ppo_max_token_len_per_gpu == ar.rollout.log_prob_max_token_len_per_gpu == 4096
+    assert c.data.filter_overlong_prompts and c.data.apply_chat_template_kwargs.enable_thinking is False
+    assert c.reward.custom_reward_function.reward_kwargs.terms == {"sentence_bleu": 1.0}
+    assert list(c.trainer.logger) == ["console", "file"] and c.trainer.log_val_generations == 0
+    validate_config(config=c, use_reference_policy=need_reference_policy(c), use_critic=need_critic(c))
+    assert not need_critic(c) and not need_reference_policy(c)
+
+    cfg, run_dir = new_run("lora=none", "algo.kl_coef=0.01")
+    c = T.build_verl_config(cfg, run_dir, "flash_attention_2", recurrent=False)
+    assert c.actor_rollout_ref.model.lora_rank == 0 and c.actor_rollout_ref.model.use_remove_padding is True
+    assert c.actor_rollout_ref.actor.kl_loss_coef == 0.01 and need_reference_policy(c)
+
+
+def test_free_verl_block():
+    cfg, run_dir = new_run()
+    cfg.verl = {"actor_rollout_ref": {"actor": {"ppo_epochs": 2, "optim": {"lr": 0.5}}}}
+    actor = T.build_verl_config(cfg, run_dir, "sdpa", False).actor_rollout_ref.actor
+    assert (actor.ppo_epochs, actor.optim.lr, actor.optim.lr_scheduler_type) == (2, 0.5, "constant")       # applied last
+    cfg.verl = {"actor_rollout_ref": {"actor": {"no_such_key": 2}}}
+    try:
+        T.build_verl_config(cfg, run_dir, "sdpa", False)
+    except ValueError as e:
+        assert "verl has no setting actor_rollout_ref.actor.no_such_key" in str(e)
+    else:
+        raise AssertionError("an unknown verl key was accepted")
+
+
+def simulated_run(bleu_like, wandb):
+    """Our trainer with verl's own methods replaced: saving makes an empty checkpoint, evaluating hands over made-up
+    translations. ``bleu_like``: step -> how many of the 4 dev sentences are right."""
+    from verl.trainer.ppo.v1 import PPOTrainerSync
+
+    from hfmt.rl_trainer import RLTrainer
+    cfg, run_dir = new_run(f"wandb.enabled={wandb}")
+    references = [f"The {SECRET} number {i} sleeps in the garden ." for i in range(4)]
+    dumped, logged = [], []
+
+    def validate(self):
+        n = bleu_like[self.global_steps]
+        outputs = references[:n] + ["nothing"] * (4 - n)
+        good = [float(i < n) for i in range(4)]
+        self._dump_generations(["p"] * 4, outputs, references, good, {"reward": good, "sentence_bleu": good, "uid": list("abcd")},
+                               self.config.trainer.validation_data_dir)
+        return {"val-core/mt/reward/mean@1": n / 4}
+
+    originals = {name: getattr(PPOTrainerSync, name) for name in ("__init__", "_validate", "_save_checkpoint", "_dump_generations")}
+    PPOTrainerSync.__init__ = lambda self, config: setattr(self, "config", config)
+    PPOTrainerSync._validate = validate
+    PPOTrainerSync._save_checkpoint = lambda self: save(self.run_dir, self.global_steps)
+    PPOTrainerSync._dump_generations = lambda self, *args: dumped.append(self.global_steps)
+    try:
+        trainer = RLTrainer(T.build_verl_config(cfg, run_dir, "sdpa", False))
+        trainer.logger = SimpleNamespace(logger={})
+        most = 0
+        for step in bleu_like:
+            trainer.global_steps = step
+            if step:
+                trainer._save_checkpoint()
+            metrics = trainer._validate()
+            logged.append(metrics)
+            print(f"console text {SECRET}")
+            if "wandb" in trainer.logger.logger:
+                trainer.logger.logger["wandb"].log(data=metrics, step=step)
+            most = max(most, len(T.checkpoint_steps(run_dir)))
+        if wandb == "true":
+            trainer.logger.logger["wandb"].finish(exit_code=0)
+    finally:
+        for name, method in originals.items():
+            setattr(PPOTrainerSync, name, method)
+    return cfg, run_dir, logged, dumped, most
+
+
+def test_trainer_scores_dev_and_keeps_the_best_step():
+    cfg, run_dir, logged, dumped, most = simulated_run({0: 1, 20: 2, 40: 4, 60: 0, 80: 3}, "false")
+    assert dumped == [0, 20, 40, 60, 80] and most == 2
+    assert T.checkpoint_steps(run_dir) == [40, 80] and T.best_step(run_dir, "bleu") == 40
+    assert logged[2]["eval/sp_bleu"] == 100 and logged[2]["eval/reward_sentence_bleu"] == 1 and logged[3]["eval/reward"] == 0
+    assert "val-core/mt/reward/mean@1" in logged[0]                       # verl's own metrics stay
+    assert not os.path.exists(f"{run_dir}/wandb")
+
+
+def test_wandb_gets_numbers_and_config_only():
+    _, run_dir, _, _, _ = simulated_run({0: 1, 20: 2}, "true")
+    files = [f for f in glob.glob(f"{run_dir}/wandb/**", recursive=True) if os.path.isfile(f)]
+    contents = {f: open(f, "rb").read() for f in files}
+    assert any(f.endswith(".wandb") and b"sp_bleu" in text for f, text in contents.items()), files      # the search works
+    found = [f for f, text in contents.items() if SECRET.encode() in text]
+    assert not found, found
+    assert not [f for f in files if f.endswith(("output.log", "wandb-metadata.json"))], files
+
+
+def test_task_runner_uses_our_trainer():
+    from verl.trainer.main_ppo import TaskRunnerV1
+    from verl.trainer.ppo.v1 import get_trainer_cls
+
+    from hfmt import rl_trainer
+    parent = TaskRunnerV1.__ray_metadata__.modified_class
+    original, seen = parent.run, []
+    parent.run = lambda self, config: seen.append(get_trainer_cls("sync"))
+    try:
+        rl_trainer._RLTaskRunner.run(object.__new__(rl_trainer._RLTaskRunner), None)
+    finally:
+        parent.run = original
+    assert seen == [rl_trainer.RLTrainer]
+
+
+def test_ray_can_start_our_task_runner():
+    import ray
+
+    from hfmt.rl_trainer import RLTaskRunner
+    os.environ["PYTHONPATH"] = ROOT
+    ray.init(address="local", num_cpus=1, num_gpus=0, include_dashboard=False, _temp_dir=tempfile.mkdtemp(prefix="r", dir="/tmp"),
+             log_to_driver=False)
+    try:
+        runner = RLTaskRunner.remote()
+        assert ray.get(runner.__ray_call__.remote(lambda self: type(self).__name__), timeout=50).endswith("_RLTaskRunner")
+    finally:
+        ray.shutdown()
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    failed = 0
+    for name, test in tests:
+        try:
+            test()
+            print(f"PASS {name}")
+        except BaseException as e:  # noqa: BLE001
+            failed += 1
+            print(f"FAIL {name}: {type(e).__name__}: {e}")
+    print(f"{len(tests) - failed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)

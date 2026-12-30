@@ -66,6 +66,11 @@ def _check_references(cfg):
             sys.exit(f"rl_grid: {rows - with_reference} of {rows} rows of {path} have no reference, and every reward term "
                      f"({', '.join(cfg.reward.terms)}) needs one. Set require_reference: true to leave these rows out, "
                      "or add a term that works without a reference")
+    rows, with_reference = counts[cfg.train_parquet]
+    usable = with_reference if cfg.require_reference else rows
+    if usable < cfg.train.sources_per_step:
+        sys.exit(f"rl_grid: train.sources_per_step={cfg.train.sources_per_step}, but {cfg.train_parquet} has only {usable} "
+                 "usable rows")
     if cfg.train.metric_for_best_model in ("bleu", "chrf") and counts[cfg.dev_parquet][1] == 0:
         sys.exit(f"rl_grid: train.metric_for_best_model={cfg.train.metric_for_best_model} needs references, and "
                  f"{cfg.dev_parquet} has none; use reward")

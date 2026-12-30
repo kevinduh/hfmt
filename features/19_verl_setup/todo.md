@@ -74,26 +74,27 @@ Not product code: scripts stay in this folder.
 
 ## D. GRPO end to end (plan §2, §4, §6, §7)
 
-- [ ] Remove the "training is not built yet" lines from `rl_egs/launch.sh`.
-- [ ] `rl_translation.py`: one function maps our config to verl's; logger set explicitly; `use_fused_kernels=false` (see A); `use_remove_padding=false` when the
+- [x] Remove the "training is not built yet" lines from `rl_egs/launch.sh`.
+- [x] `rl_translation.py`: one function maps our config to verl's; logger set explicitly; `use_fused_kernels=false` (see A); `use_remove_padding=false` when the
       checkpoint has `linear_attention` layers; base in fp32; `env`'s attention setting.
-- [ ] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics
+- [x] Dev outputs per eval; corpus BLEU/chrF with `mt_model.score` on rows with a reference; scores in a local file, one metrics
       file per attempt, and aggregate scores to W&B if enabled.
 - [x] How verl averages dev terms that some rows lack: over the rows that have them (`test_rl_dataset.py`).
-- [ ] verl's data settings as in `test_rl_dataset.py`. `filter_overlong_prompts=true` above all: verl's config has it off, and
+- [x] verl's data settings as in `test_rl_dataset.py`. `filter_overlong_prompts=true` above all: verl's config has it off, and
       then one prompt over `max_prompt_length` stops the training with an error. Log how many rows it drops, dev included.
-- [ ] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
+- [x] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
       move the best to `model/`, with `training_info.yaml` and tokenizer.
-- [ ] `decode.yaml` in the run folder.
-- [ ] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
+- [x] `decode.yaml` in the run folder.
+- [x] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
 - [ ] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
       cause of the collapse in job 1501830: learning rate 1e-4. Until then use LoRA, and don't default full runs to 1e-4.
 - [ ] [cluster] A short run from `p18dtest_qwen_lora_s42_518/model_merged` on mmtc fr-en, `wandb.enabled=false`.
-- [ ] Docs: README section, `CLAUDE.md`, `decisions.md`.
+- [x] Docs: README section, `CLAUDE.md`, `decisions.md`.
+- [x] `check_run.py`: prints what the cluster checks below need, numbers only.
 
 **Done when**
-- [ ] `test_rl_translation.py`: every key the mapping sets exists in the installed verl's config; the best-step choice and pruning
-      are right on made-up score series, including one that falls and recovers.
+- [x] `test_rl_trainer.py`: every key the mapping sets exists in the installed verl's config; W&B's files (offline) hold no
+      dev text. `test_rl_translation.py`: the best-step choice and pruning are right on made-up score series, including one that falls and recovers.
 - [ ] [cluster] vLLM's and the trainer's log-probs agree on the merged Qwen3.5 checkpoint (`training/rollout_probs_diff_*`), as
       on Qwen3-0.6B (control).
 - [ ] [cluster] `launch.sh inf <run>/decode.yaml` works, and the dev BLEU of `model/` decoded there is within 1.0 of the best

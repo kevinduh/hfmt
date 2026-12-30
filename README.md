@@ -20,10 +20,10 @@ Each folder of `install/envs/` defines one environment, with the exact version o
 |---|---|---|
 | `hfmt-core-tfmr-5.18` | everything `egs/launch.sh` runs (the default) | 8 GB |
 | `hfmt-core-tfmr-5.8` | the same with Transformers 5.8: runs started in it, and the shell recipes in `egs/translation/` and `egs/summarization/` | 8 GB |
-| `hfmt-verl-0.10` | reinforcement learning with [verl](https://github.com/verl-project/verl) (FSDP backend) and vLLM; needs `attn_implementation=sdpa`; not for V100s | 11 GB |
+| `hfmt-verl-0.10` | `rl_egs/launch.sh`: reinforcement learning with [verl](https://github.com/verl-project/verl) (FSDP backend) and vLLM; needs `attn_implementation=sdpa`; not for V100s | 11 GB |
 | `hfmt-verl-0.10-full` | the same plus flash attention and verl's Megatron backend | 12 GB |
 
-No script here uses the verl environments yet. `hfmt-verl-0.10-full` compiles some packages for 20 to 40 minutes,
+`hfmt-verl-0.10-full` compiles some packages for 20 to 40 minutes,
 so install it on a CPU node: `srun -p cpu -c 40 --mem=150G --time=2:00:00 bash install/install_env.sh hfmt-verl-0.10-full`.
 (`dataset_preprocessing/` has its own environments and installer.)
 
@@ -50,6 +50,7 @@ so install it on a CPU node: `srun -p cpu -c 40 --mem=150G --time=2:00:00 bash i
   the conda environment named in their `HFMT_ENV` line (`hfmt-core-tfmr-5.8`, which has to be installed
   too) with `install/path.sh` and need
   `export HFMT_ROOT=path/to/this/repo` to find everything; `egs/launch.sh` finds the repo itself.
+* `rl_egs/`, `rl_conf/`, `hfmt/rl_*.py`: reinforcement learning with verl, separate from the rest (last section).
 * `conf/`: the SFT base config and its option groups. `tools/`: cluster helpers (GPU availability,
   run status, model inspection, checkpoint cleanup). `analysis/`: a standalone BLEU/chrF/TER scorer.
 
@@ -360,3 +361,47 @@ bash egs/launch.sh sft   egs/synlrl/tuk-eng/sft_lora_after_cpt.yaml             
   DeltaNet) layers get no example boundaries and carry state from one packed example into the next
   (measured: up to 1.4 nats per example; `features/16_cpt/test_packing_leak.py`). For Qwen3.5 and other hybrid linear-attention models, use
   `cpt.packing_strategy=wrapped`: plain concatenate-and-chunk, so every layer sees across examples alike.
+
+## Reinforcement learning (RL) with verl
+
+An add-on with its own launcher (`rl_egs/launch.sh`), config (`rl_conf/`) and conda environment (`hfmt-verl-0.10`); nothing
+above depends on it. It trains with GRPO: the model translates each source several times, and translations that score above
+the average of their source become more likely. One GPU is enough for a 2B model.
+
+```bash
+bash install/install_env.sh hfmt-verl-0.10                                  # once
+cp rl_egs/mmtc/fr-en/local_setting.sh.example rl_egs/mmtc/fr-en/local_setting.sh    # once; set HFMT_DATA_ROOT
+bash rl_egs/launch.sh data  rl_egs/mmtc/fr-en/rl_grpo.yaml                  # once per dataset: text -> parquet
+bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml [overrides]
+bash egs/launch.sh inf rl_egs/mmtc/fr-en/outputs/rl_grpo/decode.yaml        # decode the test sets with the result
+```
+
+**The experiment yaml** sets `run_name`, `checkpoint` (a downloaded model, or an absolute path to a merged SFT run's
+`model_merged/` or a full run's `model/`), `instruction` (the one the checkpoint was trained with), `train_parquet` and
+`dev_parquet`. The components are the folders of `rl_conf/`: `algo`, `reward`, `train` and `lora` (`lora=none` trains all
+weights). Comma lists make a grid, as for SFT. Settings of verl that have no key of ours go in the experiment's `verl:` block,
+with verl's own names; they are applied last.
+
+**Rewards** are `reward.terms`, a weighted sum such as `{sentence_bleu: 0.5, chrf: 0.5}`. Rows without a reference are allowed
+with `require_reference=false`, if no term needs one.
+
+**The run folder** (`<experiment folder>/outputs/<run_name>[-<idx>]/`):
+
+| File | What it is |
+|---|---|
+| `model/` | full weights of the best step (LoRA merged), a checkpoint for inference, SFT or another RL run; `training_info.yaml` says which step and how it scored |
+| `decode.yaml` | experiment yaml that decodes the test sets with `model/`, into `base_ckpt_inf/` |
+| `dev_scores.jsonl` | dev BLEU, chrF, TER and rewards per evaluated step; step 0 is the starting checkpoint |
+| `dev/<step>.jsonl` | the dev translations, with source and reference |
+| `metrics-<k>.jsonl` | verl's training metrics, one file per attempt |
+| `checkpoints/` | the best and the latest step, removed once `model/` is complete |
+
+The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf` or `reward`). The starting checkpoint
+isn't a candidate; the log warns if no step beats it.
+
+**Resume.** A job that Slurm requeues continues from its latest checkpoint. After a cancellation or a time limit, launch the
+saved config: `bash rl_egs/launch.sh train <run folder>/rl_run_config.yaml` (only `slurm.*` may change).
+
+**If it goes wrong.** Out of GPU memory while training: lower `train.max_tokens_per_pass`; in vLLM: change
+`rollout.gpu_memory_utilization`. If the reward falls to 0 within the first steps, lower `train.learning_rate`. The log says how many
+prompts were left out for being longer than `rollout.max_prompt_length`.

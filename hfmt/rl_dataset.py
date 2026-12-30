@@ -31,4 +31,7 @@ class RLTranslationDataset(RLHFDataset):
             print(f"rows with a reference: {len(dataframe)}")
         dataframe = dataframe.map(to_verl_row, with_indices=True, remove_columns=dataframe.column_names,
                                   fn_kwargs={"instruction": self.config.instruction}, desc="Building prompts")
-        return super().maybe_filter_out_long_prompts(dataframe)
+        kept = super().maybe_filter_out_long_prompts(dataframe)
+        print(f"{', '.join(self.data_files)}: {len(dataframe) - len(kept)} of {len(dataframe)} prompts are longer than "
+              f"{self.max_prompt_length} tokens and are left out")
+        return kept

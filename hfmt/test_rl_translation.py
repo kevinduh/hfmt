@@ -60,6 +60,9 @@ def test_score_dev():
                          {"chrf": [0.9, 0.5, None], "none": [None, None, None]})
     expected = mt_model.score(["The cat sleeps .", "A dog eats ."], ["The cat sleeps .", "The dog eats ."])
     assert result == {"rows": 3, "rows_with_reference": 2, "reward": 0.25, "reward_chrf": 0.7, **expected}
+    with_checks = T.score_dev(["a", "b"], [None, None], [1.0, 0.0], {"comet_qe": [0.5, 0.7]}, {"copied": [1.0, 0.0]})
+    assert with_checks == {"rows": 2, "rows_with_reference": 0, "reward": 0.5, "reward_comet_qe": 0.6, "share_copied": 0.5}
+    assert T.DEV_METRIC_KEYS["comet_qe"] in with_checks
     assert T.score_dev(["a"], [None], [1.0], {}) == {"rows": 1, "rows_with_reference": 0, "reward": 1.0}
 
 
@@ -156,6 +159,15 @@ def test_decode_yaml_works_with_the_inference_launcher():
         assert (cfg.checkpoint, cfg.peft.mode, cfg.decode.max_new_tokens) == (f"{run_dir}/model", mode, 99)
         assert cfg.instruction == "Translate French to English" and cfg.env.startswith("hfmt-core")
         assert list(cfg.data.test.src) == ["/dummy/data/test.fr-en.fr"] and f"JOBS=({run_dir}/base_ckpt_inf/test)" in out.getvalue()
+
+
+def test_a_config_saved_before_group_e_still_loads():
+    cfg, run_dir = new_run()
+    old = OmegaConf.load(f"{run_dir}/rl_run_config.yaml")
+    for key in ("comet_model", "max_source_copy", "target_language"):
+        old.reward.pop(key, None)
+    OmegaConf.save(old, f"{run_dir}/rl_run_config.yaml")
+    assert T.needed_servers(T.load_run_config(run_dir)) == {} == T.needed_servers(cfg)
 
 
 def test_recurrent_layers_are_found():

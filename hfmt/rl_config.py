@@ -8,6 +8,7 @@ the free ``verl`` block, which is applied last. The SFT/CPT/inference code never
 """
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -17,8 +18,9 @@ from hfmt.hydra_config import SlurmConfig, TestSet, WandbConfig
 
 ALGORITHMS = ("grpo",)
 # The rewards of rl_rewards.py, and whether each needs a reference translation.
-REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True}
-DEV_METRICS = ("bleu", "chrf", "reward")
+REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True, "comet_qe": False}
+CHECKS = ("copied", "wrong_language")      # names of the reward's checks in the metrics
+DEV_METRICS = ("bleu", "chrf", "comet_qe", "reward")
 LR_SCHEDULERS = ("constant", "cosine")
 
 
@@ -58,8 +60,12 @@ class RewardConfig:
     """The reward: a weighted sum of terms (the ``reward`` group)."""
 
     # name -> weight; a name of REWARD_TERMS, or "/path/to/file.py:function". Terms that an experiment yaml lists are
-    # added to those of its reward option.
+    # added to those of its reward option. Weight 0: computed and logged only.
     terms: Dict[str, float] = MISSING
+    comet_model: str = MISSING  # for the term comet_qe: a reference-free COMET checkpoint
+    # Checks that set a translation's reward to 0; null = off.
+    max_source_copy: Optional[float] = None  # its chrF against the source, 0 to 1, is above this
+    target_language: Optional[str] = None  # GlotLID finds another language than this label, e.g. eng_Latn
 
 
 @dataclass
@@ -154,11 +160,12 @@ def _check_reward(cfg) -> None:
     if not cfg.reward.terms:
         raise ValueError("reward.terms is empty: give at least one reward term")
     labels = [name.rpartition(":")[2] for name in cfg.reward.terms]
-    if len(set(labels)) < len(labels) or "score" in labels:
-        raise ValueError(f"reward.terms: {', '.join(labels)}: each term needs a name of its own, other than score")
+    if len(set(labels)) < len(labels) or {"score", *CHECKS} & set(labels):
+        raise ValueError(f"reward.terms: {', '.join(labels)}: each term needs a name of its own, other than "
+                         f"{', '.join(('score', *CHECKS))}")
     for name, weight in cfg.reward.terms.items():
-        if weight <= 0:
-            raise ValueError(f"reward.terms.{name}={weight}: a weight must be above 0 (leave the term out instead)")
+        if weight < 0:
+            raise ValueError(f"reward.terms.{name}={weight}: a weight can't be negative")
         if name in REWARD_TERMS:
             continue
         path, _, function = name.rpartition(":")
@@ -166,6 +173,15 @@ def _check_reward(cfg) -> None:
             raise ValueError(f"reward.terms: unknown term {name}: use {' | '.join(REWARD_TERMS)}, or /path/to/file.py:function")
         if not (os.path.isabs(path) and os.path.isfile(path)):
             raise ValueError(f"reward.terms: {path} must be an absolute path of an existing file")
+    if not any(cfg.reward.terms.values()):
+        raise ValueError("reward.terms: every weight is 0")
+    copy, language = cfg.reward.max_source_copy, cfg.reward.target_language
+    if copy is not None and not 0 < copy < 1:
+        raise ValueError(f"reward.max_source_copy={copy}: must be between 0 and 1, or null")
+    if language is not None and not re.fullmatch("[a-z]{3}_[A-Z][a-z]{3}", language):
+        raise ValueError(f"reward.target_language={language}: must be a GlotLID label such as eng_Latn or cmn_Hani, or null")
+    if cfg.train.metric_for_best_model == "comet_qe" and "comet_qe" not in cfg.reward.terms:
+        raise ValueError("train.metric_for_best_model=comet_qe needs the term comet_qe in reward.terms (weight 0 is enough)")
 
 
 def _check_slurm(cfg) -> None:

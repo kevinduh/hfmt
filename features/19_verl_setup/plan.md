@@ -167,10 +167,7 @@ terms: {sentence_bleu: 0.5, comet_qe: 0.5}      # names in rl_rewards.py, or pat
 - BLEU and COMET-QE have different ranges and spreads, so equal weights don't mean equal influence. The scoring step prints
   each term's spread, to choose weights from.
 
-**COMET-QE server.** COMET needs `numpy<2` and `transformers<5`, so it can't share verl's environment. `job.sh` starts it in
-the `comet_quality` environment (feature 17's definition; not installed in this checkout yet) when the reward uses it. It
-listens on that node only, groups requests into batches, and is stopped with the job. It is a third process on the GPU, so
-it works through MPS and takes memory from vLLM's share; both are to be measured.
+**COMET-QE server.** See "Group E in detail" at the end.
 
 ### 5. Environment and GPU setup
 
@@ -226,3 +223,47 @@ README, `CLAUDE.md` and `decisions.md` are updated with D and with each later gr
 ## Out of scope
 
 Megatron, several nodes, vision input, reward models trained by us, RL support in `run_status.py`.
+
+## Group E in detail: COMET-QE reward (2026-12-30; built)
+
+COMET needs `numpy<2` and `transformers<5`, so it can't run in verl's environment. It runs as a third process on the GPU, next to
+the trainer and vLLM, and scores translations on request.
+
+```
+rl_translation.py ── starts ──> rl_score_server.py comet (environment comet_quality, on the GPU through MPS)
+                                rl_score_server.py language (environment cpu of dataset_preprocessing: GlotLID)
+                          ^ socket file in $TMPDIR
+verl's reward workers ── comet_qe(source, hypothesis, reference) in rl_rewards.py
+```
+
+- **Environment:** `comet_quality` of `dataset_preprocessing/`, as it is (torch 2.10, COMET 2.2.7). To be installed in this
+  checkout. The weights (2.3 GB) and the encoder's tokenizer are in the Hugging Face cache already.
+- **Connection: a Unix socket file in `$TMPDIR`**, not a port on 127.0.0.1 as planned before. No port can be taken by another job
+  on the node, and other users can't connect.
+- **Server** (`hfmt/rl_score_server.py`, standard library + COMET): one thread per connection puts pairs in a queue; one GPU
+  thread takes what is waiting (at most `batch_size`), sorts by length and scores it. It calls the model directly, because
+  COMET's `predict` sets up a Lightning trainer on every call. 16-bit weights, as in `comet_quality`. It logs counts and
+  seconds, never text.
+- **Repeated translations** of a source are scored once: with 8 samples of a short sentence many are identical.
+- **An empty translation scores 0** without asking the model, which was never trained to judge one.
+- **Failures:** a request that fails or gets no answer in 120 s raises an error. RLTrainer stops the run on that already, so the
+  server needs no watchdog. `rl_translation.py` starts it only if the reward needs it, waits until it has scored a test pair, and
+  stops it at the end; it also ends by itself when the run is killed.
+- **Config:** `reward.comet_model: Unbabel/wmt22-cometkiwi-da`; options `reward/cometqe` and `reward/bleu_cometqe` (0.35 and 0.65, see data.md).
+  `reward.max_source_copy` and `reward.target_language` set the reward of a copied or wrong-language translation to 0.
+  A term with weight 0 is computed and logged but doesn't count, so a BLEU run can report COMET-QE too.
+  `train.metric_for_best_model: comet_qe` is allowed when that term is listed.
+
+Steps, each checked before the next:
+1. Install and check the environment; score made-up pairs on the GPU.
+2. Server alone: equal to `predict`, pairs per second for batch sizes 32, 64, 128, memory.
+3. Reward term and `job.sh`, tested in the sandbox with a stand-in model.
+4. 5-step runs: `bleu_cometqe` on rows with and without references, `cometqe` without any. Seconds per step and memory.
+
+| Risk | What we do |
+|---|---|
+| The model learns to please COMET-QE instead of translating: copied source, wrong language, text added or left out | The two checks above; dev BLEU and chrF stay the best-step metric where references exist; the default mix has BLEU. Text added or left out isn't caught |
+| Equal weights, unequal influence: sentence BLEU varies more within a source than COMET-QE, so it would dominate | Measure the spread within a source in step 4 and set the weights from that |
+| Processes under MPS aren't isolated: a GPU fault in one can end the others | Accepted; the run can be resumed |
+| 16-bit scores differ from 32-bit ones | Measure in step 2; 32-bit if it changes the order of the samples |
+| COMET cuts input beyond 512 tokens | Harmless at our lengths; the server counts such pairs and logs the number |

@@ -30,3 +30,32 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
 - **Suspected cause of the collapse: the learning rate** (1e-4; the run of 2026-11-25 used 1e-6). Trainer and vLLM agree, and the
   exported model gives an empty answer too, so the weights themselves went bad, not their copy to vLLM. Not confirmed until a run
   with a lower rate, everything else the same, doesn't collapse.
+
+## Group D on an H200 (2026-12-30)
+
+- **Agreement of vLLM and the trainer** (`training/rollout_probs_diff_mean`): 0.003 on the merged Qwen3.5-2B (padded batches), 0.006
+  on Qwen3-0.6B (control).
+- **Step 0 against SFT's own dev decoding** of the same weights: BLEU 65.90 / 65.87, chrF 73.50 / 73.44.
+- **Qwen3-0.6B, LoRA, 5 steps at 1e-5:** dev BLEU 46.99 to 50.46.
+- **Resume:** step 10 evaluated again after a cancellation: BLEU 66.00 both times.
+- **Time:** about 20 s per step (64 sources x 8, Qwen3.5-2B), start-up 4 to 5 minutes, evaluation 11 s, checkpoint 12 to 33 s.
+- **Full fine-tune, 5 steps on made-up sentences** (job 1501830's collapse at 1e-4): no collapse at 1e-5 (dev reward 0.41 to 0.84, but KL up
+  to 0.30 in one step) or 1e-6 (0.41 to 0.74, KL below 0.01). So the learning rate was the cause; start full runs at 1e-6.
+- **`check_trainer.sh`:** all 8 checks passed; W&B's offline files hold scores and no text.
+- **`p19d_short`** (40 steps, LoRA, 1e-5, BLEU reward), best step 30: dev BLEU 65.90 to 66.42; the same `model/` decoded by hfmt: 66.39.
+  Test, both decoded by hfmt: BLEU 67.49 to 67.96, chrF 74.48 to 74.85.
+- **`comet_quality` environment** on the H200 (its own tests, made-up pairs): correct pairs score 0.860, mismatched ones 0.544; 16-bit
+  against 32-bit scores differ by at most 0.0013.
+
+## Group E: COMET-QE on an H200 (2026-12-30)
+
+- **`check_scores.py comet`:** the direct call equals COMET's `predict` (512 made-up pairs, largest difference 0.00000). 3,200 pairs
+  per second at batch size 64, no faster above; 2.6 GiB.
+- **`check_scores.py servers`**, mmtc dev (2,000 rows): COMET-QE of the references 0.803, of the sources as their own translation
+  0.734, higher than the reference's in 392 rows. GlotLID calls 2 references and 1,937 of 1,981 checked sources "not English".
+  Overlap of reference and source (chrF): median 0.30, 99 % 0.74; 10 references are above 0.8.
+- **`check_comet_runs.sh`:** 5 steps each of BLEU + COMET-QE with a third of the references missing, COMET-QE without any, and
+  `rl_grpo_cometqe.yaml` from the merged Qwen3.5-2B: all finish, no server is left. The last one: about 25 s per step (20 s without
+  COMET-QE), at most 70.8 GB of GPU memory, of which vLLM's 40 % are 56 GB.
+- **Spread among the 8 samples of a source** (320 sources, merged Qwen3.5-2B): sentence BLEU 0.120, COMET-QE 0.064, correlation 0.32.
+  So 0.35 / 0.65 gives both the same influence. Of 2,560 samples, 1 was a copy and 26 were in another language.

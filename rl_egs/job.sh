@@ -57,5 +57,6 @@ fi
 # 4. A Ray of this job's own, not one found in /tmp/ray.
 export RAY_ADDRESS=local RAY_TMPDIR=$TMPDIR
 
+export PYTHONUNBUFFERED=1      # what Ray's processes print reaches the log at once
 # Not exec: the EXIT trap has to stop MPS afterwards.
 python -m hfmt.rl_translation "$run_dir"

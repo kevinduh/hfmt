@@ -382,8 +382,21 @@ bash egs/launch.sh inf rl_egs/mmtc/fr-en/outputs/rl_grpo/decode.yaml        # de
 weights). Comma lists make a grid, as for SFT. Settings of verl that have no key of ours go in the experiment's `verl:` block,
 with verl's own names; they are applied last.
 
-**Rewards** are `reward.terms`, a weighted sum such as `{sentence_bleu: 0.5, chrf: 0.5}`. Rows without a reference are allowed
-with `require_reference=false`, if no term needs one.
+**Rewards** are `reward.terms`, a weighted sum of `sentence_bleu`, `chrf`, `length_ratio`, `comet_qe` or your own function
+(`/path/to/file.py:function`). Options: `reward=bleu` (default), `chrf`, `cometqe`, `bleu_cometqe`. A term with weight 0 is
+only logged. On a row without a reference, the terms that need one are left out; every row needs at least one term that works.
+
+`comet_qe` judges a translation from the source alone, so it needs no references. It runs in an environment of its own
+(`bash dataset_preprocessing/install.sh comet_quality`) on the same GPU. A model can learn to please it without
+translating, so two checks set the reward of such a translation to 0:
+
+* `reward.max_source_copy` (0.8 in the COMET-QE options): it repeats the source.
+* `reward.target_language=eng_Latn` (set it in the experiment): it is in another language, according to GlotLID. This needs
+  `bash dataset_preprocessing/install.sh cpu` and
+  `hf download cis-lmu/glotlid model_v4.bin --revision 239893c93463dda1119e118891efe60ccf0062bf`.
+
+`rl_egs/mmtc/fr-en/rl_grpo_cometqe.yaml` is an example. In `dev_scores.jsonl`, watch `share_copied`, `share_wrong_language`
+and, where there are references, BLEU.
 
 **The run folder** (`<experiment folder>/outputs/<run_name>[-<idx>]/`):
 
@@ -393,10 +406,11 @@ with `require_reference=false`, if no term needs one.
 | `decode.yaml` | experiment yaml that decodes the test sets with `model/`, into `base_ckpt_inf/` |
 | `dev_scores.jsonl` | dev BLEU, chrF, TER and rewards per evaluated step; step 0 is the starting checkpoint |
 | `dev/<step>.jsonl` | the dev translations, with source and reference |
+| `server_<name>.log` | logs of the COMET-QE and language servers: counts and times, no text |
 | `metrics-<k>.jsonl` | verl's training metrics, one file per attempt |
 | `checkpoints/` | the best and the latest step, removed once `model/` is complete |
 
-The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf` or `reward`). The starting checkpoint
+The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf`, `comet_qe` or `reward`). The starting checkpoint
 isn't a candidate; the log warns if no step beats it.
 
 **Resume.** A job that Slurm requeues continues from its latest checkpoint. After a cancellation or a time limit, launch the

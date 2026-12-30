@@ -1,0 +1,4 @@
+# COMET-QE, which needs no reference. Set reward.target_language in the experiment (a GlotLID label, e.g. eng_Latn).
+terms:
+  comet_qe: 1.0
+max_source_copy: 0.8       # a translation that repeats the source gets reward 0

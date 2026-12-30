@@ -25,6 +25,7 @@ from hfmt import grid
 from hfmt.rl_config import check_config, register_configs
 from hfmt.rl_data import count_references
 from hfmt.rl_rewards import load_term
+from hfmt.rl_score_server import GLOTLID, needed_servers, python_of
 
 SAVED = "rl_run_config"     # not run_config: the SFT tools must not take an RL run for one of theirs
 CHECKPOINTS = "checkpoints"
@@ -55,7 +56,7 @@ def _check_references(cfg):
     """Every row needs a reward term it can use, and the metric that picks the best step needs dev rows it can score.
     Returns one line per file with its row counts."""
     try:
-        needs_reference = all(load_term(name)[1] for name in cfg.reward.terms)
+        needs_reference = all([load_term(name)[1] for name, weight in cfg.reward.terms.items() if weight])
         counts = {path: count_references(path) for path in (cfg.train_parquet, cfg.dev_parquet)}
     except Exception as e:
         sys.exit(f"rl_grid: {e}")
@@ -76,6 +77,21 @@ def _check_references(cfg):
                  f"{cfg.dev_parquet} has none; use reward")
     return [f"{key}: {cfg[key]} ({rows} rows, {with_reference} with a reference)"
             for key in ("train_parquet", "dev_parquet") for rows, with_reference in [counts[cfg[key]]]]
+
+
+def _check_servers(cfg):
+    """The scoring servers run in environments of their own, which must be installed."""
+    install = {"comet": "comet_quality", "language": "cpu"}
+    for name, model in needed_servers(cfg).items():
+        if not os.path.isfile(python_of(name)):
+            sys.exit(f"rl_grid: the reward needs the {name} server, and its environment isn't installed: "
+                     f"bash dataset_preprocessing/install.sh {install[name]}")
+        if name == "language" and not os.path.isfile(model):
+            sys.exit(f"rl_grid: reward.target_language needs GlotLID, and {model} doesn't exist: "
+                     f"hf download {GLOTLID[0]} {GLOTLID[2]} --revision {GLOTLID[1]}")
+    if "comet_qe" in cfg.reward.terms and cfg.reward.target_language is None:
+        print("rl_grid: WARNING: comet_qe without reward.target_language: a translation into another language may score "
+              "well", file=sys.stderr)
 
 
 def _check_checkpoint(cfg):
@@ -112,6 +128,7 @@ def _compose_checked(exp_dir, exp_name, job):
     _resolve_parquet(cfg, exp_dir)
     data_files = _check_references(cfg)
     _check_checkpoint(cfg)
+    _check_servers(cfg)
     if os.sep in cfg.env or not os.path.isfile(os.path.join(grid.ENVS_DIR, cfg.env, ".complete")):
         sys.exit(f"rl_grid: env={cfg.env} is not installed in {grid.ENVS_DIR}; "
                  f"run: bash install/install_env.sh {cfg.env}")

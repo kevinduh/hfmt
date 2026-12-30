@@ -87,39 +87,41 @@ Not product code: scripts stay in this folder.
 - [x] `decode.yaml` in the run folder.
 - [x] A failed sample (reward error, generation error) or a missing dev sentence stops the run: verl logs it and goes on.
 - [x] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
-- [ ] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
+- [x] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
       cause of the collapse in job 1501830: learning rate 1e-4. Until then use LoRA, and don't default full runs to 1e-4.
-- [ ] [cluster] A short run from `p18dtest_qwen_lora_s42_518/model_merged` on mmtc fr-en, `wandb.enabled=false`.
+- [x] [cluster] A short run from `p18dtest_qwen_lora_s42_518/model_merged` on mmtc fr-en, `wandb.enabled=false`.
 - [x] Docs: README section, `CLAUDE.md`, `decisions.md`.
 - [x] `check_run.py`: prints what the cluster checks below need, numbers only.
 
 **Done when**
 - [x] `test_rl_trainer.py`: every key the mapping sets exists in the installed verl's config; W&B's files (offline) hold no
       dev text. `test_rl_translation.py`: the best-step choice and pruning are right on made-up score series, including one that falls and recovers.
-- [ ] [cluster] vLLM's and the trainer's log-probs agree on the merged Qwen3.5 checkpoint (`training/rollout_probs_diff_*`), as
+- [x] [cluster] vLLM's and the trainer's log-probs agree on the merged Qwen3.5 checkpoint (`training/rollout_probs_diff_*`), as
       on Qwen3-0.6B (control).
-- [ ] [cluster] `launch.sh inf <run>/decode.yaml` works, and the dev BLEU of `model/` decoded there is within 1.0 of the best
+- [x] [cluster] `launch.sh inf <run>/decode.yaml` works, and the dev BLEU of `model/` decoded there is within 1.0 of the best
       step's.
-- [ ] [cluster] A run cancelled and resumed continues at the right step and keeps its earlier metrics.
-- [ ] [cluster] At most two checkpoints exist during the run.
+- [x] [cluster] A run cancelled and resumed continues at the right step and keeps its earlier metrics.
+- [x] [cluster] At most two checkpoints exist during the run.
 - [ ] [cluster] A longer trial reports test BLEU/chrF next to its starting checkpoint's, decoded the same way. (Better scores
       are not required: mmtc is a trial.)
 
 ## E. COMET-QE (plan §4)
 
-- [ ] [cluster] Install `comet_quality` (`dataset_preprocessing/install.sh`), with the checks of `CLAUDE.md` in their order.
-- [ ] `rl_comet_server.py`: standard library + COMET only; `wmt22-cometkiwi-da` (name in the config); batches requests; listens on
-      127.0.0.1 at a free port; logs no text.
-- [ ] `job.sh` starts it when a reward term needs it, waits until it answers, and stops it at the end; its death fails the job.
-- [ ] `comet_qe` reward term; `reward/{cometqe,bleu_cometqe}` options; COMET-QE as a best-step metric.
+- [x] [cluster] Install `comet_quality` (`dataset_preprocessing/install.sh`), with the checks of `CLAUDE.md` in their order.
+- [x] `rl_score_server.py`: `wmt22-cometkiwi-da` (name in the config) and GlotLID; batches requests; listens on a Unix socket; logs no
+      text.
+- [x] `rl_translation.py` starts it when the reward needs it, waits until it answers, and stops it at the end; its death fails the job.
+- [x] `comet_qe` reward term; `reward/{cometqe,bleu_cometqe}` options; COMET-QE as a best-step metric.
+- [x] Checks for copied and wrong-language translations; weights of `bleu_cometqe` from the measured spread; docs.
 - [ ] [cluster] Measure memory and seconds per step on one A100; set vLLM's memory share from that.
 
 **Done when**
-- [ ] Server test with a stand-in model: concurrent requests get their own scores, in order; an error reaches the caller.
-- [ ] [cluster] Server scores equal COMET's own `predict` on made-up pairs, and a good translation beats a wrong one.
+- [x] Server test with a stand-in model: concurrent requests get their own scores, in order; an error reaches the caller.
+- [x] [cluster] Server scores equal COMET's own `predict` on made-up pairs, and a good translation beats a wrong one.
 - [ ] [cluster] A 5-step `bleu_cometqe` run finishes on one A100 with a set that mixes rows with and without references, and a
       `cometqe` run with a set that has none.
 - [ ] [cluster] No server process is left after the job, also after `scancel`.
+- Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. Open: the same on an A100, and `scancel`.
 
 ## F. Difficulty scoring and filter (plan §3)
 

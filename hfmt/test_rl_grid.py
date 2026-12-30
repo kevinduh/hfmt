@@ -163,7 +163,11 @@ def test_config_refusals():
         ("has only 100 usable rows", "train.sources_per_step=128"),
         ("must be above 0: greedy", "rollout.temperature=0"),
         ("must be between 0 and 1", "rollout.gpu_memory_utilization=1.5"),
-        ("weight must be above 0", "reward.terms.sentence_bleu=0"),
+        ("every weight is 0", "reward.terms.sentence_bleu=0"),
+        ("can't be negative", "reward.terms.sentence_bleu=-1"),
+        ("max_source_copy=1.5", "reward.max_source_copy=1.5"),
+        ("must be a GlotLID label", "reward.target_language=en"),
+        ("needs the term comet_qe", "train.metric_for_best_model=comet_qe"),
         ("target_modules is empty", "lora.target_modules=[]"),
         ("V100s are not supported", "slurm.gres=gpu:v100:1"),
         ("name the GPU type", "slurm.gres=gpu:1"),
@@ -238,6 +242,32 @@ def test_verl_block_refuses_what_could_send_data_out():
         refused("could send data out", exp=experiment(f"\nverl:\n  {text}\n"))
     out = run(exp=experiment("\nverl:\n  actor_rollout_ref:\n    actor:\n      ppo_epochs: 2\n"))[0]
     assert saved(out).verl.actor_rollout_ref.actor.ppo_epochs == 2
+
+
+def test_comet_and_language_servers_are_checked():
+    installed = rl_grid.python_of
+    here = tempfile.mkdtemp()
+    os.environ["HF_HUB_CACHE"] = here
+    try:
+        rl_grid.python_of = lambda name: os.path.join(here, name)
+        refused("install.sh comet_quality", "reward=cometqe")
+        touch(here, "comet")
+        refused("install.sh cpu", "reward=bleu_cometqe", "reward.target_language=eng_Latn")
+        touch(here, "language")
+        refused("hf download cis-lmu/glotlid", "reward.target_language=eng_Latn")
+        touch(rl_grid.needed_servers(OmegaConf.create({"reward": {"terms": {}, "target_language": "x"}}))["language"])
+        out, _, _, err = run("reward=bleu_cometqe", "reward.target_language=eng_Latn", "train.metric_for_best_model=comet_qe")
+        assert "WARNING: comet_qe" not in err and saved(out).reward.comet_model == "Unbabel/wmt22-cometkiwi-da"
+        assert "WARNING: comet_qe" in run("reward=cometqe")[3]
+        # COMET-QE works on rows without references, but not if it is only logged.
+        folder = tempfile.mkdtemp()
+        none = parquet(folder, "d.base.parquet", (None,), copies=100)
+        parquet(folder, "d.dev.parquet", (None,))
+        run("reward=cometqe", "train.metric_for_best_model=comet_qe", train=none)
+        refused("have no reference", "reward=bleu_cometqe", "reward.terms.comet_qe=0", "train.metric_for_best_model=reward", train=none)
+    finally:
+        rl_grid.python_of = installed
+        del os.environ["HF_HUB_CACHE"]
 
 
 def test_verl_block_cannot_replace_our_trainer():

@@ -23,6 +23,7 @@ from verl.trainer.ppo.v1 import PPOTrainerSync
 from verl.utils.dataset.rl_dataset import RLHFDataset
 
 from hfmt.mt_model import format_input_prompt
+from hfmt.rl_config import CHECKS
 from hfmt.rl_rewards import load_term
 from hfmt.rl_translation import add_dev_scores, latest_step, load_run_config, prune_checkpoints, score_dev
 
@@ -92,7 +93,8 @@ class RLTrainer(PPOTrainerSync):
         if dump_path == self.config.trainer.validation_data_dir:
             labels = [load_term(name)[2] for name in self.run_config.reward.terms]
             terms = {label: reward_extra_infos_dict[label] for label in labels if label in reward_extra_infos_dict}
-            self.dev_scores = score_dev(outputs, gts, scores, terms)
+            checks = {name: reward_extra_infos_dict[name] for name in CHECKS if name in reward_extra_infos_dict}
+            self.dev_scores = score_dev(outputs, gts, scores, terms, checks)
         super()._dump_generations(inputs, outputs, gts, scores, reward_extra_infos_dict, dump_path)
 
     def _validate(self):

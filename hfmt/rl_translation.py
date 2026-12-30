@@ -10,6 +10,7 @@ The run folder:
     checkpoints/global_step_N/     the best and the latest step only; removed once model/ is complete
     dev/N.jsonl                    dev translations of step N, with source and reference (dataset text: stays local)
     dev_scores.jsonl               one line of scores per evaluated step; step 0 is the starting checkpoint
+    server_<name>.log              logs of the reward's scoring servers (COMET-QE, language); no text
     metrics-K.jsonl                verl's training metrics of attempt K (a resumed run starts a new file)
     model/                         full weights of the best step, tokenizer, training_info.yaml
     decode.yaml                    decode the test sets with it: bash egs/launch.sh inf <run folder>/decode.yaml
@@ -29,10 +30,11 @@ from omegaconf import OmegaConf, open_dict
 
 from hfmt.mt_model import CHAT_TEMPLATE_KWARGS, load_tokenizer, score
 from hfmt.rl_config import check_config, register_configs
+from hfmt.rl_score_server import needed_servers, servers
 
 CONFIG = "rl_run_config"
 LATEST = "latest_checkpointed_iteration.txt"
-DEV_METRIC_KEYS = {"bleu": "sp_bleu", "chrf": "chrf", "reward": "reward"}     # config name -> key in dev_scores.jsonl
+DEV_METRIC_KEYS = {"bleu": "sp_bleu", "chrf": "chrf", "comet_qe": "reward_comet_qe", "reward": "reward"}     # config name -> key in dev_scores.jsonl
 
 
 # ---- our config -> verl's ----
@@ -89,7 +91,8 @@ def verl_settings(cfg, run_dir, attention, recurrent):
         "reward": {
             "num_workers": workers,
             "custom_reward_function": {"path": "pkg://hfmt.rl_rewards", "name": "compute_score",
-                                       "reward_kwargs": {"terms": dict(cfg.reward.terms)}},
+                                       "reward_kwargs": {"terms": dict(cfg.reward.terms), "target_language": cfg.reward.target_language,
+                                                         "max_source_copy": cfg.reward.max_source_copy}},
         },
         "trainer": {
             "v1": {"trainer_mode": "sync"},         # the one that rl_trainer.py replaces with ours
@@ -153,9 +156,10 @@ def build_verl_config(cfg, run_dir, attention, recurrent):
 
 # ---- dev scores and checkpoints ----
 
-def score_dev(outputs, references, rewards, terms):
+def score_dev(outputs, references, rewards, terms, checks=None):
     """Scores of one dev decoding: corpus BLEU, chrF and TER as for SFT (mt_model.score) over the rows with a reference,
-    the mean reward, and the mean of each reward term over the rows that have it. Numbers only."""
+    the mean reward, the mean of each reward term over the rows that have it, and the share of rows that failed each
+    check. Numbers only."""
     clean = [output.strip().replace("\n", " ") for output in outputs]
     pairs = [(o, r) for o, r in zip(clean, references) if r is not None and r.strip()]
     scores = {"rows": len(clean), "rows_with_reference": len(pairs), "reward": sum(rewards) / len(rewards)}
@@ -165,6 +169,7 @@ def score_dev(outputs, references, rewards, terms):
         values = [v for v in values if v is not None]
         if values:
             scores[f"reward_{name}"] = sum(values) / len(values)
+    scores.update({f"share_{name}": sum(values) / len(values) for name, values in (checks or {}).items()})
     return scores
 
 
@@ -308,7 +313,8 @@ def main(run_dir):
         logging.info("Training was complete; only model/ was missing")
     else:
         from hfmt.rl_trainer import train
-        train(build_verl_config(cfg, run_dir, attention, recurrent))
+        with servers(needed_servers(cfg), run_dir):
+            train(build_verl_config(cfg, run_dir, attention, recurrent))
     finish_run(cfg, run_dir)
 
 

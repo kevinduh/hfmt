@@ -1,0 +1,6 @@
+# Sentence BLEU and COMET-QE; COMET-QE alone for rows without a reference. Set reward.target_language in the experiment.
+# BLEU varies twice as much among the samples of a source, so these weights give both about the same influence.
+terms:
+  sentence_bleu: 0.35
+  comet_qe: 0.65
+max_source_copy: 0.8       # a translation that repeats the source gets reward 0

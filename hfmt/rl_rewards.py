@@ -5,7 +5,13 @@ The reward is the weighted sum of the experiment's ``reward.terms``. verl calls 
 translation, from several threads at once.
 
 A row without a reference can't use the terms that need one. They are left out, and the other weights are scaled up to
-the same total. GRPO compares only samples of one source, which all use the same terms, so that is fair.
+the same total. GRPO compares only samples of one source, which all use the same terms, so that is fair. A term with
+weight 0 is computed and logged, and doesn't count.
+
+Two optional checks set the reward of a bad translation to 0, mainly for COMET-QE, which a model could learn to please
+without translating: ``max_source_copy`` (it repeats the source) and ``target_language`` (it is in another language).
+Texts under MIN_CHARACTERS are not checked: a name or a number is often the same in both languages, and too short to
+tell a language from.
 
 Your own term: ``/path/to/file.py:function`` in ``reward.terms``. It is taken to need a reference unless the file says
 ``function.needs_reference = False``. The file is also loaded on the login node, to check the data before launch, so
@@ -18,7 +24,11 @@ import functools
 import math
 import numbers
 
-from hfmt.rl_config import REWARD_TERMS
+from hfmt.rl_config import CHECKS, REWARD_TERMS
+from hfmt.rl_score_server import ask
+
+MIN_CHARACTERS = 20
+MIN_PROBABILITY = 0.5       # below this, GlotLID's answer counts as "can't tell"
 
 
 @functools.lru_cache(maxsize=None)
@@ -49,6 +59,27 @@ def length_ratio(source, hypothesis, reference):
     return min(lengths) / max(lengths)
 
 
+def comet_qe(source, hypothesis, reference):
+    """COMET-QE: a trained model's judgement of the translation from the source alone. An empty translation gets 0."""
+    return ask("comet", [[source, hypothesis]])[0] if hypothesis else 0.0
+
+
+def is_copied(source, hypothesis, reference, limit):
+    """Whether the translation's chrF against the *source* is above ``limit``. Not if the reference's is too: then the
+    source hardly needs translating."""
+    if min(len(source), len(hypothesis)) < MIN_CHARACTERS:
+        return False
+    return chrf("", hypothesis, source) > limit and not (reference and chrf("", reference, source) > limit)
+
+
+def is_wrong_language(hypothesis, target):
+    """Whether GlotLID finds another language than ``target`` (a label such as eng_Latn) more likely than not."""
+    if len(hypothesis) < MIN_CHARACTERS:
+        return False
+    label, probability = ask("language", [hypothesis])[0]
+    return label != target and probability >= MIN_PROBABILITY
+
+
 @functools.lru_cache(maxsize=None)
 def load_term(name):
     """``(function, needs_reference, label)`` of a term. The label is its name in the metrics."""
@@ -65,8 +96,9 @@ def load_term(name):
     return function, getattr(function, "needs_reference", True), function_name
 
 
-def combine(terms, source, hypothesis, reference):
-    """``{"score": the reward, <label>: value of each term used}`` for one translation. ``terms``: name -> weight."""
+def combine(terms, source, hypothesis, reference, target_language=None, max_source_copy=None):
+    """``{"score": the reward, <label>: value of each term used}`` for one translation, and 1 or 0 for each check that is
+    on (1: failed). ``terms``: name -> weight."""
     source, hypothesis = source.strip(), hypothesis.strip()
     has_reference = reference is not None and bool(reference.strip())
     values, total, used = {}, 0.0, 0.0
@@ -83,12 +115,24 @@ def combine(terms, source, hypothesis, reference):
         values[label] = float(value)
         used += weight
         score += weight * float(value)
-    if not values:
+    if not used:
         raise ValueError("a row without a reference, and no reward term that works without one "
                          "(set require_reference: true)")
-    return {"score": score * total / used, **values}
+    score = score * total / used
+    reference = reference.strip() if has_reference else None
+    checks = {}
+    if max_source_copy is not None:
+        checks["copied"] = is_copied(source, hypothesis, reference, max_source_copy)
+    if target_language is not None:
+        checks["wrong_language"] = is_wrong_language(hypothesis, target_language)
+    assert set(checks) <= set(CHECKS)
+    if any(checks.values()):
+        score = min(score, 0.0)
+    return {"score": score, **values, **{name: float(failed) for name, failed in checks.items()}}
 
 
-def compute_score(data_source, solution_str, ground_truth, extra_info=None, terms=None, **kwargs):
-    """The function verl calls (``reward.custom_reward_function``, with ``terms`` in its ``reward_kwargs``)."""
-    return combine(terms, extra_info["source"], solution_str, ground_truth)
+def compute_score(data_source, solution_str, ground_truth, extra_info=None, terms=None, target_language=None,
+                  max_source_copy=None, **kwargs):
+    """The function verl calls (``reward.custom_reward_function``; the arguments from ``terms`` on are its
+    ``reward_kwargs``)."""
+    return combine(terms, extra_info["source"], solution_str, ground_truth, target_language, max_source_copy)

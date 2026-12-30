@@ -98,7 +98,8 @@ def test_every_setting_reaches_verl():
     assert (ar.rollout.prompt_length, ar.rollout.response_length) == (1024, 256)
     assert ar.actor.ppo_max_token_len_per_gpu == ar.rollout.log_prob_max_token_len_per_gpu == 4096
     assert c.data.filter_overlong_prompts and c.data.apply_chat_template_kwargs.enable_thinking is False
-    assert c.reward.custom_reward_function.reward_kwargs.terms == {"sentence_bleu": 1.0}
+    assert c.reward.custom_reward_function.reward_kwargs == {"terms": {"sentence_bleu": 1.0}, "target_language": None,
+                                                             "max_source_copy": None}
     assert c.trainer.v1.trainer_mode == "sync"                            # the name under which RLTrainer is registered
     assert list(c.trainer.logger) == ["console", "file"] and c.trainer.log_val_generations == 0
     validate_config(config=c, use_reference_policy=need_reference_policy(c), use_critic=need_critic(c))

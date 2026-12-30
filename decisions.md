@@ -501,3 +501,6 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
   the run when a sample fails, which verl only logs.
 - **We open the W&B run, verl doesn't.** Its logger also uploads the run metadata and can upload prompts and translations.
 - **The result is full weights plus `decode.yaml`.** Test scores come from the same decoding code as for SFT, so they compare.
+- **COMET-QE and language identification run as servers of their own**, because COMET can't be installed with verl. They reuse the
+  environments of `dataset_preprocessing/`. Translations that copy the source or are in another language get reward 0: on
+  mmtc fr-en, COMET-QE gives an untranslated source 0.73 on average and a reference 0.80.

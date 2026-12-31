@@ -1,5 +1,7 @@
 # 19_verl_setup: todo
 
+Status: **complete** (2026-12-31), except group H (PPO), which is deferred: its open boxes stay open.
+
 From `plan.md` (v5, final). "[cluster]" = needs Slurm or a GPU; the developer runs it with commands given here at that time.
 Tests use made-up sentences only, and send nothing to W&B. Order: A to E in sequence; F and G each need only D; H is deferred.
 

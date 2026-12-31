@@ -1,6 +1,6 @@
 # 19_verl_setup: plan (v5, final)
 
-Status: **final** (2026-12-30). Groups A to G are built and in use, H (PPO) is deferred; progress in `todo.md`, measurements in `data.md`.
+Status: **complete** (2026-12-31). Groups A to G and I are built and in use; H (PPO) is deferred. Progress in `todo.md`, measurements in `data.md`.
 
 "Read" means found by reading the installed verl 0.10.0 (`env/hfmt-verl-0.10/`). "Suspected" means a run has to show it.
 

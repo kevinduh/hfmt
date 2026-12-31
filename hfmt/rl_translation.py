@@ -13,7 +13,7 @@ The run folder:
     server_<name>.log              logs of the reward's scoring servers (CometKiwi, language); no text
     metrics-K.jsonl                verl's training metrics of attempt K (a resumed run starts a new file)
     model/                         full weights of the best step, tokenizer, training_info.yaml
-    decode.yaml                    decode the test sets with it: bash egs/launch.sh inf <run folder>/decode.yaml
+    inf/<inf_name>/                test translations and scores: bash rl_egs/launch.sh inf <run folder>/rl_run_config.yaml
 
 Started again in a folder with checkpoints, it continues from the latest one.
 """
@@ -252,16 +252,6 @@ def training_info(cfg, run_dir, step):
             "dev_scores": {k: v for k, v in scores[step].items() if k != "step"}}
 
 
-def decode_experiment(cfg, run_dir):
-    """An experiment for ``egs/launch.sh inf`` that decodes the test sets with ``model/``, as SFT's are decoded."""
-    data = {"train": {"src": [], "trg": []}, "dev": {"src": [], "trg": []},          # inference doesn't read these
-            "test": OmegaConf.to_container(cfg.data.test)}
-    return {"defaults": ["config", {"override peft": "full_finetune" if cfg.lora is None else "lora_default"}, "_self_"],
-            "run_name": os.path.basename(run_dir), "output_root": os.path.dirname(run_dir),
-            "checkpoint": os.path.join(run_dir, "model"), "instruction": cfg.instruction, "data": data,
-            "decode": {"max_length": cfg.rollout.max_prompt_length, "max_new_tokens": cfg.rollout.max_new_tokens}}
-
-
 def finish_run(cfg, run_dir):
     """Copy the best step's weights to ``model/``, then remove the checkpoints. ``model/`` gets its name only once it is
     complete, so a job that dies here can simply be started again."""
@@ -278,10 +268,6 @@ def finish_run(cfg, run_dir):
     load_tokenizer(cfg.checkpoint).save_pretrained(partial)      # as merge_model.py: the starting checkpoint's own
     with open(os.path.join(partial, "training_info.yaml"), "w") as f:
         f.write(OmegaConf.to_yaml(OmegaConf.create(info)))
-    if cfg.data.test is not None and cfg.data.test.src:
-        with open(os.path.join(run_dir, "decode.yaml"), "w") as f:
-            f.write("# Decodes the test sets with this run's model/:  bash egs/launch.sh inf <this file>\n"
-                    + OmegaConf.to_yaml(OmegaConf.create(decode_experiment(cfg, run_dir))))
     os.rename(partial, model_dir)
     shutil.rmtree(os.path.join(run_dir, "checkpoints"))
     start = info["starting_checkpoint_metric"]

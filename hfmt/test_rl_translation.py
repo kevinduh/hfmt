@@ -1,4 +1,4 @@
-"""Tests for hfmt/rl_translation.py without verl (feature 19_verl_setup): dev scores, best step, model/, decode.yaml.
+"""Tests for hfmt/rl_translation.py without verl (feature 19_verl_setup): dev scores, best step, model/, inference.
 Made-up text; needs Qwen3-0.6B's tokenizer in the Hugging Face cache. In a core environment:
     HFMT_ROOT=$(pwd) python hfmt/test_rl_translation.py
 """
@@ -149,16 +149,64 @@ def test_finish_run_can_be_repeated_after_a_crash():
     assert not os.path.exists(f"{run_dir}/model/old") and os.path.exists(f"{run_dir}/model/model.safetensors")
 
 
-def test_decode_yaml_works_with_the_inference_launcher():
+def launch_inf(run_dir, *overrides, name="rl_run_config"):
+    """rl_grid's inf; returns (inf_config.yaml of inf/test, stdout)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        rl_grid.main([f"{run_dir}/{name}.yaml", *overrides], kind="inf")
+    return OmegaConf.load(f"{run_dir}/inf/test/inf_config.yaml"), out.getvalue()
+
+
+def inf_refused(message, run_dir, *overrides, **kwargs):
+    try:
+        launch_inf(run_dir, *overrides, **kwargs)
+    except SystemExit as e:
+        assert message in str(e), f"expected {message!r} in: {e}"
+        assert not os.path.exists(f"{run_dir}/inf")
+        return
+    raise AssertionError(f"not refused: {overrides}")
+
+
+def test_inf_decodes_the_trained_model():
     for lora, mode in (("default", "lora"), ("none", "full")):
-        run_dir = finished(f"lora={lora}", "rollout.max_new_tokens=99")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            grid.main(["--inf", f"{run_dir}/decode.yaml"])
-        cfg = OmegaConf.load(f"{run_dir}/base_ckpt_inf/test/inf_config.yaml")
-        assert (cfg.checkpoint, cfg.peft.mode, cfg.decode.max_new_tokens) == (f"{run_dir}/model", mode, 99)
-        assert cfg.instruction == "Translate French to English" and cfg.env.startswith("hfmt-core")
-        assert list(cfg.data.test.src) == ["/dummy/data/test.fr-en.fr"] and f"JOBS=({run_dir}/base_ckpt_inf/test)" in out.getvalue()
+        run_dir = finished(f"lora={lora}", "rollout.max_new_tokens=99", "rollout.max_prompt_length=777")
+        before = open(f"{run_dir}/rl_run_config.yaml").read()
+        os.remove(f"{os.path.dirname(run_dir)}/d.base.parquet")            # inference doesn't need the training data
+        cfg, printed = launch_inf(run_dir, "decode.num_beams=3")
+        assert (cfg.checkpoint, cfg.model_dir, cfg.peft.mode) == (f"{run_dir}/model", None, mode)
+        assert (cfg.decode.max_length, cfg.decode.max_new_tokens, cfg.decode.num_beams) == (777, 99, 3)
+        assert cfg.instruction == "Translate French to English" and cfg.env.startswith("hfmt-core")      # not verl's env
+        assert list(cfg.data.test.src) == ["/dummy/data/test.fr-en.fr"] and f"JOBS=({run_dir}/inf/test)" in printed
+        assert not os.path.exists(f"{run_dir}/base_ckpt_inf") and not os.path.exists(f"{run_dir}/decode.yaml")
+        assert open(f"{run_dir}/rl_run_config.yaml").read() == before
+
+
+def test_inf_uses_the_folder_the_run_is_in_now():
+    run_dir = finished()
+    moved = f"{os.path.dirname(run_dir)}/complete/rl_grpo"
+    os.makedirs(os.path.dirname(moved))
+    os.rename(run_dir, moved)
+    assert launch_inf(moved)[0].checkpoint == f"{moved}/model"
+
+
+def test_inf_test_files_from_the_command_line():
+    run_dir = finished()
+    saved = OmegaConf.load(f"{run_dir}/rl_run_config.yaml")
+    saved.data.test = None
+    OmegaConf.save(saved, f"{run_dir}/rl_run_config.yaml")
+    inf_refused("no test files", run_dir)
+    cfg, _ = launch_inf(run_dir, "data.test.src=[/x/a.fr,/x/b.fr]", "data.test.trg=[/x/a.en,null]")
+    assert list(cfg.data.test.src) == ["/x/a.fr", "/x/b.fr"] and list(cfg.data.test.trg) == ["/x/a.en", None]
+
+
+def test_inf_refusals():
+    _, unfinished = new_run()
+    inf_refused("no trained model", unfinished)
+    run_dir = finished()
+    inf_refused("comma lists", run_dir, "decode.num_beams=1,5")
+    inf_refused("rollout", run_dir, "rollout.max_new_tokens=5")            # an RL key, not an inference key
+    os.rename(f"{run_dir}/rl_run_config.yaml", f"{run_dir}/experiment.yaml")
+    inf_refused("takes a finished run's rl_run_config.yaml", run_dir, name="experiment")
 
 
 def test_a_config_saved_before_group_e_still_loads():

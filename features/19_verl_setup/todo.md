@@ -86,7 +86,7 @@ Not product code: scripts stay in this folder.
       then one prompt over `max_prompt_length` stops the training with an error. Log how many rows it drops, dev included.
 - [x] Best step: keep the best and latest checkpoint only (verl saves before it evaluates, so prune at the next save); at the end
       move the best to `model/`, with `training_info.yaml` and tokenizer.
-- [x] `decode.yaml` in the run folder.
+- [x] `decode.yaml` in the run folder (replaced by `launch.sh inf` in group J).
 - [x] A failed sample (reward error, generation error) or a missing dev sentence stops the run: verl logs it and goes on.
 - [x] Resume, after a requeue and by launching `rl_run_config.yaml`; an incomplete last checkpoint is skipped.
 - [x] [cluster] Before the first full fine-tune: `FULL_LRS="1e-5 1e-6" sbatch features/19_verl_setup/check_verl.sh`. Suspected
@@ -171,6 +171,16 @@ Not product code: scripts stay in this folder.
 - [x] verl's own advantage and loss functions give the hand-computed losses with both options; GSPO clips by a translation's mean ratio
       where GRPO clips single tokens; RLOO's loss is a fixed multiple of Dr. GRPO's.
 - [x] [cluster] 5 steps of each finish (H200).
+
+## J. Inference from the RL launcher (added on 2026-12-31)
+
+- [x] `rl_egs/launch.sh inf <run folder>/rl_run_config.yaml` -> `<run folder>/inf/<inf_name>/`; `rl_grid.main_inf`.
+- [x] Training no longer writes `decode.yaml`; docs.
+
+**Done when**
+- [x] `test_rl_translation.py`: the job decodes `model/`, not the starting checkpoint, in the core env, with the run's prompt and
+      length settings; unfinished runs, experiment yamls and grids are refused.
+- [ ] [cluster] On `rl_grpo_cometkiwi_aya` it gives the same `scores.json` numbers as `egs/launch.sh inf <run>/decode.yaml`.
 
 ## H. PPO (plan F6): deferred on 2026-12-30
 

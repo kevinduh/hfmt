@@ -500,7 +500,10 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
   compute, and the callback runs before the step it saves is evaluated. The subclass wraps a few methods and changes no training. It also stops
   the run when a sample fails, which verl only logs.
 - **We open the W&B run, verl doesn't.** Its logger also uploads the run metadata and can upload prompts and translations.
-- **The result is full weights plus `decode.yaml`.** Test scores come from the same decoding code as for SFT, so they compare.
+- **The result is full weights, decoded by SFT's inference job.** Test scores come from the same decoding code as for SFT, so they compare.
+  Since 2026-12-31 the command is `rl_egs/launch.sh inf <run>/rl_run_config.yaml`. Before, each run wrote a `decode.yaml` for
+  `egs/launch.sh inf`, whose output landed in `base_ckpt_inf/` and looked like the untrained model's. `rl_grid.py` does the
+  translation, so `grid.py` needs to know nothing about RL.
 - **CometKiwi and language identification run as servers of their own**, because COMET can't be installed with verl. They reuse the
   environments of `dataset_preprocessing/`. Translations that copy the source or are in another language get reward 0: on
   mmtc fr-en, CometKiwi gives an untranslated source 0.73 on average and a reference 0.80.

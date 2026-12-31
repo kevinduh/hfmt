@@ -1,7 +1,7 @@
 #!/bin/bash
 # Launch the RL steps from a login node (feature 19_verl_setup). The RL counterpart of egs/launch.sh, which it doesn't use.
 #
-#   bash rl_egs/launch.sh <data|score|train> <yaml> [overrides...]
+#   bash rl_egs/launch.sh <data|score|train|inf> <yaml> [overrides...]
 #
 # train: one job per grid point -> <output_root>/<run_name>[-<idx>]/ (output_root defaults to <experiment folder>/outputs)
 #   bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml
@@ -18,15 +18,18 @@
 # data with filter=<option of rl_conf/filter/>: picks from these scores -> <dataset>.<option>.parquet, for train_parquet
 #   bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/rl_grpo.yaml filter=medium
 #
+# inf: decode the test sets with a finished run's model/ -> <run folder>/inf/<inf_name>/ (test<i>.pred.trg, scores.json)
+#   bash rl_egs/launch.sh inf <run folder>/rl_run_config.yaml [overrides]     # as egs/launch.sh inf, e.g. decode.num_beams=5
+#
 # LOCAL=1 runs the jobs here, one after another (on a GPU node); DRYRUN=1 writes the run folders and prints the sbatch
 # command without submitting. HFMT_DATA_ROOT comes from the yaml folder's untracked local_setting.sh.
 set -eo pipefail
 
 # 1. Arguments: the kind, then the yaml (relative to the current dir or the repo root, or absolute).
-usage="usage: bash rl_egs/launch.sh <data|score|train> <yaml> [overrides...]"
+usage="usage: bash rl_egs/launch.sh <data|score|train|inf> <yaml> [overrides...]"
 kind=$1
 case "$kind" in
-    data|score|train) ;;
+    data|score|train|inf) ;;
     *) echo "$usage" >&2; exit 1 ;;
 esac
 shift
@@ -55,8 +58,9 @@ if [ "$kind" = data ]; then exec python -m hfmt.rl_data data "$yaml" "$@"; fi
 jobs=$(python -m hfmt.rl_grid "$kind" "$yaml" "$@")
 eval "$jobs"
 
-# 5. Run the jobs: job i (array task i) works on JOBS[i].
+# 5. Run the jobs: job i (array task i) works on JOBS[i]. Inference is the SFT side's job: no verl, no MPS.
 job=(rl_egs/job.sh "$kind")
+if [ "$kind" = inf ]; then job=(egs/job.sh inf); fi
 if [ -n "${LOCAL}" ]; then
     for i in "${!JOBS[@]}"; do
         log="${JOBS[$i]}/local.log"

@@ -83,7 +83,7 @@ bash rl_egs/launch.sh data   rl_egs/mmtc/fr-en/rl_grpo.yaml         # once per d
 bash rl_egs/launch.sh score  rl_egs/mmtc/fr-en/rl_grpo.yaml         # optional, GPU: difficulty for its checkpoint
 bash rl_egs/launch.sh data rl_egs/mmtc/fr-en/rl_grpo.yaml filter=<option>   # optional -> dataset.<option>.parquet
 bash rl_egs/launch.sh train  rl_egs/mmtc/fr-en/rl_grpo.yaml         # many: runs on those files
-bash egs/launch.sh    inf    <RL run>/decode.yaml                   # existing; decodes the RL model as SFT decodes
+bash rl_egs/launch.sh inf    <RL run>/rl_run_config.yaml            # decodes the RL model as SFT decodes
 ```
 
 ```yaml
@@ -96,8 +96,8 @@ train_parquet: dataset.base.parquet       # or a filtered one
 dev_parquet: dataset.dev.parquet          # never trained on: chooses the best step
 ```
 
-`decode.yaml` is an ordinary small experiment yaml that the RL run writes into its own folder. Test scores then come from the
-same code and environment as every SFT score. `model/` can also be the `checkpoint:` of another SFT round.
+`inf` turns the run's config into an ordinary inference config and starts `egs/job.sh inf` (until 2026-12-31 the run wrote a
+`decode.yaml` for `egs/launch.sh inf` instead). Test scores then come from the same code and environment as every SFT score. `model/` can also be the `checkpoint:` of another SFT round.
 
 ### 3. Parquet files
 
@@ -201,7 +201,7 @@ and decoded dev outputs hold dataset text and are gitignored.
   sentences; includes the W&B check of §7.
 - **B. Config and launcher:** `rl_conf/`, schema, `rl_grid.py`, `launch.sh`, `job.sh`, isolation tests.
 - **C. Parquet files and rewards:** `launch.sh data`; BLEU, chrF, length; prompts compared with SFT's token by token.
-- **D. GRPO end to end:** train, best step, `model/`, `decode.yaml`, resume; a trial on mmtc fr-en.
+- **D. GRPO end to end:** train, best step, `model/`, inference, resume; a trial on mmtc fr-en.
 - **E. CometKiwi:** environment, server, combined reward.
 - **F. Difficulty scoring and filter.**
 - **G. Dr. GRPO and DAPO.**

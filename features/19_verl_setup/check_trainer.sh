@@ -41,8 +41,8 @@ for name in control failing; do
 done
 
 run=$out/control
-[ -f "$run/model/training_info.yaml" ] && [ -f "$run/decode.yaml" ] && [ ! -e "$run/checkpoints" ]
-result $? "control: the run finished with model/ and decode.yaml, and its checkpoints are gone"
+[ -f "$run/model/training_info.yaml" ] && [ ! -e "$run/checkpoints" ]
+result $? "control: the run finished with model/, and its checkpoints are gone"
 [ "$(wc -l < "$run/dev_scores.jsonl")" = 3 ] && [ "$(grep -c '"rows": 16' "$run/dev_scores.jsonl")" = 3 ]
 result $? "control: three evaluations of all 16 dev sentences"
 grep -rqa "sp_bleu" "$run"/wandb/; result $? "control: W&B's files hold the dev scores"

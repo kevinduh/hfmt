@@ -8,6 +8,9 @@ The RL counterpart of grid.py, with the same grid rules, output and folder names
       Continue a run that stopped, from its last checkpoint. Writes nothing.
   launch.sh score <experiment.yaml> [overrides]                 ->  main_score
       One job that scores the training sources: <output_root>/scores/<score name>/rl_run_config.yaml.
+  launch.sh inf <run folder>/rl_run_config.yaml [overrides]     ->  main_inf
+      Decode the test sets with a finished run's model/: <run folder>/inf/<inf_name>/inf_config.yaml, an ordinary
+      inference config (conf/, hydra_config.py) for egs/job.sh inf. Overrides are that config's keys, as for SFT.
 
 A run folder keeps verl's checkpoints in checkpoints/. verl continues from what it finds there, so an experiment yaml
 is refused when its folder has some: that would silently mix two runs.
@@ -17,6 +20,7 @@ stdout is bash for launch.sh (JOBS, SBATCH_ARGS); messages go to stderr.
 
 import os
 import sys
+import tempfile
 
 from hydra import compose, initialize_config_dir
 from hydra._internal.core_plugins.basic_sweeper import BasicSweeper
@@ -275,6 +279,38 @@ def main_score(exp_dir, exp_name, args, parsed, parser):
     grid._print_jobs([job_dir], cfg.slurm, f"score_{cfg.score.name}", os.path.join(job_dir, "slurm-%A.out"))
 
 
+def inference_experiment(cfg, run_dir):
+    """The experiment for grid.py's checks that decodes with ``run_dir``'s ``model/``. ``env`` and ``slurm`` stay
+    inference's own defaults: the run's are for verl. ``model/`` holds full weights also after LoRA training, so it is
+    the ``checkpoint``, and the peft option only sets the precision: bf16 after LoRA, fp32 after a full fine-tune."""
+    data = {"train": {"src": [], "trg": []}, "dev": {"src": [], "trg": []}}     # inference doesn't read these
+    # Without test files, an empty block: Hydra can't override keys inside a null one.
+    data["test"] = {"src": []} if cfg.data.get("test") is None else OmegaConf.to_container(cfg.data.test)
+    return {"defaults": ["config", {"override peft": "full_finetune" if cfg.get("lora") is None else "lora_default"}, "_self_"],
+            "run_name": os.path.basename(run_dir), "output_root": os.path.dirname(run_dir),
+            "checkpoint": os.path.join(run_dir, "model"), "instruction": cfg.instruction, "data": data,
+            "decode": {"max_length": cfg.rollout.max_prompt_length, "max_new_tokens": cfg.rollout.max_new_tokens}}
+
+
+def main_inf(run_dir, args, parsed):
+    """Prepare one inference job that decodes the test sets with the run's ``model/``, as SFT runs are decoded."""
+    if any(o.is_sweep_override() for o in parsed):
+        sys.exit("rl_grid: inf: comma lists aren't allowed (one model per call; loop in the shell)")
+    if not os.path.isdir(os.path.join(run_dir, "model")):
+        sys.exit(f"rl_grid: inf: no trained model in {run_dir}/model (a run not finished yet?)")
+    experiment = inference_experiment(OmegaConf.load(os.path.join(run_dir, f"{SAVED}.yaml")), run_dir)
+    grid.register_configs()              # inference's schema, beside ours
+    with tempfile.TemporaryDirectory() as folder:       # Hydra composes files only
+        OmegaConf.save(OmegaConf.create(experiment), os.path.join(folder, "rl_inference.yaml"))
+        cfg = grid._compose_checked(folder, "rl_inference", args)
+    if cfg.data.test is None or not cfg.data.test.src:
+        sys.exit("rl_grid: inf: the run has no test files; give some: 'data.test.src=[/path/x]' 'data.test.trg=[/path/y]'")
+    inf_dir = os.path.join(run_dir, "inf", cfg.inf_name)
+    grid._save(inf_dir, grid.INF_SAVED, cfg, grid._git_rev())
+    grid._log(f"  0: {inf_dir}")
+    grid._print_jobs([inf_dir], cfg.slurm, f"{os.path.basename(run_dir)}-inf", os.path.join(inf_dir, "slurm-%A.out"))
+
+
 def main(argv, kind="train"):
     """``<yaml> [overrides...]``"""
     exp_path, args = os.path.abspath(argv[0]), argv[1:]
@@ -288,6 +324,11 @@ def main(argv, kind="train"):
     register_configs()
     parser = OverridesParser.create()
     parsed = parser.parse_overrides(args)
+    if kind == "inf":
+        if exp_name != SAVED:
+            sys.exit(f"rl_grid: inf takes a finished run's {SAVED}.yaml; to decode a checkpoint that RL didn't train, use "
+                     "egs/launch.sh inf")
+        return main_inf(exp_dir, args, parsed)
     if kind == "score":
         if exp_name == SAVED:
             sys.exit("rl_grid: score takes an experiment yaml; the same launch again continues a job that stopped")

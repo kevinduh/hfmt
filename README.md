@@ -373,7 +373,7 @@ bash install/install_env.sh hfmt-verl-0.10                                  # on
 cp rl_egs/mmtc/fr-en/local_setting.sh.example rl_egs/mmtc/fr-en/local_setting.sh    # once; set HFMT_DATA_ROOT
 bash rl_egs/launch.sh data  rl_egs/mmtc/fr-en/rl_grpo.yaml                  # once per dataset: text -> parquet
 bash rl_egs/launch.sh train rl_egs/mmtc/fr-en/rl_grpo.yaml [overrides]
-bash egs/launch.sh inf rl_egs/mmtc/fr-en/outputs/rl_grpo/decode.yaml        # decode the test sets with the result
+bash rl_egs/launch.sh inf  rl_egs/mmtc/fr-en/outputs/rl_grpo/rl_run_config.yaml   # decode the test sets with the result
 ```
 
 **The experiment yaml** sets `run_name`, `checkpoint` (a downloaded model, or an absolute path to a merged SFT run's
@@ -491,7 +491,7 @@ spread too.
 | File | What it is |
 |---|---|
 | `model/` | full weights of the best step (LoRA merged), a checkpoint for inference, SFT or another RL run; `training_info.yaml` says which step and how it scored |
-| `decode.yaml` | experiment yaml that decodes the test sets with `model/`, into `base_ckpt_inf/` |
+| `inf/<inf_name>/` | test translations and `scores.json`, once `launch.sh inf` has run (below) |
 | `dev_scores.jsonl` | dev BLEU, chrF, TER and rewards per evaluated step; step 0 is the starting checkpoint |
 | `dev/<step>.jsonl` | the dev translations, with source and reference |
 | `server_<name>.log` | logs of the CometKiwi and language servers: counts and times, no text |
@@ -500,6 +500,12 @@ spread too.
 
 The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf`, `cometkiwi` or `reward`). The starting checkpoint
 isn't a candidate; the log warns if no step beats it.
+
+**Inference.** `bash rl_egs/launch.sh inf <run folder>/rl_run_config.yaml [overrides]` decodes the test sets with the run's `model/` into
+`<run folder>/inf/<inf_name>/`. It is the same job as an SFT run's inference, so the scores compare, and it takes the same overrides (see
+"Inference" above), e.g. `decode.num_beams=5 inf_name=beam5` or other test files. To score the model before RL, decode the starting checkpoint
+with `egs/launch.sh inf`. Runs from before 2026-12-31 also hold a `decode.yaml`: `egs/launch.sh inf` on it decodes the same trained
+`model/`, but into a folder named `base_ckpt_inf/`.
 
 **Resume.** A job that Slurm requeues continues from its latest checkpoint. After a cancellation or a time limit, launch the
 saved config: `bash rl_egs/launch.sh train <run folder>/rl_run_config.yaml` (only `slurm.*` may change).

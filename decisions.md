@@ -501,9 +501,9 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
   the run when a sample fails, which verl only logs.
 - **We open the W&B run, verl doesn't.** Its logger also uploads the run metadata and can upload prompts and translations.
 - **The result is full weights plus `decode.yaml`.** Test scores come from the same decoding code as for SFT, so they compare.
-- **COMET-QE and language identification run as servers of their own**, because COMET can't be installed with verl. They reuse the
+- **CometKiwi and language identification run as servers of their own**, because COMET can't be installed with verl. They reuse the
   environments of `dataset_preprocessing/`. Translations that copy the source or are in another language get reward 0: on
-  mmtc fr-en, COMET-QE gives an untranslated source 0.73 on average and a reference 0.80.
+  mmtc fr-en, CometKiwi gives an untranslated source 0.73 on average and a reference 0.80.
 - **Difficulty filter: two commands and shares.** `score` is a GPU job per checkpoint, `data filter=` takes seconds, so thresholds can be
   tried freely. They are shares of the scored sources and so mean the same for every reward. A filter is applied only when it is
   asked for, never because scores happen to exist.

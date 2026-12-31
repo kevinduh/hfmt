@@ -2,12 +2,12 @@
 
 On a GPU node, from the repo root:
     dataset_preprocessing/steps/comet_quality/env/bin/python features/19_verl_setup/check_scores.py comet
-        COMET-QE called directly against COMET's own predict, on made-up pairs; speed per batch size; memory
+        CometKiwi called directly against COMET's own predict, on made-up pairs; speed per batch size; memory
     env/hfmt-core-tfmr-5.18/bin/python features/19_verl_setup/check_scores.py servers <parquet with references>
         both servers through sockets, 128 requests at a time as verl sends them; then, on the parquet file's rows, how
         often the reward's checks fail for the references (should be never) and for the copied sources (should be always)
     env/hfmt-core-tfmr-5.18/bin/python features/19_verl_setup/check_scores.py spread <rollout_data_dir> <parquet> <instruction>
-        how much sentence BLEU and COMET-QE vary among the samples of one source, for choosing their weights
+        how much sentence BLEU and CometKiwi vary among the samples of one source, for choosing their weights
 """
 
 import os
@@ -93,10 +93,10 @@ def check_servers(path):
             for limit in (0.6, 0.7, 0.8, 0.9):
                 print(f"max_source_copy {limit}: {sum(o > limit for o in overlap)} references above it")
             start = time.time()
-            scores = list(pool.map(lambda pair: R.comet_qe(*pair, None), zip(sources, references)))
-            print(f"COMET-QE of {len(rows)} rows in {time.time() - start:.1f} s: mean {sum(scores) / len(scores):.3f}")
-            copied = list(pool.map(lambda s: R.comet_qe(s, s, None), sources))
-            print(f"COMET-QE of the sources as their own translation: mean {sum(copied) / len(copied):.3f}; "
+            scores = list(pool.map(lambda pair: R.cometkiwi(*pair, None), zip(sources, references)))
+            print(f"CometKiwi of {len(rows)} rows in {time.time() - start:.1f} s: mean {sum(scores) / len(scores):.3f}")
+            copied = list(pool.map(lambda s: R.cometkiwi(s, s, None), sources))
+            print(f"CometKiwi of the sources as their own translation: mean {sum(copied) / len(copied):.3f}; "
                   f"above the reference's in {sum(c > s for c, s in zip(copied, scores))} rows")
     for name in ("comet", "language"):
         print(f"server_{name}.log: {open(f'{log_dir}/server_{name}.log').read().strip().splitlines()[-1]}")
@@ -118,7 +118,7 @@ def check_spread(folder, path, instruction):
             assert source in known, "a prompt's source is not in the parquet file"
             groups.setdefault((file, row["uid"].split("_")[0]), []).append((source, row["output"], row["gts"], row["score"]))
     samples = [sample for group in groups.values() for sample in group]
-    terms = {"sentence_bleu": 0.5, "comet_qe": 0.5}
+    terms = {"sentence_bleu": 0.5, "cometkiwi": 0.5}
     with S.servers({"comet": COMET, "language": S.glotlid_path()}, tempfile.mkdtemp()), ThreadPoolExecutor(64) as pool:
         scored = list(pool.map(lambda x: R.combine(terms, *x[:3], "eng_Latn", 0.8), samples))
     result(max(abs(r["score"] - x[3]) for r, x in zip(scored, samples)) < 0.01, "the recomputed rewards equal those of the run")

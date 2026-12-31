@@ -18,9 +18,9 @@ from hfmt.hydra_config import SlurmConfig, TestSet, WandbConfig
 
 ALGORITHMS = ("grpo", "drgrpo", "dapo")
 # The rewards of rl_rewards.py, and whether each needs a reference translation.
-REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True, "comet_qe": False}
+REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True, "cometkiwi": False}
 CHECKS = ("copied", "wrong_language")      # names of the reward's checks in the metrics
-DEV_METRICS = ("bleu", "chrf", "comet_qe", "reward")
+DEV_METRICS = ("bleu", "chrf", "cometkiwi", "reward")
 LR_SCHEDULERS = ("constant", "cosine")
 
 
@@ -67,7 +67,7 @@ class RewardConfig:
     # name -> weight; a name of REWARD_TERMS, or "/path/to/file.py:function". Terms that an experiment yaml lists are
     # added to those of its reward option. Weight 0: computed and logged only.
     terms: Dict[str, float] = MISSING
-    comet_model: str = MISSING  # for the term comet_qe: a reference-free COMET checkpoint
+    comet_model: str = MISSING  # for the term cometkiwi: a reference-free COMET checkpoint
     # Checks that set a translation's reward to 0; null = off.
     max_source_copy: Optional[float] = None  # its chrF against the source, 0 to 1, is above this
     target_language: Optional[str] = None  # GlotLID finds another language than this label, e.g. eng_Latn
@@ -221,8 +221,8 @@ def _check_reward(cfg) -> None:
         raise ValueError(f"reward.max_source_copy={copy}: must be between 0 and 1, or null")
     if language is not None and not re.fullmatch("[a-z]{3}_[A-Z][a-z]{3}", language):
         raise ValueError(f"reward.target_language={language}: must be a GlotLID label such as eng_Latn or cmn_Hani, or null")
-    if cfg.train.metric_for_best_model == "comet_qe" and "comet_qe" not in cfg.reward.terms:
-        raise ValueError("train.metric_for_best_model=comet_qe needs the term comet_qe in reward.terms (weight 0 is enough)")
+    if cfg.train.metric_for_best_model == "cometkiwi" and "cometkiwi" not in cfg.reward.terms:
+        raise ValueError("train.metric_for_best_model=cometkiwi needs the term cometkiwi in reward.terms (weight 0 is enough)")
 
 
 def _check_score_and_filter(cfg) -> None:

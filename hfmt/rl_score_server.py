@@ -1,4 +1,4 @@
-"""Scoring servers for the RL reward (feature 19_verl_setup): COMET-QE on the GPU, language identification on the CPU.
+"""Scoring servers for the RL reward (feature 19_verl_setup): CometKiwi on the GPU, language identification on the CPU.
 
 Both need packages that can't be in verl's environment, so each runs as a process of its own, in an environment of
 dataset_preprocessing/. rl_translation.py starts the ones the reward needs (``servers``) and stops them at the end;
@@ -211,7 +211,7 @@ def python_of(name):
 def needed_servers(cfg):
     """The scoring servers that the reward uses: name -> model."""
     models = {}
-    if "comet_qe" in cfg.reward.terms:
+    if "cometkiwi" in cfg.reward.terms:
         models["comet"] = cfg.reward.comet_model
     if cfg.reward.target_language is not None:
         models["language"] = glotlid_path()

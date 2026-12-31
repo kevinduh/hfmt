@@ -1,7 +1,7 @@
 # 19_verl_setup: todo
 
 From `plan.md` (v5, final). "[cluster]" = needs Slurm or a GPU; the developer runs it with commands given here at that time.
-Tests use made-up sentences only, and send nothing to W&B. Order: A to E in sequence; F and G each need only D; H is last.
+Tests use made-up sentences only, and send nothing to W&B. Order: A to E in sequence; F and G each need only D; H is deferred.
 
 ## A. Smoke test of verl on our grid (plan "What we know already", §5, §7)
 
@@ -105,23 +105,23 @@ Not product code: scripts stay in this folder.
 - [x] [cluster] A longer trial reports test BLEU/chrF next to its starting checkpoint's, decoded the same way. (Better scores
       are not required: mmtc is a trial.)
 
-## E. COMET-QE (plan §4)
+## E. CometKiwi (plan §4)
 
 - [x] [cluster] Install `comet_quality` (`dataset_preprocessing/install.sh`), with the checks of `CLAUDE.md` in their order.
 - [x] `rl_score_server.py`: `wmt22-cometkiwi-da` (name in the config) and GlotLID; batches requests; listens on a Unix socket; logs no
       text.
 - [x] `rl_translation.py` starts it when the reward needs it, waits until it answers, and stops it at the end; its death fails the job.
-- [x] `comet_qe` reward term; `reward/{cometqe,bleu_cometqe}` options; COMET-QE as a best-step metric.
-- [x] Checks for copied and wrong-language translations; weights of `bleu_cometqe` from the measured spread; docs.
+- [x] `cometkiwi` reward term; `reward/{cometkiwi,bleu_cometkiwi}` options; CometKiwi as a best-step metric.
+- [x] Checks for copied and wrong-language translations; weights of `bleu_cometkiwi` from the measured spread; docs.
 - [x] [cluster] Measure memory and seconds per step on one A100 (job 1502343): fits in 40 GB with vLLM's share of 0.4, so it stays.
 
 **Done when**
 - [x] Server test with a stand-in model: concurrent requests get their own scores, in order; an error reaches the caller.
 - [x] [cluster] Server scores equal COMET's own `predict` on made-up pairs, and a good translation beats a wrong one.
-- [x] [cluster] A 5-step `bleu_cometqe` run finishes on one A100 with a set that mixes rows with and without references, and a
-      `cometqe` run with a set that has none.
+- [x] [cluster] A 5-step `bleu_cometkiwi` run finishes on one A100 with a set that mixes rows with and without references, and a
+      `cometkiwi` run with a set that has none.
 - [x] [cluster] No server process is left after the job, also after `scancel` (a cancelled job step on the H200: no process, 0 MiB).
-- Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. On the A100 only `rl_grpo_cometqe.yaml` ran
+- Done on an H200 with `check_comet_runs.sh`: both 5-step runs, memory, seconds per step. On the A100 only `rl_grpo_cometkiwi.yaml` ran
   (all rows with references); the mixed set and the one without references ran on the H200 only.
 
 ## F. Difficulty scoring and filter (plan "Group F in detail")
@@ -158,8 +158,11 @@ Not product code: scripts stay in this folder.
       values and differ from `grpo`'s.
 - [x] A made-up queue where every source has equal rewards: DAPO stops at its limit.
 - [x] [cluster] 5 steps of each finish (`check_algos.sh`, H200).
+- [x] [cluster] 200 steps of each, with test decodes (`p19g_compare`, data.md).
 
-## H. PPO (plan F6)
+## H. PPO (plan F6): deferred on 2026-12-30
+
+Not being built; the reasons are in `plan.md`, "Out of scope". The steps stay here in case it is taken up again.
 
 - [ ] `algo/ppo.yaml` with `env: hfmt-verl-0.10-full`; critic settings.
 - [ ] Refuse checkpoints whose model type has no token-classification class, with a clear message.

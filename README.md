@@ -386,26 +386,82 @@ with verl's own names; they are applied last.
 
 * `grpo` (default). Start here.
 * `drgrpo` (Dr. GRPO): GRPO blows up small differences: a source whose translations score 0.70 and 0.71 counts as much as one with
-  0.2 and 0.9. Dr. GRPO doesn't, so noise in the reward matters less. Try it with COMET-QE, whose differences are small.
+  0.2 and 0.9. Dr. GRPO doesn't, so noise in the reward matters less. Try it with CometKiwi, whose differences are small.
 * `dapo`: replaces sources whose translations all get the same reward, from which nothing can be learned. Before training there are few of
   them; they become many once the model has settled on one translation per source, so it is for longer runs. Such steps take a little longer.
   `algo.max_replaced` (4) limits the replacing to 4 times `train.sources_per_step` per step; the log says when it is reached.
 
-**Rewards** are `reward.terms`, a weighted sum of `sentence_bleu`, `chrf`, `length_ratio`, `comet_qe` or your own function
-(`/path/to/file.py:function`). Options: `reward=bleu` (default), `chrf`, `cometqe`, `bleu_cometqe`. A term with weight 0 is
-only logged. On a row without a reference, the terms that need one are left out; every row needs at least one term that works.
+**Rewards** (`reward=<option>`, `hfmt/rl_rewards.py`). Every sampled translation gets one number, a weighted sum of terms:
 
-`comet_qe` judges a translation from the source alone, so it needs no references. It runs in an environment of its own
-(`bash dataset_preprocessing/install.sh comet_quality`) on the same GPU. A model can learn to please it without
-translating, so two checks set the reward of such a translation to 0:
+```
+reward = w1 * term1 + w2 * term2 + ...        the weights are reward.terms
+reward = 0                                    if a check fails (below)
+```
 
-* `reward.max_source_copy` (0.8 in the COMET-QE options): it repeats the source.
-* `reward.target_language=eng_Latn` (set it in the experiment): it is in another language, according to GlotLID. This needs
-  `bash dataset_preprocessing/install.sh cpu` and
-  `hf download cis-lmu/glotlid model_v4.bin --revision 239893c93463dda1119e118891efe60ccf0062bf`.
+| Option | Reward | Needs a reference | Copy check |
+|---|---|---|---|
+| `bleu` (default) | `sentence_bleu` | yes | off |
+| `chrf` | `chrf` | yes | off |
+| `cometkiwi` | `cometkiwi` | no | on (0.8) |
+| `bleu_cometkiwi` | `0.35 * sentence_bleu + 0.65 * cometkiwi`; without a reference `cometkiwi` | no, but used where there is one | on (0.8) |
 
-`rl_egs/mmtc/fr-en/rl_grpo_cometqe.yaml` is an example. In `dev_scores.jsonl`, watch `share_copied`, `share_wrong_language`
-and, where there are references, BLEU.
+The language check is off in all of them until the experiment sets `reward.target_language`. `rl_grpo_cometkiwi.yaml` in `rl_egs/mmtc/fr-en/`
+is an example; despite its name it uses `bleu_cometkiwi`.
+
+*The terms.* Higher is better, and each is about 0 to 1:
+
+| Term | What it is | Compares the translation with |
+|---|---|---|
+| `sentence_bleu` | sacrebleu's smoothed sentence BLEU / 100, `flores200` tokenization (as our `sp_bleu`) | the reference |
+| `chrf` | sacrebleu's sentence chrF / 100 | the reference |
+| `length_ratio` | shorter length / longer length, in characters; in no option, add it against run-on output | the reference |
+| `cometkiwi` | the score of `reward.comet_model` (`wmt22-cometkiwi-da`), a model trained on human ratings; 0 for an empty translation | the source only |
+| `/path/to/file.py:function` | your own `function(source, translation, reference)`; needs a reference unless the file sets `function.needs_reference = False` | |
+
+*Weights.* `bleu_cometkiwi` has 0.35 and 0.65 because BLEU varies about twice as much as CometKiwi among the translations of one source, so
+both have about the same influence. Terms listed in an experiment yaml are **added** to those of the option; set a term of the option
+to 0 to take it out. The command line can only change the weights of terms that are already there. A term with weight 0 is computed and
+logged, and doesn't count. For example, chrF instead of BLEU, and a little length ratio:
+
+```yaml
+reward:
+  terms: {sentence_bleu: 0, chrf: 0.8, length_ratio: 0.2}     # with `override reward: bleu`
+```
+
+*Rows without a reference.* The terms that need one are left out, and the rest is scaled up to the same total weight:
+`reward = (sum of the usable w * term) * (sum of all w) / (sum of the usable w)`. A row must have a usable term with a weight above 0, or the launch is
+refused; `require_reference: true` leaves such rows out instead.
+
+*Checks.* A model can learn to please CometKiwi without translating. A failed check makes the reward 0 (a reward that is already negative stays):
+
+* `reward.max_source_copy=0.8` (`null` = off): the translation's chrF against the *source* is above 0.8, so it repeats the source. Not
+  counted if the reference's chrF against the source is above 0.8 too. This is the only use of the reference with `cometkiwi`.
+* `reward.target_language=eng_Latn` (a GlotLID label; `null` = off): GlotLID finds another language, with a probability of at least 0.5.
+
+Translations under 20 characters pass both checks, as names and numbers are often the same in both languages; a source under 20 characters
+also passes the copy check.
+
+*Example:* a translation with sentence BLEU 0.40 and CometKiwi 0.80.
+
+| Setting | Reward |
+|---|---|
+| `reward=bleu` | 0.40 |
+| `reward=cometkiwi` | 0.80 |
+| `reward=bleu_cometkiwi` | 0.35 * 0.40 + 0.65 * 0.80 = 0.66 |
+| the same, row without a reference | (0.65 * 0.80) * 1.00 / 0.65 = 0.80 |
+| the same, with `reward.terms.sentence_bleu=0.5 reward.terms.cometkiwi=0.5` | 0.60 |
+| `reward=bleu_cometkiwi`, a check fails | 0 |
+
+*What the algorithm makes of it.* Only differences among the `n` translations of one source count: GRPO and DAPO use
+`(reward - mean) / standard deviation` within the source, Dr. GRPO `reward - mean`. So a source that is hard for all its translations isn't
+a disadvantage, and the total of the weights matters only with Dr. GRPO.
+
+*Installing.* `cometkiwi` runs in an environment of its own on the same GPU: `bash dataset_preprocessing/install.sh comet_quality`. The language
+check needs `bash dataset_preprocessing/install.sh cpu` and
+`hf download cis-lmu/glotlid model_v4.bin --revision 239893c93463dda1119e118891efe60ccf0062bf`.
+
+*What to watch* in `dev_scores.jsonl`: `reward`, `reward_<term>`, `share_copied`, `share_wrong_language` and, where there are references, BLEU.
+The best step is chosen by dev BLEU also when BLEU isn't in the reward (`train.metric_for_best_model`; dev data without references needs `reward` or `cometkiwi`).
 
 **Difficulty filter (optional).** GRPO learns only from sources whose translations differ in quality. To train on those:
 
@@ -432,11 +488,11 @@ spread too.
 | `decode.yaml` | experiment yaml that decodes the test sets with `model/`, into `base_ckpt_inf/` |
 | `dev_scores.jsonl` | dev BLEU, chrF, TER and rewards per evaluated step; step 0 is the starting checkpoint |
 | `dev/<step>.jsonl` | the dev translations, with source and reference |
-| `server_<name>.log` | logs of the COMET-QE and language servers: counts and times, no text |
+| `server_<name>.log` | logs of the CometKiwi and language servers: counts and times, no text |
 | `metrics-<k>.jsonl` | verl's training metrics, one file per attempt |
 | `checkpoints/` | the best and the latest step, removed once `model/` is complete |
 
-The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf`, `comet_qe` or `reward`). The starting checkpoint
+The best step is the one with the highest dev `train.metric_for_best_model` (`bleu`, `chrf`, `cometkiwi` or `reward`). The starting checkpoint
 isn't a candidate; the log warns if no step beats it.
 
 **Resume.** A job that Slurm requeues continues from its latest checkpoint. After a cancellation or a time limit, launch the

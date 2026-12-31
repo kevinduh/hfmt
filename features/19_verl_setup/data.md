@@ -56,24 +56,24 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
 
   The samples become alike: entropy per token falls from 0.66 to 0.09 (1e-5) and 0.06 (1e-4) by step 200.
 
-## Group E: COMET-QE on an H200 (2026-12-30)
+## Group E: CometKiwi on an H200 (2026-12-30)
 
 - **`check_scores.py comet`:** the direct call equals COMET's `predict` (512 made-up pairs, largest difference 0.00000). 3,200 pairs
   per second at batch size 64, no faster above; 2.6 GiB.
-- **`check_scores.py servers`**, mmtc dev (2,000 rows): COMET-QE of the references 0.803, of the sources as their own translation
+- **`check_scores.py servers`**, mmtc dev (2,000 rows): CometKiwi of the references 0.803, of the sources as their own translation
   0.734, higher than the reference's in 392 rows. GlotLID calls 2 references and 1,937 of 1,981 checked sources "not English".
   Overlap of reference and source (chrF): median 0.30, 99 % 0.74; 10 references are above 0.8.
-- **`check_comet_runs.sh`:** 5 steps each of BLEU + COMET-QE with a third of the references missing, COMET-QE without any, and
-  `rl_grpo_cometqe.yaml` from the merged Qwen3.5-2B: all finish, no server is left. The last one: about 25 s per step (20 s without
-  COMET-QE), at most 70.8 GB of GPU memory, of which vLLM's 40 % are 56 GB.
-- **Spread among the 8 samples of a source** (320 sources, merged Qwen3.5-2B): sentence BLEU 0.120, COMET-QE 0.064, correlation 0.32.
+- **`check_comet_runs.sh`:** 5 steps each of BLEU + CometKiwi with a third of the references missing, CometKiwi without any, and
+  `rl_grpo_cometkiwi.yaml` from the merged Qwen3.5-2B: all finish, no server is left. The last one: about 25 s per step (20 s without
+  CometKiwi), at most 70.8 GB of GPU memory, of which vLLM's 40 % are 56 GB.
+- **Spread among the 8 samples of a source** (320 sources, merged Qwen3.5-2B): sentence BLEU 0.120, CometKiwi 0.064, correlation 0.32.
   So 0.35 / 0.65 gives both the same influence. Of 2,560 samples, 1 was a copy and 26 were in another language.
-- **A100, 40 GB** (job 1502343, `rl_grpo_cometqe.yaml`, 5 steps): finishes; about 37 s per step. The trainer alone reserves 34 GB, so there is
+- **A100, 40 GB** (job 1502343, `rl_grpo_cometkiwi.yaml`, 5 steps): finishes; about 37 s per step. The trainer alone reserves 34 GB, so there is
   little room for longer sentences: then lower `train.max_tokens_per_pass`.
 
 ## Group F: difficulty filter on an H200 (2026-12-30)
 
-`check_filter.sh`, mmtc fr-en train (2,485 sources), merged Qwen3.5-2B, reward `bleu_cometqe`, 8 samples per source:
+`check_filter.sh`, mmtc fr-en train (2,485 sources), merged Qwen3.5-2B, reward `bleu_cometkiwi`, 8 samples per source:
 
 - Prompts equal verl's token by token (1,000 of 1,000).
 - Scoring: 44 s for 2,485 sources (56 per second), 2 to 3 minutes with start-up; at most 90 GB of GPU memory (vLLM's share is 60 %).
@@ -94,3 +94,19 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
 - **Dr. GRPO** from the merged SFT model: 20 s per step, as GRPO. Gradient norm 0.016 to 0.019, against 0.20 for GRPO's first step.
 - **DAPO** from the 1e-4 trial's `model/`: 15 to 24 sources replaced per step, 17 to 25 % of those sampled; the limit of 256 is far off. 21 to 23 s
   per step. Before RL only 0.4 % of the sources have equal rewards (group F's scores), so there DAPO is nearly GRPO.
+- **`p19g_compare`** (200 steps each, one run per algorithm, `rl_grpo_cometkiwi.yaml`: BLEU + CometKiwi, LoRA, lr 1e-5, from the merged SFT
+  model; dev = mmtc dev, test decoded by hfmt):
+
+  | | best step | dev BLEU | CometKiwi | BLEU at 200 | CometKiwi at 200 | test BLEU | chrF | TER |
+  |---|---|---|---|---|---|---|---|---|
+  | before RL | | 65.9 | 0.799 | | | 67.49 | 74.48 | |
+  | GRPO | 60 | 66.27 | 0.800 | 66.16 | 0.802 | 68.13 | 74.92 | 29.29 |
+  | Dr. GRPO | 80 | 66.51 | 0.800 | 66.18 | 0.802 | 68.52 | 75.19 | 28.93 |
+  | DAPO | 60 | 66.35 | 0.800 | 66.14 | 0.803 | 68.16 | 74.92 | 29.32 |
+
+  All three finish and are above the starting checkpoint. The differences between them are too small for one run each to rank them. Dev BLEU
+  peaks at step 60 to 80, after 2 passes over the 2,485 sources, while CometKiwi rises to the end. Copied and wrong-language translations become
+  fewer. About 21 s per step, 80 minutes per run. The runs were made before the term `comet_qe` was renamed `cometkiwi`: their
+  saved configs and `dev_scores.jsonl` have the old name.
+- **DAPO over a whole run:** replacing grows as the samples become alike, from 1 per step at step 20 to 16 on average over the last 50 steps, at
+  most 27; the limit of 256 is never near.

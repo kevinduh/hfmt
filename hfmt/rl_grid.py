@@ -93,8 +93,8 @@ def _check_servers(cfg):
         if name == "language" and not os.path.isfile(model):
             sys.exit(f"rl_grid: reward.target_language needs GlotLID, and {model} doesn't exist: "
                      f"hf download {GLOTLID[0]} {GLOTLID[2]} --revision {GLOTLID[1]}")
-    if "comet_qe" in cfg.reward.terms and cfg.reward.target_language is None:
-        print("rl_grid: WARNING: comet_qe without reward.target_language: a translation into another language may score "
+    if "cometkiwi" in cfg.reward.terms and cfg.reward.target_language is None:
+        print("rl_grid: WARNING: cometkiwi without reward.target_language: a translation into another language may score "
               "well", file=sys.stderr)
 
 

@@ -8,7 +8,7 @@ A row without a reference can't use the terms that need one. They are left out, 
 the same total. GRPO compares only samples of one source, which all use the same terms, so that is fair. A term with
 weight 0 is computed and logged, and doesn't count.
 
-Two optional checks set the reward of a bad translation to 0, mainly for COMET-QE, which a model could learn to please
+Two optional checks set the reward of a bad translation to 0, mainly for CometKiwi, which a model could learn to please
 without translating: ``max_source_copy`` (it repeats the source) and ``target_language`` (it is in another language).
 Texts under MIN_CHARACTERS are not checked: a name or a number is often the same in both languages, and too short to
 tell a language from.
@@ -59,8 +59,8 @@ def length_ratio(source, hypothesis, reference):
     return min(lengths) / max(lengths)
 
 
-def comet_qe(source, hypothesis, reference):
-    """COMET-QE: a trained model's judgement of the translation from the source alone. An empty translation gets 0."""
+def cometkiwi(source, hypothesis, reference):
+    """CometKiwi: a trained model's judgement of the translation from the source alone. An empty translation gets 0."""
     return ask("comet", [[source, hypothesis]])[0] if hypothesis else 0.0
 
 

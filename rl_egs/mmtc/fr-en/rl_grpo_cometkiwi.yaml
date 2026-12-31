@@ -1,13 +1,13 @@
-# This experiment is for running GRPO with a BLEU and COMET-QE reward on mmtc fr-en.
+# This experiment is for running GRPO with a BLEU and CometKiwi reward on mmtc fr-en.
 defaults:
   - config                          # rl_conf/config.yaml: schema + default components
   - dataset                         # ./dataset.yaml: the text files. `data` makes parquet files of train and dev; test is for decoding
   - override algo: grpo
-  - override reward: bleu_cometqe
+  - override reward: bleu_cometkiwi
   - override lora: default
   - _self_
 
-run_name: rl_grpo_cometqe
+run_name: rl_grpo_cometkiwi
 checkpoint: Qwen/Qwen3.5-2B         # or an SFT run's model_merged/ (absolute path)
 instruction: "Translate French to English"
 train_parquet: dataset.base.parquet # made by `launch.sh data`, named after the dataset yaml
@@ -17,4 +17,4 @@ reward:
   target_language: eng_Latn         # a translation in another language gets reward 0
 
 wandb:
-  tags: [rl, fr-en, grpo, cometqe]
+  tags: [rl, fr-en, grpo, cometkiwi]

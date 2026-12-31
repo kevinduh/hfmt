@@ -67,17 +67,17 @@ def answering(answers):
 SOURCE, GOOD = "Le chat dort dans le jardin .", "The cat sleeps in the garden ."
 
 
-def test_comet_qe():
+def test_cometkiwi():
     asked = answering({"comet": lambda pair: 0.8 if pair[1] == GOOD else 0.2})
-    assert R.combine({"comet_qe": 2.0}, SOURCE, GOOD, None) == {"score": 1.6, "comet_qe": 0.8}
+    assert R.combine({"cometkiwi": 2.0}, SOURCE, GOOD, None) == {"score": 1.6, "cometkiwi": 0.8}
     assert asked == [("comet", [[SOURCE, GOOD]])]
-    assert R.combine({"comet_qe": 1.0}, SOURCE, "  ", None)["score"] == 0 and len(asked) == 1        # not asked
-    both = R.combine({"sentence_bleu": 0.5, "comet_qe": 0.5}, SOURCE, GOOD, GOOD)
+    assert R.combine({"cometkiwi": 1.0}, SOURCE, "  ", None)["score"] == 0 and len(asked) == 1        # not asked
+    both = R.combine({"sentence_bleu": 0.5, "cometkiwi": 0.5}, SOURCE, GOOD, GOOD)
     assert close(both["score"], 0.9) and both["sentence_bleu"] == 1
-    assert R.combine({"sentence_bleu": 0.5, "comet_qe": 0.5}, SOURCE, GOOD, None) == {"score": 0.8, "comet_qe": 0.8}
+    assert R.combine({"sentence_bleu": 0.5, "cometkiwi": 0.5}, SOURCE, GOOD, None) == {"score": 0.8, "cometkiwi": 0.8}
     # Weight 0: logged, doesn't count, and can't carry a row alone.
-    assert R.combine({"sentence_bleu": 1.0, "comet_qe": 0.0}, SOURCE, GOOD, GOOD) == {"score": 1.0, "sentence_bleu": 1.0, "comet_qe": 0.8}
-    raises("no reward term that works without one", R.combine, {"sentence_bleu": 1.0, "comet_qe": 0.0}, SOURCE, GOOD, None)
+    assert R.combine({"sentence_bleu": 1.0, "cometkiwi": 0.0}, SOURCE, GOOD, GOOD) == {"score": 1.0, "sentence_bleu": 1.0, "cometkiwi": 0.8}
+    raises("no reward term that works without one", R.combine, {"sentence_bleu": 1.0, "cometkiwi": 0.0}, SOURCE, GOOD, None)
 
 
 def test_checks_set_the_reward_to_zero():
@@ -85,9 +85,9 @@ def test_checks_set_the_reward_to_zero():
                ["sco_Latn", 0.4] if "maybe" in text else ["eng_Latn", 0.99]})
 
     def check(hypothesis, reference=None, source=SOURCE):
-        r = R.compute_score("mt", hypothesis, reference, {"source": source}, terms={"comet_qe": 1.0},
+        r = R.compute_score("mt", hypothesis, reference, {"source": source}, terms={"cometkiwi": 1.0},
                             target_language="eng_Latn", max_source_copy=0.8)
-        assert r["comet_qe"] == 0.8 and r["score"] == (0.0 if r["copied"] or r["wrong_language"] else 0.8), r
+        assert r["cometkiwi"] == 0.8 and r["score"] == (0.0 if r["copied"] or r["wrong_language"] else 0.8), r
         return r["copied"], r["wrong_language"]
     assert check(GOOD) == (0, 0)
     assert check(SOURCE) == (1, 1)
@@ -99,8 +99,8 @@ def test_checks_set_the_reward_to_zero():
     assert check(title, None, title) == (1, 0) and check(title, title, title) == (0, 0)              # the reference copies too
     # A reward below 0 isn't raised to 0 by a failed check; without the settings nothing is checked.
     answering({"comet": lambda pair: -0.5})
-    assert R.combine({"comet_qe": 1.0}, SOURCE, SOURCE, None, None, 0.8)["score"] == -0.5
-    assert set(R.combine({"comet_qe": 1.0}, SOURCE, SOURCE, None)) == {"score", "comet_qe"}
+    assert R.combine({"cometkiwi": 1.0}, SOURCE, SOURCE, None, None, 0.8)["score"] == -0.5
+    assert set(R.combine({"cometkiwi": 1.0}, SOURCE, SOURCE, None)) == {"score", "cometkiwi"}
 
 
 def test_sentence_bleu():

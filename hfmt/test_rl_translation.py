@@ -60,9 +60,9 @@ def test_score_dev():
                          {"chrf": [0.9, 0.5, None], "none": [None, None, None]})
     expected = mt_model.score(["The cat sleeps .", "A dog eats ."], ["The cat sleeps .", "The dog eats ."])
     assert result == {"rows": 3, "rows_with_reference": 2, "reward": 0.25, "reward_chrf": 0.7, **expected}
-    with_checks = T.score_dev(["a", "b"], [None, None], [1.0, 0.0], {"comet_qe": [0.5, 0.7]}, {"copied": [1.0, 0.0]})
-    assert with_checks == {"rows": 2, "rows_with_reference": 0, "reward": 0.5, "reward_comet_qe": 0.6, "share_copied": 0.5}
-    assert T.DEV_METRIC_KEYS["comet_qe"] in with_checks
+    with_checks = T.score_dev(["a", "b"], [None, None], [1.0, 0.0], {"cometkiwi": [0.5, 0.7]}, {"copied": [1.0, 0.0]})
+    assert with_checks == {"rows": 2, "rows_with_reference": 0, "reward": 0.5, "reward_cometkiwi": 0.6, "share_copied": 0.5}
+    assert T.DEV_METRIC_KEYS["cometkiwi"] in with_checks
     assert T.score_dev(["a"], [None], [1.0], {}) == {"rows": 1, "rows_with_reference": 0, "reward": 1.0}
 
 

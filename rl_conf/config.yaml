@@ -14,7 +14,7 @@ require_reference: false   # true: use only the rows (training and dev) that hav
 
 # What the reward options (rl_conf/reward/) leave open.
 reward:
-  comet_model: Unbabel/wmt22-cometkiwi-da   # for the term comet_qe
+  comet_model: Unbabel/wmt22-cometkiwi-da   # for the term cometkiwi
 
 # Sampling translations during training.
 rollout:

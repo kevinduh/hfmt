@@ -10,7 +10,7 @@ The run folder:
     checkpoints/global_step_N/     the best and the latest step only; removed once model/ is complete
     dev/N.jsonl                    dev translations of step N, with source and reference (dataset text: stays local)
     dev_scores.jsonl               one line of scores per evaluated step; step 0 is the starting checkpoint
-    server_<name>.log              logs of the reward's scoring servers (COMET-QE, language); no text
+    server_<name>.log              logs of the reward's scoring servers (CometKiwi, language); no text
     metrics-K.jsonl                verl's training metrics of attempt K (a resumed run starts a new file)
     model/                         full weights of the best step, tokenizer, training_info.yaml
     decode.yaml                    decode the test sets with it: bash egs/launch.sh inf <run folder>/decode.yaml
@@ -34,7 +34,7 @@ from hfmt.rl_score_server import needed_servers, servers
 
 CONFIG = "rl_run_config"
 LATEST = "latest_checkpointed_iteration.txt"
-DEV_METRIC_KEYS = {"bleu": "sp_bleu", "chrf": "chrf", "comet_qe": "reward_comet_qe", "reward": "reward"}     # config name -> key in dev_scores.jsonl
+DEV_METRIC_KEYS = {"bleu": "sp_bleu", "chrf": "chrf", "cometkiwi": "reward_cometkiwi", "reward": "reward"}     # config name -> key in dev_scores.jsonl
 
 
 # ---- our config -> verl's ----

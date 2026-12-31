@@ -76,14 +76,14 @@ def test_pick_by_hand():
 
 
 def test_rewards_with_other_weights():
-    row = {"file": 0, "line": 1, "has_reference": True, "reward": [9, 9], "term_sentence_bleu": [.2, .8], "term_comet_qe": [.6, .4],
+    row = {"file": 0, "line": 1, "has_reference": True, "reward": [9, 9], "term_sentence_bleu": [.2, .8], "term_cometkiwi": [.6, .4],
            "check_copied": [0, 1], "check_wrong_language": None}
     near = lambda a, b: all(abs(x - y) < 1e-9 for x, y in zip(a, b))
-    assert near(rl_data.rewards_of(row, {"sentence_bleu": .5, "comet_qe": .5}), [.4, 0])
-    assert near(rl_data.rewards_of(row, {"sentence_bleu": 1, "comet_qe": 0}), [.2, 0])
+    assert near(rl_data.rewards_of(row, {"sentence_bleu": .5, "cometkiwi": .5}), [.4, 0])
+    assert near(rl_data.rewards_of(row, {"sentence_bleu": 1, "cometkiwi": 0}), [.2, 0])
     no_reference = {**row, "term_sentence_bleu": None}
-    assert near(rl_data.rewards_of(no_reference, {"sentence_bleu": .5, "comet_qe": .5}), [.6, 0])
-    refused("has no value", rl_data.rewards_of, no_reference, {"sentence_bleu": 1, "comet_qe": 0})
+    assert near(rl_data.rewards_of(no_reference, {"sentence_bleu": .5, "cometkiwi": .5}), [.6, 0])
+    refused("has no value", rl_data.rewards_of, no_reference, {"sentence_bleu": 1, "cometkiwi": 0})
 
 
 def write_scores(folder, rewards, references, name="exp"):

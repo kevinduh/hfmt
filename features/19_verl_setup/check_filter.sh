@@ -8,7 +8,7 @@ out=$(realpath -m "$1")
 if [ -z "$1" ] || [ -e "$out" ] || [ -z "$CHECKPOINT" ]; then sed -n 2,7p "$0" >&2; exit 1; fi
 mkdir -p "$out"
 export HF_HUB_OFFLINE=1
-folder=rl_egs/mmtc/fr-en exp=rl_egs/mmtc/fr-en/rl_grpo_cometqe.yaml
+folder=rl_egs/mmtc/fr-en exp=rl_egs/mmtc/fr-en/rl_grpo_cometkiwi.yaml
 common=(checkpoint="$CHECKPOINT" output_root="$out" wandb.enabled=false)
 result() { if [ "$1" = 0 ]; then echo "PASSED $2"; else echo "FAILED $2"; fi; }
 ( while sleep 2; do nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits; done > "$out/memory.txt" ) & watcher=$!

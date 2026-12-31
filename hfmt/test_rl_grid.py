@@ -173,7 +173,7 @@ def test_config_refusals():
         ("can't be negative", "reward.terms.sentence_bleu=-1"),
         ("max_source_copy=1.5", "reward.max_source_copy=1.5"),
         ("must be a GlotLID label", "reward.target_language=en"),
-        ("needs the term comet_qe", "train.metric_for_best_model=comet_qe"),
+        ("needs the term cometkiwi", "train.metric_for_best_model=cometkiwi"),
         ("target_modules is empty", "lora.target_modules=[]"),
         ("V100s are not supported", "slurm.gres=gpu:v100:1"),
         ("name the GPU type", "slurm.gres=gpu:1"),
@@ -256,21 +256,21 @@ def test_comet_and_language_servers_are_checked():
     os.environ["HF_HUB_CACHE"] = here
     try:
         rl_grid.python_of = lambda name: os.path.join(here, name)
-        refused("install.sh comet_quality", "reward=cometqe")
+        refused("install.sh comet_quality", "reward=cometkiwi")
         touch(here, "comet")
-        refused("install.sh cpu", "reward=bleu_cometqe", "reward.target_language=eng_Latn")
+        refused("install.sh cpu", "reward=bleu_cometkiwi", "reward.target_language=eng_Latn")
         touch(here, "language")
         refused("hf download cis-lmu/glotlid", "reward.target_language=eng_Latn")
         touch(rl_grid.needed_servers(OmegaConf.create({"reward": {"terms": {}, "target_language": "x"}}))["language"])
-        out, _, _, err = run("reward=bleu_cometqe", "reward.target_language=eng_Latn", "train.metric_for_best_model=comet_qe")
-        assert "WARNING: comet_qe" not in err and saved(out).reward.comet_model == "Unbabel/wmt22-cometkiwi-da"
-        assert "WARNING: comet_qe" in run("reward=cometqe")[3]
-        # COMET-QE works on rows without references, but not if it is only logged.
+        out, _, _, err = run("reward=bleu_cometkiwi", "reward.target_language=eng_Latn", "train.metric_for_best_model=cometkiwi")
+        assert "WARNING: cometkiwi" not in err and saved(out).reward.comet_model == "Unbabel/wmt22-cometkiwi-da"
+        assert "WARNING: cometkiwi" in run("reward=cometkiwi")[3]
+        # CometKiwi works on rows without references, but not if it is only logged.
         folder = tempfile.mkdtemp()
         none = parquet(folder, "d.base.parquet", (None,), copies=100)
         parquet(folder, "d.dev.parquet", (None,))
-        run("reward=cometqe", "train.metric_for_best_model=comet_qe", train=none)
-        refused("have no reference", "reward=bleu_cometqe", "reward.terms.comet_qe=0", "train.metric_for_best_model=reward", train=none)
+        run("reward=cometkiwi", "train.metric_for_best_model=cometkiwi", train=none)
+        refused("have no reference", "reward=bleu_cometkiwi", "reward.terms.cometkiwi=0", "train.metric_for_best_model=reward", train=none)
     finally:
         rl_grid.python_of = installed
         del os.environ["HF_HUB_CACHE"]

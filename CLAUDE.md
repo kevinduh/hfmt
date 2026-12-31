@@ -150,7 +150,7 @@ hfmt/
   and a trainer subclass for dev scores, W&B, checkpoint choice, stopping on failed samples (verl only logs them) and a limit on DAPO's resampling (verl has none). verl's own
   W&B logger is never named in its config: the run is opened by `train_common.init_wandb`, with our privacy settings. Data goes
   through parquet files (`launch.sh data`), references may be missing. Optional difficulty filter: `launch.sh score`
-  (a GPU job; numbers only), then `launch.sh data <yaml> filter=<option of rl_conf/filter/>`, both in `rl_data.py`. `rl_score_server.py` runs COMET-QE and GlotLID in the
+  (a GPU job; numbers only), then `launch.sh data <yaml> filter=<option of rl_conf/filter/>`, both in `rl_data.py`. `rl_score_server.py` runs CometKiwi and GlotLID in the
   environments of `dataset_preprocessing/` (Unix socket; standard library only at its top, since three envs load it). The result is `model/` (full weights) + `decode.yaml` for
   `egs/launch.sh inf`. Tests: `test_rl_{grid,data,filter,rewards,score_server,translation}.py` in the core env, `test_rl_trainer.py` in the
   verl env. README "Reinforcement learning (RL) with verl".

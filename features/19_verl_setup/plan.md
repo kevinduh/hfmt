@@ -15,10 +15,10 @@ Status: **final** (2026-12-30). Nothing is built or run here yet. Next: `todo.md
 - The two-part difficulty filter (§3) is fine.
 - One GPU is the normal case.
 - RL trains on other data than SFT. mmtc fr-en is only a trial, so its size doesn't matter.
-- Rewards: both BLEU and COMET-QE matter. COMET-QE runs as a small scoring server, with
+- Rewards: both BLEU and CometKiwi matter. CometKiwi runs as a small scoring server, with
   `wmt22-cometkiwi-da` for now.
 - RL data may or may not have reference translations; the code handles both, also within one file (§3, §4).
-- No QLoRA. PPO comes last.
+- No QLoRA. PPO is deferred (2026-12-30, see "Group H" under Out of scope).
 - No work on specific models for now; one automatic safeguard is proposed (F2).
 
 ## What we know already
@@ -69,7 +69,7 @@ hfmt/rl_config.py                # schema, types only
 hfmt/rl_grid.py                  # login-node checks and folders; reuses grid.py's helpers
 hfmt/rl_data.py                  # bitext -> parquet, scoring, filter; the dataset class that builds prompts for verl
 hfmt/rl_rewards.py               # reward functions
-hfmt/rl_comet_server.py          # COMET-QE scoring server (runs in its own environment)
+hfmt/rl_comet_server.py          # CometKiwi scoring server (runs in its own environment)
 ```
 
 Existing files that change: `.gitignore` (its `egs/**` lines don't cover `rl_egs/`) and the docs. Nothing in `hfmt/`,
@@ -87,9 +87,9 @@ bash egs/launch.sh    inf    <RL run>/decode.yaml                   # existing; 
 ```
 
 ```yaml
-# rl_grpo.yaml: this experiment is for running GRPO with a BLEU + COMET-QE reward on mmtc fr-en.
-defaults: [config, dataset, override algo: grpo, override reward: bleu_cometqe, _self_]
-run_name: rl_grpo_bleu_cometqe
+# rl_grpo.yaml: this experiment is for running GRPO with a BLEU + CometKiwi reward on mmtc fr-en.
+defaults: [config, dataset, override algo: grpo, override reward: bleu_cometkiwi, _self_]
+run_name: rl_grpo_bleu_cometkiwi
 checkpoint: <SFT run>/model_merged        # or model/ of a full run, or a hub id
 instruction: "Translate French to English"
 train_parquet: dataset.base.parquet       # or a filtered one
@@ -132,7 +132,7 @@ scores and filters, the checkpoint, instruction, reward and thresholds. `base`, 
 | `grpo` | `adv_estimator=grpo`, n samples per source, no critic |
 | `drgrpo` | `grpo` + `norm_adv_by_std_in_grpo=false`, `loss_agg_mode=seq-mean-token-sum-norm`, fixed `loss_scale_factor` |
 | `dapo` | `grpo` + separate lower/upper clip, group filtering with our limit (`algo.max_replaced`; verl's V1 trainer has none). No length penalty: translations are short, and the term `length_ratio` exists |
-| `ppo` (last) | `adv_estimator=gae` + critic; needs `hfmt-verl-0.10-full` |
+| `ppo` (deferred) | `adv_estimator=gae` + critic; needs `hfmt-verl-0.10-full` |
 
 **Typed keys:** steps, learning rate, schedule, seed, sources per batch, n, mini-batch size, clip range, KL and entropy
 coefficients, temperature, top-p, `max_new_tokens`, LoRA settings, vLLM memory share, eval and save frequency. Everything
@@ -141,20 +141,20 @@ else goes through one free-form block, `verl:`, merged last. A check refuses the
 **Rewards** are functions `(source, hypothesis, reference) -> number`, combined as a weighted sum:
 
 ```yaml
-terms: {sentence_bleu: 0.5, comet_qe: 0.5}      # names in rl_rewards.py, or path/to/file.py:function
+terms: {sentence_bleu: 0.5, cometkiwi: 0.5}      # names in rl_rewards.py, or path/to/file.py:function
 ```
 
-- Provided: `sentence_bleu` (flores200 tokenization, smoothed), `chrf`, `comet_qe`, `length_ratio`.
+- Provided: `sentence_bleu` (flores200 tokenization, smoothed), `chrf`, `cometkiwi`, `length_ratio`.
 - **Rows without a reference:** each term declares whether it needs one (`sentence_bleu`, `chrf` and `length_ratio` do,
-  `comet_qe` doesn't). Terms that need one are left out for such a row and the other weights are scaled up to the same total.
+  `cometkiwi` doesn't). Terms that need one are left out for such a row and the other weights are scaled up to the same total.
   GRPO compares only samples of the same source, which all use the same terms, so mixed files are fine.
 - If a row has no usable term (e.g. a BLEU-only reward), the launch stops and says how many rows that concerns.
   `require_reference: true` trains on the rows with a reference instead.
 - Each term is logged separately, as an average over the rows it applies to. Reward functions return numbers only, never text.
-- BLEU and COMET-QE have different ranges and spreads, so equal weights don't mean equal influence. The scoring step prints
+- BLEU and CometKiwi have different ranges and spreads, so equal weights don't mean equal influence. The scoring step prints
   each term's spread, to choose weights from.
 
-**COMET-QE server.** See "Group E in detail" at the end.
+**CometKiwi server.** See "Group E in detail" at the end.
 
 ### 5. Environment and GPU setup
 
@@ -171,7 +171,7 @@ Slurm defaults: one A100, 8 CPUs, 64 GB (first guesses, to be measured). V100s a
 
 - Dev is decoded greedily every `eval_steps`; we compute corpus scores from the outputs with `mt_model.score`, as in SFT.
 - The step with the best dev score becomes `model/`, with `training_info.yaml` as in SFT. The metric is configurable: BLEU,
-  chrF, COMET-QE or the mean reward. BLEU and chrF are computed on the dev rows with a reference; if there are none, choosing
+  chrF, CometKiwi or the mean reward. BLEU and chrF are computed on the dev rows with a reference; if there are none, choosing
   them as the metric is refused before launch.
 - Only the best and the latest checkpoint are kept. `/expscratch/kduh` is 89% full.
 - A requeued job, or launching the run's saved config again, continues from the last complete checkpoint.
@@ -187,8 +187,8 @@ and decoded dev outputs hold dataset text and are gitignored.
 | # | Risk | What we do |
 |---|---|---|
 | R1 | MPS worked on one H200 with an older verl; it may not with our versions, other cards, or COMET as a third process | Smoke test (A), again with COMET (E). Way out for COMET: a second GPU, or CPU |
-| R2 | The model exploits the reward, e.g. copying the source or the wrong language for COMET-QE | Log each term separately; watch dev BLEU and chrF even when COMET-QE is the reward |
-| R3 | COMET-QE slows every step | Measure in E; batch size and 16-bit weights are the first settings to try |
+| R2 | The model exploits the reward, e.g. copying the source or the wrong language for CometKiwi | Log each term separately; watch dev BLEU and chrF even when CometKiwi is the reward |
+| R3 | CometKiwi slows every step | Measure in E; batch size and 16-bit weights are the first settings to try |
 | R4 | RL gives no gain over SFT | Always compare with the starting checkpoint, decoded the same way |
 | R5 | verl's key names change between versions | The mapping lives in one function, tested against the installed version |
 | R6 | Exported weights don't load back for some model families | Round-trip test when a family is first used |
@@ -200,10 +200,10 @@ and decoded dev outputs hold dataset text and are gitignored.
 - **B. Config and launcher:** `rl_conf/`, schema, `rl_grid.py`, `launch.sh`, `job.sh`, isolation tests.
 - **C. Parquet files and rewards:** `launch.sh data`; BLEU, chrF, length; prompts compared with SFT's token by token.
 - **D. GRPO end to end:** train, best step, `model/`, `decode.yaml`, resume; a trial on mmtc fr-en.
-- **E. COMET-QE:** environment, server, combined reward.
+- **E. CometKiwi:** environment, server, combined reward.
 - **F. Difficulty scoring and filter.**
 - **G. Dr. GRPO and DAPO.**
-- **H. PPO.**
+- **H. PPO.** Deferred.
 
 README, `CLAUDE.md` and `decisions.md` are updated with D and with each later group.
 
@@ -211,7 +211,17 @@ README, `CLAUDE.md` and `decisions.md` are updated with D and with each later gr
 
 Megatron, several nodes, vision input, reward models trained by us, RL support in `run_status.py`.
 
-## Group E in detail: COMET-QE reward (2026-12-30; built)
+**Group H (PPO), deferred by the developer on 2026-12-30.** `request.md` lists it, but:
+
+- A critic helps mostly where several samples per source are costly. We draw 8, and GRPO's baseline is their mean.
+- The critic is a second model on the same GPU, with its own learning rate and warm-up; GRPO's trainer already reserves 34 of an A100's 40 GB.
+- verl loads the critic as a token-classification model. Transformers has such a class for `qwen3_5`, but not for `qwen3_5_text`, the type
+  of our merged checkpoints.
+
+To take it up again: `hfmt-verl-0.10-full` is installed and has the flash attention that the critic needs (F6). Untested idea: the
+downloaded Qwen3.5 model (if it loads as `qwen3_5`) as the critic of a merged checkpoint. `todo.md` keeps the steps.
+
+## Group E in detail: CometKiwi reward (2026-12-30; built)
 
 COMET needs `numpy<2` and `transformers<5`, so it can't run in verl's environment. It runs as a third process on the GPU, next to
 the trainer and vLLM, and scores translations on request.
@@ -220,7 +230,7 @@ the trainer and vLLM, and scores translations on request.
 rl_translation.py ── starts ──> rl_score_server.py comet (environment comet_quality, on the GPU through MPS)
                                 rl_score_server.py language (environment cpu of dataset_preprocessing: GlotLID)
                           ^ socket file in $TMPDIR
-verl's reward workers ── comet_qe(source, hypothesis, reference) in rl_rewards.py
+verl's reward workers ── cometkiwi(source, hypothesis, reference) in rl_rewards.py
 ```
 
 - **Environment:** `comet_quality` of `dataset_preprocessing/`, as it is (torch 2.10, COMET 2.2.7). To be installed in this
@@ -236,21 +246,21 @@ verl's reward workers ── comet_qe(source, hypothesis, reference) in rl_rewar
 - **Failures:** a request that fails or gets no answer in 120 s raises an error. RLTrainer stops the run on that already, so the
   server needs no watchdog. `rl_translation.py` starts it only if the reward needs it, waits until it has scored a test pair, and
   stops it at the end; it also ends by itself when the run is killed.
-- **Config:** `reward.comet_model: Unbabel/wmt22-cometkiwi-da`; options `reward/cometqe` and `reward/bleu_cometqe` (0.35 and 0.65, see data.md).
+- **Config:** `reward.comet_model: Unbabel/wmt22-cometkiwi-da`; options `reward/cometkiwi` and `reward/bleu_cometkiwi` (0.35 and 0.65, see data.md).
   `reward.max_source_copy` and `reward.target_language` set the reward of a copied or wrong-language translation to 0.
-  A term with weight 0 is computed and logged but doesn't count, so a BLEU run can report COMET-QE too.
-  `train.metric_for_best_model: comet_qe` is allowed when that term is listed.
+  A term with weight 0 is computed and logged but doesn't count, so a BLEU run can report CometKiwi too.
+  `train.metric_for_best_model: cometkiwi` is allowed when that term is listed.
 
 Steps, each checked before the next:
 1. Install and check the environment; score made-up pairs on the GPU.
 2. Server alone: equal to `predict`, pairs per second for batch sizes 32, 64, 128, memory.
 3. Reward term and `job.sh`, tested in the sandbox with a stand-in model.
-4. 5-step runs: `bleu_cometqe` on rows with and without references, `cometqe` without any. Seconds per step and memory.
+4. 5-step runs: `bleu_cometkiwi` on rows with and without references, `cometkiwi` without any. Seconds per step and memory.
 
 | Risk | What we do |
 |---|---|
-| The model learns to please COMET-QE instead of translating: copied source, wrong language, text added or left out | The two checks above; dev BLEU and chrF stay the best-step metric where references exist; the default mix has BLEU. Text added or left out isn't caught |
-| Equal weights, unequal influence: sentence BLEU varies more within a source than COMET-QE, so it would dominate | Measure the spread within a source in step 4 and set the weights from that |
+| The model learns to please CometKiwi instead of translating: copied source, wrong language, text added or left out | The two checks above; dev BLEU and chrF stay the best-step metric where references exist; the default mix has BLEU. Text added or left out isn't caught |
+| Equal weights, unequal influence: sentence BLEU varies more within a source than CometKiwi, so it would dominate | Measure the spread within a source in step 4 and set the weights from that |
 | Processes under MPS aren't isolated: a GPU fault in one can end the others | Accepted; the run can be resumed |
 | 16-bit scores differ from 32-bit ones | Measure in step 2; 32-bit if it changes the order of the samples |
 | COMET cuts input beyond 512 tokens | Harmless at our lengths; the server counts such pairs and logs the number |

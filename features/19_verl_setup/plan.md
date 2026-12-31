@@ -1,6 +1,6 @@
 # 19_verl_setup: plan (v5, final)
 
-Status: **final** (2026-12-30). Nothing is built or run here yet. Next: `todo.md`.
+Status: **final** (2026-12-30). Groups A to G are built and in use, H (PPO) is deferred; progress in `todo.md`, measurements in `data.md`.
 
 "Read" means found by reading the installed verl 0.10.0 (`env/hfmt-verl-0.10/`). "Suspected" means a run has to show it.
 
@@ -132,6 +132,8 @@ scores and filters, the checkpoint, instruction, reward and thresholds. `base`, 
 | `grpo` | `adv_estimator=grpo`, n samples per source, no critic |
 | `drgrpo` | `grpo` + `norm_adv_by_std_in_grpo=false`, `loss_agg_mode=seq-mean-token-sum-norm`, fixed `loss_scale_factor` |
 | `dapo` | `grpo` + separate lower/upper clip, group filtering with our limit (`algo.max_replaced`; verl's V1 trainer has none). No length penalty: translations are short, and the term `length_ratio` exists |
+| `rloo` (added later) | `adv_estimator=rloo`; the usual clipped loss and `token-mean`, so it equals `drgrpo` up to a factor per update |
+| `gspo` (added later) | `grpo` + `policy_loss.loss_mode=gspo`, `loss_agg_mode=seq-mean-token-mean` |
 | `ppo` (deferred) | `adv_estimator=gae` + critic; needs `hfmt-verl-0.10-full` |
 
 **Typed keys:** steps, learning rate, schedule, seed, sources per batch, n, mini-batch size, clip range, KL and entropy
@@ -204,6 +206,7 @@ and decoded dev outputs hold dataset text and are gitignored.
 - **F. Difficulty scoring and filter.**
 - **G. Dr. GRPO and DAPO.**
 - **H. PPO.** Deferred.
+- **I. RLOO and GSPO** (asked for on 2026-12-30, after G).
 
 README, `CLAUDE.md` and `decisions.md` are updated with D and with each later group.
 

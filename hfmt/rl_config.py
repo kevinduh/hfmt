@@ -16,7 +16,7 @@ from omegaconf import MISSING, OmegaConf
 
 from hfmt.hydra_config import SlurmConfig, TestSet, WandbConfig
 
-ALGORITHMS = ("grpo", "drgrpo", "dapo")
+ALGORITHMS = ("grpo", "drgrpo", "dapo", "rloo", "gspo")
 # The rewards of rl_rewards.py, and whether each needs a reference translation.
 REWARD_TERMS = {"sentence_bleu": True, "chrf": True, "length_ratio": True, "cometkiwi": False}
 CHECKS = ("copied", "wrong_language")      # names of the reward's checks in the metrics
@@ -50,7 +50,7 @@ class AlgoConfig:
     """The RL algorithm: the ``algo`` group."""
 
     name: str = MISSING  # one of ALGORITHMS
-    clip_ratio: float = MISSING  # how far one update may move a token's probability ratio from 1
+    clip_ratio: float = MISSING  # how far one update may move a token's probability ratio from 1 (gspo: a translation's mean ratio)
     entropy_coef: float = MISSING  # weight of the entropy bonus; 0 = off
     kl_coef: float = MISSING  # weight of the KL penalty towards the starting checkpoint; 0 = off
     clip_ratio_high: Optional[float] = None  # the same as clip_ratio, for moves above 1 only; null = clip_ratio

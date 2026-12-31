@@ -112,20 +112,22 @@ def test_every_setting_reaches_verl():
     assert c.actor_rollout_ref.actor.kl_loss_coef == 0.01 and need_reference_policy(c)
 
 
-def policy_loss(*overrides):
+def policy_loss(*overrides, ratios=((1.5, 1, 1), (1.5, 1.5, 1.5))):
     """verl's own advantages and loss, with the settings from our config: one source, two translations of 1 and 3 tokens
-    with the rewards 1 and 0; the update has made every token 1.5 times as likely."""
+    with the rewards 1 and 0; the update has made their tokens ``ratios`` times as likely."""
     import torch
-    from verl.trainer.ppo.core_algos import compute_grpo_outcome_advantage, compute_policy_loss_vanilla
+    from verl.trainer.ppo.core_algos import get_adv_estimator_fn, get_policy_loss_fn
     from verl.utils.config import omega_conf_to_dataclass
     config = T.build_verl_config(*new_run(*overrides), "sdpa", False)
     actor = omega_conf_to_dataclass(config.actor_rollout_ref.actor)
     actor.global_batch_info["loss_scale_factor"] = actor.loss_scale_factor       # as verl/workers/utils/losses.py does
     mask = torch.tensor([[1.0, 0, 0], [1, 1, 1]])
     rewards = torch.tensor([[1.0, 0, 0], [0, 0, 0]])
-    advantages, _ = compute_grpo_outcome_advantage(rewards, mask, ["a", "a"],
-                                                   norm_adv_by_std_in_grpo=config.algorithm.norm_adv_by_std_in_grpo)
-    return compute_policy_loss_vanilla(torch.zeros(2, 3), torch.full((2, 3), 1.5).log(), advantages, mask, actor.loss_agg_mode, actor)[0].item()
+    advantages, _ = get_adv_estimator_fn(config.algorithm.adv_estimator)(
+        token_level_rewards=rewards, response_mask=mask, index=["a", "a"],
+        norm_adv_by_std_in_grpo=config.algorithm.norm_adv_by_std_in_grpo)
+    loss = get_policy_loss_fn(actor.policy_loss.loss_mode)
+    return loss(torch.zeros(2, 3), torch.tensor(ratios).log(), advantages, mask, actor.loss_agg_mode, actor)[0].item()
 
 
 def test_each_algorithm_gives_the_loss_computed_by_hand():
@@ -135,8 +137,25 @@ def test_each_algorithm_gives_the_loss_computed_by_hand():
             (["algo=grpo"], 0.70711 * (-1.2 + 3 * 1.5) / 4),                      # mean over the 4 tokens
             (["algo=grpo", "algo.clip_ratio=0.1"], 0.70711 * (-1.1 + 3 * 1.5) / 4),
             (["algo=dapo"], 0.70711 * (-1.28 + 3 * 1.5) / 4),
-            (["algo=drgrpo", "algo.loss_scale_factor=10"], 0.5 * (-1.2 + 3 * 1.5) / 2 / 10)]:     # over the 2 translations
+            (["algo=drgrpo", "algo.loss_scale_factor=10"], 0.5 * (-1.2 + 3 * 1.5) / 2 / 10),      # over the 2 translations
+            (["algo=rloo"], 1.0 * (-1.2 + 3 * 1.5) / 4),                          # 1 - 0 and 0 - 1: minus the other's reward
+            (["algo=gspo", "algo.clip_ratio=0.2"], 0.70711 * (-1.2 + 1.5) / 2)]:  # mean of the 2 translations' means
         assert abs(policy_loss(*overrides) - expected) < 1e-5, (overrides, policy_loss(*overrides), expected)
+
+
+def test_gspo_clips_a_translation_by_its_mean_ratio():
+    # The second translation's ratios 0.5, 1, 1 have the geometric mean 0.7937, which is under the limit 0.8. Its advantage
+    # is negative, so the limit counts: 0.8 for each token. GRPO clips only the first token, to 0.8.
+    ratios = ((1.0, 1, 1), (0.5, 1, 1))
+    assert abs(policy_loss("algo=gspo", "algo.clip_ratio=0.2", ratios=ratios) - 0.70711 * (-1 + 0.8) / 2) < 1e-5
+    assert abs(policy_loss("algo=grpo", ratios=ratios) - 0.70711 * (-1 + 0.8 + 1 + 1) / 4) < 1e-5
+
+
+def test_rloo_is_drgrpo_times_a_number():
+    # Per update, whatever the ratios: n / (n - 1) = 2, times loss_scale_factor 10, over the mean length 2.
+    for ratios in (((1.5, 1, 1), (1.5, 1.5, 1.5)), ((1.1, 1, 1), (0.9, 1.3, 0.7))):
+        ratio = policy_loss("algo=rloo", ratios=ratios) / policy_loss("algo=drgrpo", "algo.loss_scale_factor=10", ratios=ratios)
+        assert abs(ratio - 2 * 10 / 2) < 1e-4, ratio
 
 
 def dapo_batch(same, *overrides, step_sources=4):

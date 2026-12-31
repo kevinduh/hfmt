@@ -53,7 +53,7 @@ def verl_settings(cfg, run_dir, attention, recurrent):
     workers = max(1, cfg.slurm.cpus // 2)
     settings = {
         "algorithm": {
-            "adv_estimator": "grpo", "norm_adv_by_std_in_grpo": algo.name != "drgrpo",
+            "adv_estimator": "rloo" if algo.name == "rloo" else "grpo", "norm_adv_by_std_in_grpo": algo.name != "drgrpo",
             "filter_groups": {"enable": algo.name == "dapo", "metric": "reward"},     # its limit is in rl_trainer.py
         },
         "data": {
@@ -78,7 +78,8 @@ def verl_settings(cfg, run_dir, attention, recurrent):
                 # verl's loss reads low and high, and never clip_ratio when they are set, as they are in its config.
                 "clip_ratio": algo.clip_ratio, "clip_ratio_low": algo.clip_ratio,
                 "clip_ratio_high": algo.clip_ratio if algo.clip_ratio_high is None else algo.clip_ratio_high,
-                "loss_agg_mode": "seq-mean-token-sum-norm" if algo.name == "drgrpo" else "token-mean",
+                "policy_loss": {"loss_mode": "gspo" if algo.name == "gspo" else "vanilla"},
+                "loss_agg_mode": {"drgrpo": "seq-mean-token-sum-norm", "gspo": "seq-mean-token-mean"}.get(algo.name, "token-mean"),
                 "loss_scale_factor": algo.loss_scale_factor, "entropy_coeff": algo.entropy_coef,
                 "use_kl_loss": algo.kl_coef > 0, "kl_loss_coef": algo.kl_coef,
                 "optim": {"lr": train.learning_rate, "lr_scheduler_type": train.lr_scheduler_type,

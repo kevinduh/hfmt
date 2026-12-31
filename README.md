@@ -390,6 +390,12 @@ with verl's own names; they are applied last.
 * `dapo`: replaces sources whose translations all get the same reward, from which nothing can be learned. Before training there are few of
   them; they become many once the model has settled on one translation per source, so it is for longer runs. Such steps take a little longer.
   `algo.max_replaced` (4) limits the replacing to 4 times `train.sources_per_step` per step; the log says when it is reached.
+* `rloo`: compares each translation with the mean of the source's *other* translations and, like Dr. GRPO, doesn't blow up small differences.
+  Its loss is Dr. GRPO's times a number, so expect nearly the same training: choose one of the two, not both.
+* `gspo`: as `grpo`, but each translation counts the same whatever its length (in the others, each token does), and the clip range limits the
+  average change of a whole translation, not of each token. Made for long outputs and mixture-of-experts models. Averages move less than
+  single tokens, so the default 0.2 is never reached in our tests (GRPO's hardly ever); `algo.clip_ratio=3e-4 algo.clip_ratio_high=4e-4`, reported
+  for the GSPO paper, clips about a third of the tokens.
 
 **Rewards** (`reward=<option>`, `hfmt/rl_rewards.py`). Every sampled translation gets one number, a weighted sum of terms:
 
@@ -452,9 +458,9 @@ also passes the copy check.
 | the same, with `reward.terms.sentence_bleu=0.5 reward.terms.cometkiwi=0.5` | 0.60 |
 | `reward=bleu_cometkiwi`, a check fails | 0 |
 
-*What the algorithm makes of it.* Only differences among the `n` translations of one source count: GRPO and DAPO use
-`(reward - mean) / standard deviation` within the source, Dr. GRPO `reward - mean`. So a source that is hard for all its translations isn't
-a disadvantage, and the total of the weights matters only with Dr. GRPO.
+*What the algorithm makes of it.* Only differences among the `n` translations of one source count: GRPO, DAPO and GSPO use
+`(reward - mean) / standard deviation` within the source, Dr. GRPO `reward - mean`, RLOO `reward - mean of the others`. So a source that is hard for all its translations isn't
+a disadvantage, and the total of the weights matters only with Dr. GRPO and RLOO.
 
 *Installing.* `cometkiwi` runs in an environment of its own on the same GPU: `bash dataset_preprocessing/install.sh comet_quality`. The language
 check needs `bash dataset_preprocessing/install.sh cpu` and

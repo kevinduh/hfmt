@@ -110,3 +110,19 @@ Job 1501830 (its last line says "PASSED all checks"; the script didn't check for
   saved configs and `dev_scores.jsonl` have the old name.
 - **DAPO over a whole run:** replacing grows as the samples become alike, from 1 per step at step 20 to 16 on average over the last 50 steps, at
   most 27; the limit of 256 is never near.
+
+## Group I: RLOO and GSPO on an H200 (2026-12-30)
+
+5 steps each from the merged SFT model, BLEU reward (now also in `check_algos.sh`); all finish, 22 to 27 s per step. They don't show which algorithm
+trains better.
+
+| | gradient norm | tokens clipped |
+|---|---|---|
+| RLOO | 0.027 to 0.037 | 0 to 0.07 % |
+| GSPO, clip range 0.2 | 0.23 to 0.27 | 0 |
+| GSPO, 3e-4 below and 4e-4 above | 0.18 to 0.21 (steps 1 to 4) | 32 to 36 % |
+
+- **RLOO is Dr. GRPO times a number** within an update (tested with verl's own functions), so a comparison of the two isn't worth a run.
+- **GSPO's narrow range** is what another framework's documentation (ms-swift) reports for the paper. Suspected, not checked: part of its clipping is
+  rounding noise between the log-probs of sampling time and of training, which is of a similar size.
+- **After the rename to CometKiwi:** `rl_grpo_cometkiwi.yaml`, 5 steps with the real scoring server, finishes; dev CometKiwi 0.798 before RL, as before.

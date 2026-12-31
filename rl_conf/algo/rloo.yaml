@@ -1,0 +1,5 @@
+# RLOO: each translation is compared with the mean of the source's other translations. In practice nearly the same as Dr. GRPO.
+name: rloo
+clip_ratio: 0.2
+entropy_coef: 0.0
+kl_coef: 0.0

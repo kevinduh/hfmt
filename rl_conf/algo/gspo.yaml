@@ -1,0 +1,5 @@
+# GSPO: like GRPO, but an update is limited per translation, not per token, and short and long translations count alike.
+name: gspo
+clip_ratio: 0.2            # never reached in our tests; the narrow 3e-4 (clip_ratio_high: 4e-4) clips a third of the tokens
+entropy_coef: 0.0
+kl_coef: 0.0

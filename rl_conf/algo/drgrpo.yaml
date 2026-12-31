@@ -1,4 +1,4 @@
-# Dr. GRPO: like GRPO, but a source whose translations barely differ counts little, and long and short translations count alike per token.
+# Dr. GRPO: like GRPO, but a source whose translations barely differ counts little.
 name: drgrpo
 clip_ratio: 0.2
 loss_scale_factor: 32

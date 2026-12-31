@@ -160,6 +160,16 @@ Not product code: scripts stay in this folder.
 - [x] [cluster] 5 steps of each finish (`check_algos.sh`, H200).
 - [x] [cluster] 200 steps of each, with test decodes (`p19g_compare`, data.md).
 
+## I. RLOO and GSPO (plan §4; added on 2026-12-30)
+
+- [x] `algo/rloo.yaml`, `algo/gspo.yaml` and their settings in `verl_settings`; docs.
+- [x] GSPO's clip range: 0.2, which never clips, as GRPO's hardly does; the narrow range is documented, and which trains better is not tested.
+
+**Done when**
+- [x] verl's own advantage and loss functions give the hand-computed losses with both options; GSPO clips by a translation's mean ratio
+      where GRPO clips single tokens; RLOO's loss is a fixed multiple of Dr. GRPO's.
+- [x] [cluster] 5 steps of each finish (H200).
+
 ## H. PPO (plan F6): deferred on 2026-12-30
 
 Not being built; the reasons are in `plan.md`, "Out of scope". The steps stay here in case it is taken up again.

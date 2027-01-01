@@ -244,16 +244,20 @@ Findings:
 
 ## H. Cleanup and docs
 
-- [ ] Remove `egs/translation/train_seq2seq_{marian,t5}.sh`.
-- [ ] README: section on seq2seq training (commands, the `seq2seq` block, families from `model_type`, language codes per
+- [x] Remove `egs/translation/train_seq2seq_{marian,t5}.sh`.
+- [x] README: section on seq2seq training (commands, the `seq2seq` block, families from `model_type`, language codes per
       family, licenses to check), the option list of "Running SFT experiments" updated, the `hfmt-core-tfmr-5.8` row no longer
       names `egs/translation/`.
-- [ ] CLAUDE.md: project tree (`train_seq2seq.py`, `seq2seq_model.py`), a "Seq2seq" convention bullet, the recipe-driven
+- [x] CLAUDE.md: project tree (`train_seq2seq.py`, `seq2seq_model.py`), a "Seq2seq" convention bullet, the recipe-driven
       bullet without `train_seq2seq.py`.
-- [ ] `decisions.md`: seq2seq lives in the SFT branch; one `seq2seq` block, family from the checkpoint; `instruction` optional.
+- [x] `decisions.md`: seq2seq lives in the SFT branch; one `seq2seq` block, family from the checkpoint; `instruction` optional.
 
 **Done when**
-- [ ] `grep -rn "egs/translation\|train_seq2seq_t5" --exclude-dir=features --exclude-dir=env .` finds nothing.
-- [ ] The README's commands work as written with `DRYRUN=1`.
-- [ ] All core tests pass once more at the end: `test_grid.py`, `test_run_status.py`, and [cluster] `test_mt_model.py`,
+- [x] `grep -rn "egs/translation\|train_seq2seq_t5" --exclude-dir=features --exclude-dir=env .` finds nothing.
+      Apart from the new `decisions.md` entry, which records the removal.
+- [x] The README's commands work as written with `DRYRUN=1`.
+      The three commands of "Seq2seq training" (with an `output_root` elsewhere, deleted after): both launches print
+      their `sbatch` line, `slurm.time=24:00:00` reaches it; `inf` of the scratch experiment is refused as the README says.
+- [x] All core tests pass once more at the end: `test_grid.py`, `test_run_status.py`, and [cluster] `test_mt_model.py`,
       `test_sft_translation.py`, `test_seq2seq_model.py`.
+      53, 27 and (`test_cpt_monotext_bitext.py`) 6 on the login node; 2, 6 and 7 on an H200.

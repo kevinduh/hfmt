@@ -39,30 +39,32 @@ hypotheses/translations — anything derived from the data.
 ```
 hfmt/
 ├── hfmt/                    # Python entry-point scripts (not yet a package)
-│   ├── train_seq2seq.py     # encoder–decoder MT (T5, Marian) via Seq2SeqTrainer
 │   ├── sft_translation.py   # decoder-only MT SFT (qlora/lora/full) — Hydra-driven (@hydra.main)
 │   ├── cpt_monotext_bitext.py  # continued pre-training on monotext + bitext (packed raw text, no decoding) — Hydra-driven
-│   ├── train_common.py      # training steps shared by SFT and CPT (W&B, model + PEFT, SFTConfig, train/resume, save model/)
-│   ├── inf_translation.py   # decoder-only MT inference (trained run or downloaded checkpoint) — Hydra-driven
+│   ├── train_seq2seq.py     # encoder-decoder MT training (Marian, M2M100, NLLB; scratch or pretrained) — Hydra-driven
+│   ├── seq2seq_model.py     # what is specific to encoder-decoder families: launch checks, languages, load, encode, decode
+│   ├── train_common.py      # training steps shared by SFT, CPT and seq2seq (W&B, model + PEFT, args, train/resume, save model/)
+│   ├── inf_translation.py   # MT inference, decoder-only or seq2seq (trained run or downloaded checkpoint) — Hydra-driven
 │   ├── merge_model.py       # merge a run's lora/qlora adapter into model_merged/ (launch.sh merge)
 │   ├── mt_model.py          # model loading, prompting (CHAT_TEMPLATE_KWARGS), decoding, scoring shared by SFT + inference
 │   ├── hydra_config.py      # typed Hydra config schema (ConfigStore): types only, no defaults
-│   ├── grid.py              # login-node checks + job folders for egs/launch.sh (sft/cpt grid, inf, merge)
+│   ├── grid.py              # login-node checks + job folders for egs/launch.sh (sft/cpt/train_seq2seq grid, inf, merge)
 │   ├── decode_summarization.py  # zero/few-shot summarization
-│   └── test_grid.py  test_mt_model.py  test_sft_translation.py  test_cpt_monotext_bitext.py   # standalone tests (see "Tools and commands")
-├── conf/                    # base config.yaml + groups train/ peft/ decode/ cpt/; never experiments
+│   └── test_grid.py  test_mt_model.py  test_sft_translation.py  test_cpt_monotext_bitext.py  test_seq2seq_model.py   # standalone tests
+├── conf/                    # base config.yaml + groups train/ peft/ decode/ cpt/ seq2seq/; never experiments
 ├── analysis/run_sacrebleu.py    # standalone BLEU/CHRF/TER + vocab-overlap scorer
 ├── install/                 # install_env.sh <name> installs a conda env; path.sh activates $HFMT_ENV
 │   └── envs/<name>/         # definition of one env: requirements.lock (every version), check.py, modules.sh, ...
 ├── env/<name>/              # the installed conda envs (gitignored)
-├── egs/                     # recipes; launch.sh <sft|cpt|inf|merge> <yaml> launches the Hydra workflow
+├── egs/                     # recipes; launch.sh <sft|cpt|train_seq2seq|inf|merge> <yaml> launches the Hydra workflow
 │   ├── launch.sh            # launcher (sbatch array, LOCAL=1 or DRYRUN=1) for training, inference, merging
-│   ├── job.sh               # one job of a launch: job.sh <sft|sft_resume|cpt|cpt_resume|inf|merge> <folders...>
+│   ├── job.sh               # one job of a launch: job.sh <sft|cpt|train_seq2seq[_resume]|inf|merge> <folders...>
 │   ├── data/                # example bitext, YAML/JSONL manifests
 │   ├── mmtc/<src>-<trg>/    # SFT experiments, dataset.yaml, local_setting.sh (untracked);
 │   │                        #   outputs/<run_name>[-<idx>]/ (gitignored)
 │   ├── synlrl/<src>-eng/    # SFT + CPT examples (Tiny Aya, tuk/shn/ewe-eng) sharing synlrl/dataset.yaml (- ../dataset)
-│   ├── translation/  summarization/   # shell recipes for the two command-line entry points
+│   ├── tedtalks/de-en/      # seq2seq examples (OpusMT scratch/fine-tune, M2M100, NLLB) on TED de-en
+│   ├── summarization/       # shell recipes for the command-line entry point decode_summarization.py
 ├── rl_conf/  rl_egs/        # RL with verl (hfmt/rl_*.py): own config, launch.sh/job.sh and env, see "RL with verl" below
 ├── tools/                   # gpu_free.sh, run_on_free_gpu.sh (pick the freest GPU type),
 │                            #   inspect_model.py <checkpoint> (module names, LoRA candidates, memory estimate, prompt overhead),
@@ -139,6 +141,19 @@ hfmt/
   script. `model_dev_check` compares a fresh dev eval_loss. SFT ignores `data.monotext`, CPT `data.test`.
   Qwen3.5 leaks context across packed examples (use `cpt.packing_strategy=wrapped`); README "Continued
   pre-training (CPT)".
+- **Seq2seq training (feature 20_seq2seq)** — `bash egs/launch.sh train_seq2seq <yaml>`: an experiment with a
+  `- seq2seq: <option>` default (`conf/seq2seq/`, before the `override` lines; its presence marks a seq2seq run)
+  runs `hfmt/train_seq2seq.py`: Marian (OpusMT), M2M100 or NLLB with the checkpoint's own tokenizer and
+  architecture, `seq2seq.init` pretrained or scratch (random weights, seeded). The family comes from the
+  checkpoint's `model_type` (`seq2seq_model.FAMILIES`), never a key; `grid.py` reads its `config.json` and checks
+  the family's rules (languages, `max_length` within its positions) before launch. M2M100/NLLB need `src_lang` and
+  `tgt_lang` (set on the tokenizer, and `forced_bos_token_id` on the model); Marian takes only a `tgt_lang` for
+  multilingual checkpoints (a `>>tgt<<` prefix). `instruction` is unset for seq2seq and required for SFT/CPT
+  (`check_config`). `mt_model` branches on `cfg.seq2seq` to load and on `is_encoder_decoder` to decode, so the
+  callback, `decode_test_sets`, `inf`, `merge` and `run_status.py` serve both. The Trainer is transformers' own,
+  with `seq2seq_model.collator` (M2M100/NLLB can't make decoder inputs from labels, which label smoothing takes
+  out of the batch); `SEQ2SEQ_FORCED_TRAIN` turns off `packing` and `completion_only_loss`. No checks on peft
+  combinations (the user's choice). README "Seq2seq training".
 - **Merging / second SFT round** — `bash egs/launch.sh merge <run folder>/run_config.yaml` writes
   `<run folder>/model_merged/` for lora/qlora runs (qlora: onto the dequantized 4-bit base), usable as
   another experiment's `checkpoint`. A full fine-tune's `model/` is a checkpoint already. README
@@ -174,10 +189,9 @@ hfmt/
   lists add an axis on either kind; a single value pins one. `<run_name>.grid.txt` maps idx →
   values; change `run_name` when changing a grid's shape. `slurm.array_parallelism` caps
   concurrency.
-- **Recipe-driven** (`egs/<task>/<lang-pair>/`) — the two command-line entry points
-  (`train_seq2seq.py`, `decode_summarization.py`) are driven by plain shell scripts in
-  `egs/translation/` and `egs/summarization/` that source `install/path.sh`, set shell vars, and call
-  the script with arguments. They need `HFMT_ROOT` exported (`egs/launch.sh` derives it itself).
+- **Recipe-driven** (`egs/<task>/<lang-pair>/`) — the command-line entry point
+  `decode_summarization.py` is driven by plain shell scripts in `egs/summarization/` that source
+  `install/path.sh`, set shell vars, and call the script with arguments. They need `HFMT_ROOT` exported (`egs/launch.sh` derives it itself).
 - **Pinned conda envs (feature 18_multi_env)** for reproducibility — the HF training APIs change often.
   Transformers comes from pip, at the version in the env's `requirements.lock`. A run's env is the config key
   `env` (default in `conf/config.yaml`; override in an experiment yaml or with `env=<name>`; not sweepable):
@@ -188,7 +202,8 @@ hfmt/
 - **Data** = sentence-aligned parallel text (`.src`/`.trg`), listed per split (SFT: in the
   experiment's `dataset.yaml`; other recipes: a YAML manifest) and loaded via
   `datasets.load_dataset("text", ...)`. Summarization uses JSONL (`text`/`summary`).
-- **Prompting**: seq2seq uses an instruction prefix. Causal-LM prompts are one user turn,
+- **Prompting**: seq2seq models get the source as their tokenizer encodes it, without instruction (Marian's
+  `>>tgt<<` prefix aside). Causal-LM prompts are one user turn,
   `mt_model.format_input_prompt` (`instruction`, a newline, the source), rendered with the checkpoint's
   `apply_chat_template`. Every render (training via TRL's per-example `chat_template_kwargs` column, dev
   and test decoding, inference, `tools/inspect_model.py`) passes `mt_model.CHAT_TEMPLATE_KWARGS`
@@ -207,7 +222,8 @@ hfmt/
 - Tests are standalone scripts (pytest isn't in the env; they also run under pytest). After a
   change to `grid.py`, the schema, `conf/`, the experiment yamls or `run_status.py`, run the two that
   need no torch: `HFMT_ROOT=$(pwd) python hfmt/test_grid.py` and `python tools/test_run_status.py`.
-  `python hfmt/test_mt_model.py` and `python hfmt/test_sft_translation.py` need torch (cluster env);
+  `python hfmt/test_mt_model.py` and `python hfmt/test_sft_translation.py` need torch (cluster env),
+  `python hfmt/test_seq2seq_model.py` a GPU and the three seq2seq checkpoints;
   `python hfmt/test_cpt_monotext_bitext.py` needs only `datasets`.
 - Format with `black`, lint with `pylint`/`flake8`.
 - Follow PEP 8, write docstrings, use type hints, keep functions focused.

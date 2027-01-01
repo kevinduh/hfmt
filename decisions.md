@@ -510,3 +510,26 @@ returns an ordinary checkpoint. Design: `features/19_verl_setup/plan.md`; measur
 - **Difficulty filter: two commands and shares.** `score` is a GPU job per checkpoint, `data filter=` takes seconds, so thresholds can be
   tried freely. They are shares of the scored sources and so mean the same for every reward. A filter is applied only when it is
   asked for, never because scores happen to exist.
+
+## 2026-12-31: Seq2seq training as a kind of the SFT workflow, the family from the checkpoint (20_seq2seq)
+
+**Decision:** Encoder-decoder MT (Marian as OpusMT publishes it, M2M100, NLLB) is trained by `hfmt/train_seq2seq.py`,
+launched as `egs/launch.sh train_seq2seq`, in `egs/` and `conf/` beside SFT and CPT. It replaces the old command-line
+`train_seq2seq.py` and its `egs/translation/` recipes. Design: `features/20_seq2seq/plan.md`; checks: `todo.md` there.
+
+- **In the SFT branch, not a separate add-on like RL.** Seq2seq needs the same environment and the same steps after
+  training (dev BLEU, resume, `model/`, test decoding, `inf`, `merge`, `run_status.py`). Only loading, languages,
+  encoding and decoding differ, and they sit in `seq2seq_model.py`, which `mt_model` calls. Whisper and SeamlessM4T
+  would be further families there.
+- **One `seq2seq` block; the family is read from the checkpoint.** The block (`init`, `max_length`, `src_lang`,
+  `tgt_lang`) marks the kind, as `cpt` does. There is no family key: it would have to agree with the checkpoint's
+  `model_type`, which `grid.py` reads from `config.json` before launch to check the family's rules. A block per
+  family was considered and dropped: most of its keys would be the same.
+- **`instruction` became optional.** It has no meaning for these models. `check_config` requires it for SFT and CPT
+  and refuses it for seq2seq, so a forgotten instruction still stops an SFT launch.
+- **Kept lightweight.** The checkpoint's tokenizer and architecture are always used; no checks on peft combinations
+  (qlora with random weights, for instance): those are the user's choice. Defaults are general, not tuned to the
+  TED example.
+- **transformers' `Trainer`, with a collator of ours.** With label smoothing the Trainer removes the labels from the
+  batch, and M2M100/NLLB can't make decoder inputs without them (Marian can). `seq2seq_model.collator` adds them,
+  shifted as the models' own code does.

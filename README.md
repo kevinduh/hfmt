@@ -19,7 +19,7 @@ Each folder of `install/envs/` defines one environment, with the exact version o
 | Environment | For | Size |
 |---|---|---|
 | `hfmt-core-tfmr-5.18` | everything `egs/launch.sh` runs (the default) | 8 GB |
-| `hfmt-core-tfmr-5.8` | the same with Transformers 5.8: runs started in it, and the shell recipes in `egs/translation/` and `egs/summarization/` | 8 GB |
+| `hfmt-core-tfmr-5.8` | the same with Transformers 5.8: runs started in it, and the shell recipes in `egs/summarization/` | 8 GB |
 | `hfmt-verl-0.10` | `rl_egs/launch.sh`: reinforcement learning with [verl](https://github.com/verl-project/verl) (FSDP backend) and vLLM; needs `attn_implementation=sdpa`; not for V100s | 11 GB |
 | `hfmt-verl-0.10-full` | the same plus flash attention and verl's Megatron backend | 12 GB |
 
@@ -42,11 +42,12 @@ so install it on a CPU node: `srun -p cpu -c 40 --mem=150G --time=2:00:00 bash i
   for MT: QLoRA, LoRA or full), `cpt_monotext_bitext.py` (continued pre-training on monotext and
   bitext), `inf_translation.py` (inference with a trained run or a downloaded checkpoint) and
   `merge_model.py` (merge a LoRA/QLoRA run into a full checkpoint) are configured with Hydra and
-  launched with `egs/launch.sh` (next section). `train_common.py` holds the training steps SFT and CPT share. `train_seq2seq.py` (encoder-decoder MT) and
-  `decode_summarization.py` take command-line arguments.
+  launched with `egs/launch.sh` (next section), as is `train_seq2seq.py` (encoder-decoder MT: Marian,
+  M2M100, NLLB; `seq2seq_model.py` holds what is specific to them). `train_common.py` holds the training
+  steps SFT, CPT and seq2seq share. `decode_summarization.py` takes command-line arguments.
 * `egs/`: recipes. `egs/mmtc/<src>-<trg>/` holds the Hydra SFT experiments; `egs/synlrl/<src>-eng/` has
-  SFT and CPT examples. `egs/translation/` and
-  `egs/summarization/` are plain shell scripts for the two command-line entry points: they activate
+  SFT and CPT examples; `egs/tedtalks/de-en/` the seq2seq examples.
+  `egs/summarization/` holds plain shell scripts for the command-line entry point: they activate
   the conda environment named in their `HFMT_ENV` line (`hfmt-core-tfmr-5.8`, which has to be installed
   too) with `install/path.sh` and need
   `export HFMT_ROOT=path/to/this/repo` to find everything; `egs/launch.sh` finds the repo itself.
@@ -67,13 +68,16 @@ type but holds no default values; defaults live in yaml only:
 * `conf/<group>/<option>.yaml`: swappable bundles, selected with `override <group>: <option>` in an
   experiment or `<group>=<option>` on the command line. Each file's header comment says what it is for.
   * `train/`: the schedules. `default` is the default; `shortrun`, `midrun`, `longrun`, `full_finetune_short`,
-    `lora_anneal_short`, `lora_large_data` and `lora_frequent_decode` are the others.
+    `lora_anneal_short`, `lora_large_data` and `lora_frequent_decode` are the others; `seq2seq_scratch` and
+    `seq2seq_finetune` are for seq2seq experiments.
   * `peft/`: the fine-tuning method. `qlora_default` (4-bit base + LoRA), `lora_default` (bf16 base +
     LoRA), `full_finetune`, and per-model all-linear LoRA options (`lora_qwen3_5_all_linear`,
     `lora_gemma3_all_linear`, `lora_tiny_aya_all_linear`).
   * `decode/`: generation settings (`default`).
   * `cpt/`: continued pre-training data and packing (`default`), added only by CPT experiments with a
     `- cpt: <option>` line (see "Continued pre-training").
+  * `seq2seq/`: encoder-decoder training (`default`), added only by seq2seq experiments with a
+    `- seq2seq: <option>` line (see "Seq2seq training").
 * the experiment folder, e.g. `egs/mmtc/fr-en/`:
   * `dataset.yaml`: `data_root`, `src`, `trg` and the train/dev/test file lists. Several train or
     dev files are concatenated in order; several test files are each decoded and scored on their
@@ -92,7 +96,7 @@ type but holds no default values; defaults live in yaml only:
 **Prompt.** `instruction` is prefixed to each source sentence as the user turn and rendered with the
 checkpoint's chat template; every render passes `enable_thinking=False` (`hfmt/mt_model.py`
 `CHAT_TEMPLATE_KWARGS`), which turns off Qwen3.5-4B's default thinking and is ignored by templates
-without it.
+without it. SFT and CPT experiments must set `instruction`; seq2seq experiments must not.
 
 ### Training
 
@@ -361,6 +365,49 @@ bash egs/launch.sh sft   egs/synlrl/tuk-eng/sft_lora_after_cpt.yaml             
   DeltaNet) layers get no example boundaries and carry state from one packed example into the next
   (measured: up to 1.4 nats per example; `features/16_cpt/test_packing_leak.py`). For Qwen3.5 and other hybrid linear-attention models, use
   `cpt.packing_strategy=wrapped`: plain concatenate-and-chunk, so every layer sees across examples alike.
+
+### Seq2seq training (Marian, M2M100, NLLB)
+
+`hfmt/train_seq2seq.py` trains an encoder-decoder MT model: Marian (as OpusMT publishes it, e.g.
+`Helsinki-NLP/opus-mt-de-en`), M2M100 (`facebook/m2m100_418M`) or NLLB (`facebook/nllb-200-distilled-600M`).
+The model keeps its checkpoint's tokenizer and architecture, and starts from the checkpoint's weights or from
+random ones. A seq2seq experiment is an ordinary experiment yaml with a `- seq2seq: <option>` line in its
+defaults, before the `override` lines, launched with `train_seq2seq`:
+
+```bash
+bash egs/launch.sh inf           egs/tedtalks/de-en/seq2seq_nllb_finetune.yaml      # zero-shot -> base_ckpt_inf/
+bash egs/launch.sh train_seq2seq egs/tedtalks/de-en/seq2seq_nllb_finetune.yaml      # -> outputs/seq2seq_nllb_finetune/
+bash egs/launch.sh train_seq2seq egs/tedtalks/de-en/seq2seq_opus_mt_scratch.yaml slurm.time=24:00:00
+```
+
+Everything after training is as for SFT: dev BLEU and early stopping, resume
+(`launch.sh train_seq2seq <run folder>/run_config.yaml`), `model/` with `training_info.yaml`, test decoding,
+`launch.sh inf`, `launch.sh merge` for lora runs, and `tools/run_status.py`. `launch.sh sft` and `cpt` refuse a
+seq2seq experiment, and `launch.sh train_seq2seq` refuses theirs.
+
+* **The `seq2seq` block** (`conf/seq2seq/default.yaml`):
+  * `init`: `pretrained` (the checkpoint's weights) or `scratch` (random weights from its config, seeded with
+    `train.seed`). `launch.sh inf` refuses an experiment with `init: scratch`: there is nothing to decode yet.
+  * `max_length`: source and target tokens kept per pair; the log counts the pairs it cuts. At most the
+    checkpoint's positions (Marian 512, M2M100 and NLLB 1024).
+  * `src_lang`, `tgt_lang`: the language codes, if the family needs them.
+* **The family comes from the checkpoint** (`model_type` in its `config.json`, read by `launch.sh` before
+  anything is submitted). There is no key for it:
+
+  | Family | `model_type` | `src_lang` / `tgt_lang` | e.g. German to English |
+  |---|---|---|---|
+  | Marian (OpusMT) | `marian` | `src_lang` unset; `tgt_lang` only for a multilingual checkpoint, sent as a `>>tgt<<` prefix | unset / unset |
+  | M2M100 | `m2m_100` | both required | `de` / `en` |
+  | NLLB | `m2m_100` (NLLB tokenizer) | both required, FLORES-200 codes | `deu_Latn` / `eng_Latn` |
+
+  A code the tokenizer doesn't know stops the job at its start. The target code is put first in each
+  reference and forced as the first generated token.
+* **No instruction.** `instruction` stays unset, and the source is encoded as the tokenizer does it.
+* **Schedule.** `train: seq2seq_scratch` or `seq2seq_finetune` (any `conf/train/` option works). Two SFT-only
+  keys are forced off whatever the option says (`completion_only_loss`, `packing`; `hydra_config.SEQ2SEQ_FORCED_TRAIN`).
+* **peft.** `full_finetune` as for SFT. `lora_default` works on all three families (its `q_proj`/`v_proj`
+  names exist in them). Nothing checks other combinations, such as qlora with `init: scratch`.
+* **Licenses.** Check each checkpoint's model card before use; NLLB-200's is non-commercial.
 
 ## Reinforcement learning (RL) with verl
 

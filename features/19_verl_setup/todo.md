@@ -180,7 +180,7 @@ Not product code: scripts stay in this folder.
 **Done when**
 - [x] `test_rl_translation.py`: the job decodes `model/`, not the starting checkpoint, in the core env, with the run's prompt and
       length settings; unfinished runs, experiment yamls and grids are refused.
-- [ ] [cluster] On `rl_grpo_cometkiwi_aya` it gives the same `scores.json` numbers as `egs/launch.sh inf <run>/decode.yaml`.
+- [x] [cluster] On `rl_grpo_cometkiwi_aya` it gives the same `scores.json` numbers as `egs/launch.sh inf <run>/decode.yaml`.
 
 ## H. PPO (plan F6): deferred on 2026-12-30
 

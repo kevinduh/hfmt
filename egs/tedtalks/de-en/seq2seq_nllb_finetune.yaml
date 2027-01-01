@@ -1,0 +1,19 @@
+# This experiment is for fine-tuning NLLB-200 distilled 600M on TED de-en.
+defaults:
+  - config                          # conf/config.yaml: schema + default components
+  - dataset                         # ./dataset.yaml: data root, languages, train/dev/test files
+  - seq2seq: default                # conf/seq2seq/default.yaml: marks a seq2seq run (launch.sh train_seq2seq)
+  - override peft: full_finetune
+  - override train: seq2seq_finetune
+  - _self_
+
+run_name: seq2seq_nllb_finetune
+checkpoint: facebook/nllb-200-distilled-600M
+
+seq2seq:
+  init: pretrained
+  src_lang: deu_Latn
+  tgt_lang: eng_Latn
+
+wandb:
+  tags: [seq2seq, de-en, nllb]

@@ -1,0 +1,17 @@
+# This experiment is for training the OpusMT de-en Marian architecture from random weights on TED de-en.
+defaults:
+  - config                          # conf/config.yaml: schema + default components
+  - dataset                         # ./dataset.yaml: data root, languages, train/dev/test files
+  - seq2seq: default                # conf/seq2seq/default.yaml: marks a seq2seq run (launch.sh train_seq2seq)
+  - override peft: full_finetune
+  - override train: seq2seq_scratch
+  - _self_
+
+run_name: seq2seq_opus_mt_scratch
+checkpoint: Helsinki-NLP/opus-mt-de-en
+
+seq2seq:
+  init: scratch
+
+wandb:
+  tags: [seq2seq, de-en, marian]

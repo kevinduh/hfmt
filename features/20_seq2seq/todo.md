@@ -213,16 +213,31 @@ Findings:
 
 ## G. TED de-en example (plan "What we know already", Q1, Q2)
 
-- [ ] `egs/tedtalks/de-en/dataset.yaml`: `ted_train_en-de.{de,en}.sent` train, `ted_dev_en-de` dev, `ted_test1_en-de` test;
+- [x] `egs/tedtalks/de-en/dataset.yaml`: `ted_train_en-de.{de,en}.sent` train, `ted_dev_en-de` dev, `ted_test1_en-de` test;
       de -> en. `local_setting.sh.example`.
-- [ ] Experiments: `seq2seq_opus_mt_scratch.yaml`, `seq2seq_opus_mt_finetune.yaml`, `seq2seq_m2m100_finetune.yaml`,
+- [x] Experiments: `seq2seq_opus_mt_scratch.yaml`, `seq2seq_opus_mt_finetune.yaml`, `seq2seq_m2m100_finetune.yaml`,
       `seq2seq_nllb_finetune.yaml` (short headers; `git add -f` the ones to keep).
+      All four compose (`DRYRUN=1 launch.sh train_seq2seq`), as do the three zero-shot `launch.sh inf`; all six data files
+      exist; `launch.sh sft` refuses them.
+      Timing runs (300 steps each, W&B off, one H200, deleted afterwards), to size `slurm.time`:
+
+      | | steps/s (batch) | 5,000 / 50,000 steps | dev decode (1,958) | test BLEU at 300 steps | hyp/ref words |
+      |---|---|---|---|---|---|
+      | opus-mt scratch | 1.79 (128) | 7.8 h for 50,000 | ~40 s | 0.0 (warmup is 4,000) | 0.07 |
+      | opus-mt fine-tune | 3.88 (32) | 21 min | ~40 s | 43.23 | 0.97 |
+      | M2M100 fine-tune | 1.84 (32) | 45 min | ~55 s | 37.59 | 0.99 |
+      | NLLB fine-tune | 1.73 (32) | 48 min | ~55 s | 44.40 | 0.99 |
+
+      The scratch run doesn't fit the default `slurm.time` 4:00:00 (about 8.5 h on an H200 with 50 dev decodes, more
+      on an A100); launch it with a longer `slurm.time`. The fine-tunes fit.
 - [ ] Zero-shot `launch.sh inf` of the three pretrained experiments; the four trainings.
 - [ ] `analysis/<date>_tedtalks_de-en_seq2seq/summary.md`: runs, settings, scores table (numbers only), with R9's note next to
       the zero-shot scores.
 
 **Done when**
-- [ ] [cluster] The training logs show 152,606 training, 1,958 dev pairs; `scores.json` has 1,982 test lines scored.
+- [x] [cluster] The training logs show 152,606 training, 1,958 dev pairs; `scores.json` has 1,982 test lines scored.
+      Seen in the timing runs: 152,606 / 1,958 in all four logs (M2M100 cuts 2 training pairs at 256 tokens, the others
+      none); 1,982 lines in each `test1.pred.trg`. To look at again in the real runs.
 - [ ] [cluster] Every run ends with `model_dev_check: ok` and a `scores.json`; no TER above 100, and hypothesis lengths within
       20 % of the references' (read before writing the summary).
 - [ ] [cluster] `run_status.py egs/tedtalks/de-en/outputs` shows every run with its state and scores.

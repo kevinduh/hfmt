@@ -1,4 +1,5 @@
-"""Tests for hfmt/grid.py (features 08_hydra_redo, 09_hydra_detailed_reorg, 10_inference_more_options, 12_resume_sft). No GPU or training deps needed.
+"""Tests for hfmt/grid.py (features 08_hydra_redo, 09_hydra_detailed_reorg, 10_inference_more_options, 12_resume_sft,
+16_cpt, 20_seq2seq). No GPU or training deps needed.
 
 Runs grid.main() in-process on the real fr-en experiments, with output_root pointed at a temp
 dir, and checks the job folders and saved configs it writes. HFMT_DATA_ROOT is a dummy path
@@ -24,7 +25,7 @@ ROOT = os.environ.setdefault("HFMT_ROOT", os.path.dirname(os.path.dirname(os.pat
 os.environ["HFMT_DATA_ROOT"] = "/dummy/data/fr-en"
 sys.path.insert(0, ROOT)
 from hfmt import grid  # noqa: E402
-from hfmt.hydra_config import CPT_FORCED_TRAIN, apply_cpt_overrides  # noqa: E402
+from hfmt.hydra_config import CPT_FORCED_TRAIN, SEQ2SEQ_FORCED_TRAIN, apply_forced_train  # noqa: E402
 
 def fake_env(name, complete=True):
     """An empty folder that passes for an installed environment (or for a failed install)."""
@@ -296,15 +297,15 @@ def test_cpt_rules():
     compose_checked(*exp, "cpt.bitext_format=concat", "cpt.packing_strategy=wrapped")
 
 
-def test_apply_cpt_overrides():
+def test_apply_forced_train_for_cpt():
     cfg = compose_checked(*cpt_experiment(), "train=longrun")     # an SFT schedule: decodes, BLEU-selected
-    changed = apply_cpt_overrides(cfg)
+    changed = apply_forced_train(cfg)
     assert {key for key, *_ in changed} == set(CPT_FORCED_TRAIN)
     assert all(cfg.train[key] == value for key, (value, _) in CPT_FORCED_TRAIN.items())
-    assert apply_cpt_overrides(cfg) == []                         # a saved CPT config: nothing to change
+    assert apply_forced_train(cfg) == []                         # a saved CPT config: nothing to change
     sft = compose_checked(os.path.dirname(SINGLE), "sft_lora", "train=longrun")
     before = OmegaConf.to_container(sft.train)
-    assert apply_cpt_overrides(sft) == [] and OmegaConf.to_container(sft.train) == before
+    assert apply_forced_train(sft) == [] and OmegaConf.to_container(sft.train) == before
 
 
 def test_sft_ignores_monotext_in_shared_dataset():
@@ -604,6 +605,155 @@ def test_job_sh_reads_the_saved_env():
     read = subprocess.run(["bash", "-c", script], env={**os.environ, "config": config, "HFMT_ENV": "stale"},
                           capture_output=True, text=True, check=True).stdout
     assert read == "other-env\n"
+
+
+# --- seq2seq config (feature 20_seq2seq) ---
+
+def checkpoint_folder(model_type, positions):
+    """A local checkpoint folder holding only a hand-written config.json (no network)."""
+    tmp = tempfile.mkdtemp()
+    with open(os.path.join(tmp, "config.json"), "w") as f:
+        f.write(f'{{"model_type": "{model_type}", "max_position_embeddings": {positions}, "is_encoder_decoder": true}}')
+    return tmp
+
+
+MARIAN = checkpoint_folder("marian", 512)
+M2M = checkpoint_folder("m2m_100", 1024)
+
+
+def seq2seq_experiment(checkpoint=M2M, langs=True, init="pretrained"):
+    """A temp seq2seq experiment with fr-en's dataset.yaml; returns its path."""
+    tmp = tempfile.mkdtemp()
+    shutil.copy(os.path.join(os.path.dirname(SINGLE), "dataset.yaml"), tmp)
+    lines = ["defaults:", "  - config", "  - dataset", "  - seq2seq: default", "  - override peft: full_finetune",
+             "  - override train: seq2seq_finetune", "  - _self_",
+             "run_name: seq2seq_test", f"checkpoint: {checkpoint}", "seq2seq:", f"  init: {init}"]
+    if langs:
+        lines += ["  src_lang: fr", "  tgt_lang: en"]
+    open(os.path.join(tmp, "seq2seq_test.yaml"), "w").write("\n".join(lines) + "\n")
+    return os.path.join(tmp, "seq2seq_test.yaml")
+
+
+def run_s2s(exp, *overrides, out=None):
+    """run() through `launch.sh train_seq2seq` (grid --train_seq2seq)."""
+    out = out or tempfile.mkdtemp()
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+        grid.main(["--train_seq2seq", exp, *overrides, f"output_root={out}"])
+    dirs = sorted(d for d in os.listdir(out) if os.path.isdir(os.path.join(out, d)))
+    return out, dirs, stdout.getvalue()
+
+
+def fails_s2s(exp, *overrides):
+    out = tempfile.mkdtemp()
+    try:
+        run_s2s(exp, *overrides, out=out)
+    except SystemExit:
+        return os.listdir(out) == []
+    return False
+
+
+def test_seq2seq_launch_saves_block_and_forced_keys():
+    out, dirs, stdout = run_s2s(seq2seq_experiment(), "train.learning_rate=1e-4")
+    assert dirs == ["seq2seq_test"] and f"JOBS=({out}/seq2seq_test)" in stdout and "KIND" not in stdout
+    cfg = saved(out, "seq2seq_test")
+    assert (cfg.seq2seq.init, cfg.seq2seq.max_length, cfg.seq2seq.src_lang, cfg.seq2seq.tgt_lang) == (
+        "pretrained", 256, "fr", "en")
+    assert cfg.instruction is None and cfg.cpt is None and cfg.peft.mode == "full"
+    assert all(cfg.train[key] == value for key, (value, _) in SEQ2SEQ_FORCED_TRAIN.items())
+    assert cfg.train.metric_for_best_model == "eval_sp_bleu" and cfg.train.learning_rate == 1e-4
+
+
+def test_seq2seq_forced_keys_even_from_an_sft_schedule():
+    out, _, _ = run_s2s(seq2seq_experiment(), "train=default")   # conf/train/default.yaml: completion_only_loss true
+    assert saved(out, "seq2seq_test").train.completion_only_loss is False
+
+
+def test_three_kinds_refuse_each_other():
+    s2s = seq2seq_experiment()
+    assert fails(s2s) and fails_cpt(s2s)                  # a seq2seq experiment through sft and cpt
+    assert fails_s2s(SINGLE) and fails_s2s(cpt_path())    # SFT and CPT experiments through train_seq2seq
+
+
+def test_instruction_rules():
+    assert fails(SINGLE, "instruction=null")                          # SFT needs one
+    assert fails_cpt(cpt_path(), "instruction=null")                  # so does CPT
+    run(SINGLE, "instruction=''")                                     # empty stays allowed for SFT
+    assert fails_s2s(seq2seq_experiment(), "+instruction=Translate")  # seq2seq refuses one
+    assert fails_s2s(seq2seq_experiment(), "instruction=Translate")
+
+
+def test_seq2seq_family_rules_from_config_json():
+    assert fails_s2s(seq2seq_experiment(M2M, langs=False))            # m2m_100 needs both languages
+    assert fails_s2s(seq2seq_experiment(M2M), "seq2seq.tgt_lang=null")
+    run_s2s(seq2seq_experiment(MARIAN, langs=False))                  # Marian: none needed
+    assert fails_s2s(seq2seq_experiment(MARIAN, langs=False), "seq2seq.src_lang=de")
+    run_s2s(seq2seq_experiment(MARIAN, langs=False), "seq2seq.tgt_lang=eng")   # multilingual OpusMT tag
+    assert fails_s2s(seq2seq_experiment(M2M), "seq2seq.max_length=2000")       # 1,024 positions
+    run_s2s(seq2seq_experiment(M2M), "seq2seq.max_length=1024")
+    assert fails_s2s(seq2seq_experiment(MARIAN, langs=False), "seq2seq.max_length=513")
+    assert fails_s2s(seq2seq_experiment(checkpoint_folder("t5", 512), langs=False))   # unknown model_type
+    assert fails_s2s(seq2seq_experiment(), "seq2seq.init=random")
+    assert fails_s2s(seq2seq_experiment(), "seq2seq.max_length=0")
+    assert fails_s2s(seq2seq_experiment(tempfile.mkdtemp()))          # a folder without config.json
+
+
+def test_seq2seq_refuses_overrides_of_forced_keys():
+    assert fails_s2s(seq2seq_experiment(), "train.packing=true")
+    assert fails_s2s(seq2seq_experiment(), "train.completion_only_loss=true,false")
+    run_s2s(seq2seq_experiment(), "train.gradient_checkpointing=true")
+
+
+def test_seq2seq_sweep_and_resume():
+    out, dirs, _ = run_s2s(seq2seq_experiment(), "train.learning_rate=1e-4,2e-4")
+    assert dirs == ["seq2seq_test-0", "seq2seq_test-1"]
+    run_dir = os.path.join(out, "seq2seq_test-0")
+    os.makedirs(os.path.join(run_dir, "checkpoint-500"))
+    open(os.path.join(run_dir, "checkpoint-500", "trainer_state.json"), "w").close()
+    rc = os.path.join(run_dir, "run_config.yaml")
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+        grid.main(["--train_seq2seq", rc, "slurm.gres=gpu:l40s:1"])
+    assert f"JOBS=({run_dir})" in stdout.getvalue() and "KIND=train_seq2seq_resume" in stdout.getvalue()
+    for argv in ([rc], ["--cpt", rc]):                   # sft and cpt on a seq2seq run
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                grid.main(argv)
+            assert False, argv
+        except SystemExit:
+            pass
+
+
+def test_seq2seq_inf():
+    out, _, _ = run_s2s(seq2seq_experiment())
+    run_dir = os.path.join(out, "seq2seq_test")
+    os.makedirs(os.path.join(run_dir, "model"))
+    rc = os.path.join(run_dir, "run_config.yaml")
+    assert f"JOBS=({run_dir}/inf/test)" in inf(rc)       # a trained run
+    exp = seq2seq_experiment()
+    exp_out = tempfile.mkdtemp()
+    assert f"JOBS=({exp_out}/seq2seq_test/base_ckpt_inf/test)" in inf(exp, f"output_root={exp_out}")
+    try:                                                 # from scratch: no trained weights to decode
+        inf(seq2seq_experiment(init="scratch"), f"output_root={tempfile.mkdtemp()}")
+        assert False
+    except SystemExit:
+        pass
+
+
+def test_seq2seq_lora_merge_is_accepted():
+    out, _, _ = run_s2s(seq2seq_experiment(), "peft=lora_default")
+    run_dir = os.path.join(out, "seq2seq_test")
+    os.makedirs(os.path.join(run_dir, "model"))
+    assert f"JOBS=({run_dir})" in merge(os.path.join(run_dir, "run_config.yaml"))
+
+
+def test_configs_saved_before_seq2seq_still_compose():
+    out, _, _ = run(SINGLE)                              # strip the new key, as in an old run_config
+    rc = os.path.join(out, "sft_lora", "run_config.yaml")
+    text = "".join(l for l in open(rc) if not l.startswith("seq2seq:"))
+    open(rc, "w").write(text)
+    cfg = compose_checked(os.path.dirname(rc), "run_config")
+    assert cfg.seq2seq is None and cfg.instruction is not None
 
 
 if __name__ == "__main__":

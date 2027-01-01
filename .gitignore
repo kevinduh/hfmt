@@ -19,6 +19,7 @@ data/
 # with `git add -f <file>`. List the ignored ones with `git status --short --ignored egs`.
 egs/**/sft_*.yaml
 egs/**/cpt_*.yaml
+egs/**/seq2seq_*.yaml
 # RL (feature 19): parquet files hold dataset text, their .info.yaml goes with them. Experiment yamls as above.
 rl_egs/**/local_setting.sh
 rl_egs/**/*.parquet

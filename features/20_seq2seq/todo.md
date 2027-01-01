@@ -10,61 +10,94 @@ H last.
 
 ## A. The three checkpoints in transformers 5.18 (plan R1, R3, R4, F8 to F10)
 
-Not product code: `features/20_seq2seq/check_checkpoints.py`, run in `hfmt-core-tfmr-5.18`.
+Not product code: `features/20_seq2seq/check_checkpoints.py <marian|m2m100|nllb> <out>`, run in `hfmt-core-tfmr-5.18` on
+both parked H200s (2026-12-31; 26, 36 and 51 s). Logs and `results.json` in `outputs/p20_check/` (gitignored); the
+trained models were deleted.
 
-- [ ] Load `Helsinki-NLP/opus-mt-de-en`, `facebook/m2m100_418M`, `facebook/nllb-200-distilled-600M` (model + tokenizer); note
+- [x] Load `Helsinki-NLP/opus-mt-de-en`, `facebook/m2m100_418M`, `facebook/nllb-200-distilled-600M` (model + tokenizer); note
       each one's weight file format, `model_type`, `max_position_embeddings`, vocabulary size, special ids.
-- [ ] Zero-shot de -> en on 5 made-up German sentences, greedy and beam 5 (M2M100/NLLB with `src_lang`/`tgt_lang` and
+- [x] Zero-shot de -> en on 5 made-up German sentences, greedy and beam 5 (M2M100/NLLB with `src_lang`/`tgt_lang` and
       `forced_bos_token_id`).
-- [ ] Build each from its config with random weights (`from_config`, after `set_seed`).
-- [ ] 200 steps of each (pretrained start; opus-mt also from scratch) on 64 made-up pairs with `Trainer` and
+- [x] Build each from its config with random weights (`from_config`, after `set_seed`).
+- [x] 200 steps of each (pretrained start; opus-mt also from scratch) on 64 made-up pairs with `Trainer` and
       `DataCollatorForSeq2Seq`; save, reload, decode again.
-- [ ] LoRA (`TaskType.SEQ_2_SEQ_LM`, `target_modules: [q_proj, v_proj]`) on each.
-- [ ] Write the findings into this group (numbers only), and change C's items if they call for it.
+- [x] LoRA (`TaskType.SEQ_2_SEQ_LM`, `target_modules: [q_proj, v_proj]`) on each.
+- [x] Write the findings into this group (numbers only), and change C's items if they call for it. Nothing in C changes.
+
+Findings:
+
+| | opus-mt-de-en | m2m100_418M | nllb-200-distilled-600M |
+|---|---|---|---|
+| Classes | `MarianMTModel`, `MarianTokenizer` | `M2M100ForConditionalGeneration`, `M2M100Tokenizer` | `M2M100ForConditionalGeneration`, `NllbTokenizer` |
+| `model_type` | `marian` | `m2m_100` | `m2m_100` |
+| Weights loaded from | `pytorch_model.bin` | `pytorch_model.bin` | `pytorch_model.bin` |
+| Parameters | 74,410,496 | 483,905,536 | 615,073,792 |
+| Layers, `d_model` | 6+6, 512 | 12+12, 1024 | 12+12, 1024 |
+| `max_position_embeddings` | 512 | 1024 | 1024 |
+| `vocab_size` / `len(tokenizer)` | 58,101 / 58,101 | 128,112 / 128,104 | 256,206 / 256,204 |
+| pad / eos / decoder start | 58100 / 0 / 58100 | 1 / 2 / 2 | 1 / 2 / 2 |
+| Target code id (`en` / `eng_Latn`) | none | 128022 (`__en__`) | 256047 |
+| Random-init loss vs ln(vocab) | 11.00 vs 10.97 | 12.00 vs 11.76 | 12.76 vs 12.45 |
+| Pretrained loss on the made-up pairs | 0.38 | 0.82 | 0.74 |
+| LoRA `q_proj`/`v_proj` wrapped | 18/18 | 36/36 | 36/36 |
+
+- `generation_config.forced_bos_token_id` is unset in all three downloaded checkpoints: without our `prepare`, M2M100 and
+  NLLB wouldn't know the target language. Set in `generation_config`, it survives `save_pretrained` and decoding without the
+  argument gives the same output as with it (both m2m_100 checkpoints).
+- `len(tokenizer)` is a few ids below `vocab_size` for M2M100 and NLLB: the embedding matrix is larger than the tokenizer,
+  which is harmless (no id above `len(tokenizer)` is produced by the tokenizer).
+- Training from scratch (opus-mt, 200 steps, learning rate 5e-4) went from 6.79 to 0.001 loss and then translated the
+  made-up training pairs correctly.
 
 **Done when**
-- [ ] [cluster] Zero-shot outputs are English and plausible for all three (read by eye: made-up input); a control with
+- [x] [cluster] Zero-shot outputs are English and plausible for all three (read by eye: made-up input); a control with
       `tgt_lang=fra_Latn` / `fr` gives a different output whose first generated token is the French code (R4).
-- [ ] [cluster] The label ids of a made-up pair start with the target code and end with eos for M2M100 and NLLB, and equal the
+- [x] [cluster] The label ids of a made-up pair start with the target code and end with eos for M2M100 and NLLB, and equal the
       ids generation starts with after the decoder start token (R3); Marian labels have no language token and end with eos.
-- [ ] [cluster] A random-init model's first training loss is within 0.5 of ln(vocabulary size), computed by hand from the sizes
+- [x] [cluster] A random-init model's first training loss is within 0.5 of ln(vocabulary size), computed by hand from the sizes
       noted above (about 10.97 for 58,101 tokens); the pretrained start's is far below it.
-- [ ] [cluster] After training, the reloaded model gives exactly the same outputs as before saving.
-- [ ] [cluster] LoRA wraps `q_proj` and `v_proj` once per attention block, a count computed by hand from each config's layer
+- [x] [cluster] After training, the reloaded model gives exactly the same outputs as before saving (13 of 13, all three).
+- [x] [cluster] LoRA wraps `q_proj` and `v_proj` once per attention block, a count computed by hand from each config's layer
       numbers (encoder self-attention + decoder self- and cross-attention: 18 each for 6+6 layers, 36 for 12+12).
 
 ## B. Config and launching (plan §1, §3, F6)
 
-- [ ] `hydra_config.py`: `Seq2SeqConfig` (`init`, `max_length`, `src_lang`, `tgt_lang`; types only); `Config.seq2seq:
+- [x] `hydra_config.py`: `Seq2SeqConfig` (`init`, `max_length`, `src_lang`, `tgt_lang`; types only); `Config.seq2seq:
       Optional[...] = None`; `instruction: Optional[str] = None`. Docstrings say what each key means for which kind.
-- [ ] `check_config`: `instruction` required for SFT and CPT, refused for seq2seq (H4); `init` is `scratch` or `pretrained`;
+- [x] `check_config`: `instruction` required for SFT and CPT, refused for seq2seq (H4); `init` is `scratch` or `pretrained`;
       `max_length` > 0.
-- [ ] `SEQ2SEQ_FORCED_TRAIN` (`completion_only_loss: false`, `packing: false`) next to `CPT_FORCED_TRAIN`; one function applies
-      whichever the config's kind needs (`apply_cpt_overrides` becomes it; callers in `grid.py`, `cpt_monotext_bitext.py` and
-      `test_grid.py` follow).
-- [ ] `conf/seq2seq/default.yaml` (`init: pretrained`, `max_length: 256`, no languages); `conf/train/seq2seq_scratch.yaml` and
+- [x] `SEQ2SEQ_FORCED_TRAIN` (`completion_only_loss: false`, `packing: false`) next to `CPT_FORCED_TRAIN`; one function applies
+      whichever the config's kind needs (`apply_cpt_overrides` became `apply_forced_train`, with `FORCED_TRAIN` by kind and
+      `config_kind(cfg)`; callers in `grid.py`, `cpt_monotext_bitext.py` and `test_grid.py` follow).
+- [x] `conf/seq2seq/default.yaml` (`init: pretrained`, `max_length: 256`, no languages); `conf/train/seq2seq_scratch.yaml` and
       `conf/train/seq2seq_finetune.yaml` (plan §3, generic starting points; `metric_for_best_model: eval_sp_bleu`). Short headers.
-- [ ] Family rules without torch: `seq2seq_model.FAMILIES` keyed by `model_type`, each with `check(cfg, model_config)`; heavy
+- [x] Family rules without torch: `seq2seq_model.FAMILIES` keyed by `model_type`, each with `check(cfg, model_config)`; heavy
       imports inside functions, so `grid.py` can import it. An unknown `model_type` lists the known ones.
-- [ ] `grid.py`: kind `train_seq2seq` (`--train_seq2seq` -> `main_sft(kind="train_seq2seq")`); `_check_kind` for three kinds;
+- [x] `grid.py`: kind `train_seq2seq` (`--train_seq2seq` -> `main_sft(kind="train_seq2seq")`); `_check_kind` for three kinds;
       resume prints `KIND=train_seq2seq_resume`; command-line overrides of forced keys refused, as for CPT; the checkpoint's
       `config.json` read with `huggingface_hub` (a local folder or the Hub) and the family's `check` run; `max_length` at most
       `max_position_embeddings`; `--inf` of an experiment with `init: scratch` refused.
-- [ ] `egs/launch.sh`: kind `train_seq2seq` (usage and header comment). `egs/job.sh`: `train_seq2seq` and
+- [x] `egs/launch.sh`: kind `train_seq2seq` (usage and header comment). `egs/job.sh`: `train_seq2seq` and
       `train_seq2seq_resume` run `hfmt.train_seq2seq` (resume with `HFMT_SFT_RESUME=1`); a requeued task resumes, as sft and cpt.
-- [ ] `.gitignore`: `egs/**/seq2seq_*.yaml`, as for `sft_*`.
+- [x] `.gitignore`: `egs/**/seq2seq_*.yaml`, as for `sft_*`.
+- Found while building: in an experiment's defaults, `- seq2seq: default` must come before the `override` lines (Hydra:
+  "Overrides must be at the end of the defaults list"), as `- cpt:` does; the plan's example is fixed.
 
 **Done when**
-- [ ] `test_grid.py` passes with new cases, using local checkpoint folders that hold only a hand-written `config.json` (no
+- [x] `test_grid.py` passes (53: the 43 before + 10 new) with new cases, using local checkpoint folders that hold only a hand-written `config.json` (no
       network): a seq2seq experiment composes and saves; sft, cpt and train_seq2seq each refuse the other two kinds' configs;
       an SFT config without `instruction` and a seq2seq config with one are refused; an `m2m_100` checkpoint without languages
       and a `max_length` of 2,000 for 1,024 positions are refused, a valid one passes; an unknown `model_type` is refused;
       `train.packing=true` on the command line is refused; the saved config has both forced keys false; `--inf` of a scratch
       experiment is refused, of a pretrained one passes; a seq2seq `run_config.yaml` resumes with `KIND=train_seq2seq_resume`.
-- [ ] `test_run_status.py` passes unchanged.
-- [ ] Control: `DRYRUN=1 bash egs/launch.sh sft egs/mmtc/fr-en/sft_lora.yaml` and the same for a CPT experiment write
+- [x] `test_run_status.py` passes unchanged.
+- [x] Control: `DRYRUN=1 bash egs/launch.sh sft egs/mmtc/fr-en/sft_lora.yaml` and the same for a CPT experiment write
       `run_config.yaml` files identical to those written before the change (saved first; only `git_rev` may differ).
-- [ ] `DRYRUN=1 bash egs/launch.sh train_seq2seq <experiment>` on a Hub checkpoint prints `sbatch ... egs/job.sh train_seq2seq ...`.
+      Result: identical except `git_rev`, `output_root` (a different folder on purpose) and one new line `seq2seq: null`,
+      as `cpt: null` was added in 16_cpt; `instruction` is saved as before.
+- [x] `DRYRUN=1 bash egs/launch.sh train_seq2seq <experiment>` on a Hub checkpoint prints `sbatch ... egs/job.sh train_seq2seq ...`.
+      (NLLB: `config.json` read from the Hub; without `tgt_lang` refused; opus-mt with `max_length=600` refused, 512
+      positions; `launch.sh sft` on it refused with "use launch.sh train_seq2seq".)
 
 ## C. Model code (plan §4, R2)
 

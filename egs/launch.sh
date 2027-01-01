@@ -1,7 +1,7 @@
 #!/bin/bash
-# Launch SFT or CPT training, inference or an adapter merge from a login node (features 08-12, 16).
+# Launch SFT, CPT or seq2seq training, inference or an adapter merge from a login node (features 08-12, 16, 20).
 #
-#   bash egs/launch.sh <sft|cpt|inf|merge> <yaml> [overrides...]
+#   bash egs/launch.sh <sft|cpt|train_seq2seq|inf|merge> <yaml> [overrides...]
 #
 # How it works: hfmt/grid.py checks the yaml + overrides and writes each job's folder (and saved
 # config), then prints the job folders and sbatch options; this script submits them as one Slurm
@@ -25,6 +25,12 @@
 # CPT's values before saving (printed). sft refuses a CPT experiment, and cpt an SFT one.
 #   bash egs/launch.sh cpt egs/synlrl/tuk-eng/cpt_lora.yaml                          # 1 job
 #   bash egs/launch.sh cpt <run folder>/run_config.yaml [slurm.* overrides]           # resume
+#
+# train_seq2seq: train an encoder-decoder checkpoint (Marian, M2M100, NLLB; hfmt/train_seq2seq.py) of an experiment
+# with a `- seq2seq: <option>` default, from its weights or from scratch (seq2seq.init); folders, grids, resume, inf
+# and merge as for sft. sft and cpt refuse a seq2seq experiment, and train_seq2seq an SFT or CPT one.
+#   bash egs/launch.sh train_seq2seq egs/tedtalks/de-en/seq2seq_nllb_finetune.yaml           # 1 job
+#   bash egs/launch.sh train_seq2seq <run folder>/run_config.yaml [slurm.* overrides]         # resume
 #
 # inf: decode the test sets with one model per call -> test<i>.pred.trg per test file, scores.json
 #   bash egs/launch.sh inf <run folder>/run_config.yaml [overrides]     # the run's trained model/
@@ -51,9 +57,9 @@
 set -eo pipefail
 
 # 1. Arguments: the kind, then the yaml (relative to the current dir or the repo root, or absolute).
-usage="usage: bash egs/launch.sh <sft|cpt|inf|merge> <yaml> [overrides...]"
+usage="usage: bash egs/launch.sh <sft|cpt|train_seq2seq|inf|merge> <yaml> [overrides...]"
 kind=$1
-case "$kind" in sft|cpt|inf|merge) ;; *) echo "$usage" >&2; exit 1 ;; esac
+case "$kind" in sft|cpt|train_seq2seq|inf|merge) ;; *) echo "$usage" >&2; exit 1 ;; esac
 shift
 export HFMT_ROOT=${HFMT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 if [ -f "$1" ]; then yaml=$(realpath "$1")
@@ -79,7 +85,7 @@ cd "${HFMT_ROOT}"
 
 # 4. grid.py checks everything and writes the job folders, then prints bash that sets
 #    JOBS=(job folders) and SBATCH_ARGS=(sbatch options); see its docstring. Any problem exits here,
-#    before anything is submitted. For a resume it also sets KIND=sft_resume or cpt_resume (the job.sh kind).
+#    before anything is submitted. For a resume it also sets KIND=<kind>_resume (the job.sh kind).
 if [ "$kind" = sft ]; then grid_args=("$yaml"); else grid_args=("--$kind" "$yaml"); fi
 grid=$(python -m hfmt.grid "${grid_args[@]}" "$@")
 KIND=$kind

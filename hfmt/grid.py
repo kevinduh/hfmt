@@ -16,6 +16,12 @@ egs/launch.sh calls this once per launch, then submits what it prints. The flows
       job's SFT-only train keys are set to CPT's values (hydra_config.CPT_FORCED_TRAIN), so the saved
       config says what runs. `launch.sh cpt <run_config.yaml>` resumes a CPT run (KIND=cpt_resume).
       An SFT launch refuses a CPT experiment and vice versa; saved configs tell the two apart by `cpt`.
+  launch.sh train_seq2seq <seq2seq experiment.yaml> [overrides]   ->  main_sft(kind="train_seq2seq")
+      python -m hfmt.grid --train_seq2seq <yaml> [overrides...]
+      The same for an encoder-decoder experiment (one with a `seq2seq` block; feature 20_seq2seq): its forced train
+      keys are hydra_config.SEQ2SEQ_FORCED_TRAIN, and the checkpoint's config.json (a local folder, or one small file
+      from the Hub) is checked against the family's rules (seq2seq_model.check). Resume with its run_config.yaml
+      (KIND=train_seq2seq_resume). `inf` of a seq2seq experiment with `seq2seq.init: scratch` is refused.
   launch.sh inf <run_config.yaml | experiment.yaml> [overrides]  ->  main_inf
       python -m hfmt.grid --inf <yaml> [overrides...]
       One job. The yaml kind decides which model gets decoded:
@@ -60,7 +66,8 @@ from hydra._internal.core_plugins.basic_sweeper import BasicSweeper
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from omegaconf import OmegaConf
 
-from hfmt.hydra_config import CPT_FORCED_TRAIN, apply_cpt_overrides, check_config, register_configs
+from hfmt import seq2seq_model
+from hfmt.hydra_config import FORCED_TRAIN, apply_forced_train, check_config, config_kind, register_configs
 
 SAVED = "run_config"        # a trained run's saved config: <run folder>/run_config.yaml
 INF_SAVED = "inf_config"    # an inference job's saved config: <inference folder>/inf_config.yaml
@@ -108,15 +115,36 @@ def _compose_checked(exp_dir, exp_name, job):
         sys.exit(f"grid: checkpoint {cfg.checkpoint} doesn't exist (a run not finished or merged yet?)")
     if os.sep in cfg.env or not os.path.isfile(os.path.join(ENVS_DIR, cfg.env, ".complete")):
         sys.exit(f"grid: env={cfg.env} is not installed in {ENVS_DIR}; run: bash install/install_env.sh {cfg.env}")
+    if cfg.seq2seq is not None:
+        problems = seq2seq_model.check(cfg.seq2seq, _checkpoint_config(cfg.checkpoint))
+        if problems:
+            sys.exit(f"grid: {' '.join(job)}\n" + "\n".join(problems))
     return cfg
 
 
+def _checkpoint_config(checkpoint):
+    """The checkpoint's config.json as a dict: from a local folder, or downloaded from the Hub (one small file;
+    huggingface_hub only, no torch or transformers)."""
+    import json
+    path = os.path.join(checkpoint, "config.json")
+    if not os.path.isdir(checkpoint):
+        from huggingface_hub import hf_hub_download
+        try:
+            path = hf_hub_download(checkpoint, "config.json")
+        except Exception as e:
+            sys.exit(f"grid: can't read config.json of checkpoint {checkpoint}: {e}")
+    if not os.path.isfile(path):
+        sys.exit(f"grid: checkpoint {checkpoint} has no config.json")
+    with open(path) as f:
+        return json.load(f)
+
+
 def _check_kind(cfg, kind, what):
-    """Exit unless the config's kind matches the launch: a CPT config has a `cpt` block, an SFT one doesn't."""
-    if kind == "cpt" and cfg.cpt is None:
-        sys.exit(f"grid: {what} is not a CPT config (no cpt block); use launch.sh sft")
-    if kind == "sft" and cfg.cpt is not None:
-        sys.exit(f"grid: {what} is a CPT config (has a cpt block); use launch.sh cpt")
+    """Exit unless the config's kind matches the launch: a CPT config has a `cpt` block, a seq2seq one a `seq2seq`
+    block, an SFT one neither (hydra_config.config_kind)."""
+    actual = config_kind(cfg)
+    if actual != kind:
+        sys.exit(f"grid: {what} is a {actual} config; use launch.sh {actual}")
 
 
 def _git_rev():
@@ -181,19 +209,18 @@ def main_sft(exp_dir, exp_name, args, parsed, parser, kind="sft"):
         sys.exit("grid: slurm.* can't be a grid axis (one sbatch array per launch)")
     if "env" in swept:
         sys.exit("grid: env can't be a grid axis (one environment per launch)")
-    if kind == "cpt":                    # CPT sets these itself; an override could only be a mistake
-        forced = sorted({o.get_key_element() for o in all_overrides} & {f"train.{k}" for k in CPT_FORCED_TRAIN})
-        if forced:
-            sys.exit(f"grid: CPT sets {', '.join(forced)} itself (hydra_config.CPT_FORCED_TRAIN); drop the override")
+    # CPT and seq2seq set some train keys themselves (hydra_config.FORCED_TRAIN); an override could only be a mistake.
+    forced = sorted({o.get_key_element() for o in all_overrides} & {f"train.{k}" for k in FORCED_TRAIN[kind]})
+    if forced:
+        sys.exit(f"grid: {kind} sets {', '.join(forced)} itself (hydra_config.FORCED_TRAIN); drop the override")
 
-    # 3. Compose and check every job before writing anything; CPT jobs get their forced train keys.
+    # 3. Compose and check every job before writing anything; CPT and seq2seq jobs get their forced train keys.
     cfgs = [_compose_checked(exp_dir, exp_name, job) for job in jobs]
     for cfg in cfgs:
         _check_kind(cfg, kind, f"{exp_name}.yaml")
-    if kind == "cpt":
-        changes = sorted({change for cfg in cfgs for change in apply_cpt_overrides(cfg)}, key=str)
-        for key, old, new, reason in changes:
-            _log(f"grid: cpt: train.{key} {old} -> {new} ({reason})")
+    changes = sorted({change for cfg in cfgs for change in apply_forced_train(cfg)}, key=str)
+    for key, old, new, reason in changes:
+        _log(f"grid: {kind}: train.{key} {old} -> {new} ({reason})")
 
     # 4. Choose job folders: <run_name> for one job, <run_name>-<idx> for a grid (idx zero-padded so
     #    folders sort in order).
@@ -229,8 +256,8 @@ def main_sft(exp_dir, exp_name, args, parsed, parser, kind="sft"):
 def main_resume(exp_dir, exp_name, args, parsed, kind="sft"):
     """Resume a cancelled training run (``launch.sh sft <run folder>/run_config.yaml``): same config,
     same folder; the job continues from the last checkpoint (TRL's resume_from_checkpoint).
-    Writes nothing. Only slurm.* overrides (e.g. a bigger GPU after an OOM). ``kind`` (sft or cpt, from
-    the launch) must match the saved config."""
+    Writes nothing. Only slurm.* overrides (e.g. a bigger GPU after an OOM). ``kind`` (sft, cpt or train_seq2seq,
+    from the launch) must match the saved config."""
     # 1. Nothing about the run may change, except where it runs.
     if any(o.is_sweep_override() for o in parsed):
         sys.exit("grid: resume: comma lists aren't allowed (one run folder per call; loop in the shell)")
@@ -289,6 +316,9 @@ def main_inf(exp_dir, exp_name, args, parsed):
         if _compose(exp_dir, exp_name, args, with_hydra=True).hydra.sweeper.params:
             sys.exit(f"grid --inf: {exp_name}.yaml is a sweep; use a single-run experiment")
         cfg = _compose_checked(exp_dir, exp_name, args)
+        if cfg.seq2seq is not None and cfg.seq2seq.init == "scratch":
+            sys.exit(f"grid --inf: {exp_name}.yaml trains from scratch (seq2seq.init: scratch): its checkpoint has no "
+                     "trained weights to decode; decode the run's run_config.yaml instead")
         if cfg.output_root is None:
             cfg.output_root = os.path.join(exp_dir, "outputs")
         inf_dir = os.path.join(cfg.output_root, cfg.run_name, "base_ckpt_inf", cfg.inf_name)
@@ -323,8 +353,8 @@ def main_merge(exp_dir, exp_name, args, parsed):
 
 
 def main(argv):
-    """Parse ``[--inf|--merge|--cpt] <yaml> [overrides...]`` and hand off to the flow's function."""
-    mode = argv[0] if argv[:1] in (["--inf"], ["--merge"], ["--cpt"]) else None
+    """Parse ``[--inf|--merge|--cpt|--train_seq2seq] <yaml> [overrides...]`` and hand off to the flow's function."""
+    mode = argv[0] if argv[:1] in (["--inf"], ["--merge"], ["--cpt"], ["--train_seq2seq"]) else None
     if mode:
         argv = argv[1:]
     exp_path, args = os.path.abspath(argv[0]), argv[1:]
@@ -341,7 +371,7 @@ def main(argv):
         return main_inf(exp_dir, exp_name, args, parsed)
     if mode == "--merge":
         return main_merge(exp_dir, exp_name, args, parsed)
-    return main_sft(exp_dir, exp_name, args, parsed, parser, kind="cpt" if mode == "--cpt" else "sft")
+    return main_sft(exp_dir, exp_name, args, parsed, parser, kind=mode[2:] if mode else "sft")
 
 
 if __name__ == "__main__":

@@ -123,9 +123,9 @@ doesn't; which family a run uses comes from the checkpoint (H2):
 defaults:
   - config
   - dataset
+  - seq2seq: default                 # before the override lines (Hydra's rule)
   - override peft: full_finetune
   - override train: seq2seq_finetune
-  - seq2seq: default
   - _self_
 run_name: seq2seq_nllb_finetune
 checkpoint: facebook/nllb-200-distilled-600M

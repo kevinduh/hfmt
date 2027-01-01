@@ -25,7 +25,7 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
-from hfmt.hydra_config import Config, apply_cpt_overrides, check_config, register_configs
+from hfmt.hydra_config import Config, apply_forced_train, check_config, register_configs
 from hfmt.mt_model import load_tokenizer
 from hfmt.train_common import build_model, init_wandb, inspect_first_batch, save_model, train, trainer_args
 
@@ -169,7 +169,7 @@ def main(cfg: Config) -> None:
     if cfg.cpt is None:
         raise SystemExit("cpt_monotext_bitext: no cpt block in the config; an SFT config runs with sft_translation.py")
     # The SFT-only train keys (already set in a run_config.yaml saved by launch.sh cpt; a direct run sets them here).
-    for key, old, new, reason in apply_cpt_overrides(cfg):
+    for key, old, new, reason in apply_forced_train(cfg):
         logging.info(f"cpt: train.{key} {old} -> {new} ({reason})")
     # Run folder chosen by Hydra (hydra.run.dir, set by egs/job.sh); everything is written here.
     outdir = HydraConfig.get().runtime.output_dir

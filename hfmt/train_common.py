@@ -1,4 +1,5 @@
-"""Training steps shared by the Hydra training scripts, sft_translation.py and cpt_monotext_bitext.py (16_cpt).
+"""Training steps shared by the Hydra training scripts: sft_translation.py, cpt_monotext_bitext.py (16_cpt) and
+train_seq2seq.py (20_seq2seq).
 
 Each function is one block of the training flow -- W&B setup, model + PEFT, Trainer arguments, the
 first-batch dump, training with resume and the full fine-tune reload, saving model/ -- so the scripts
@@ -83,7 +84,8 @@ def init_wandb(cfg, outdir, resume):
 
 def build_model(cfg, device, tokenizer):
     """Load ``cfg.checkpoint`` for ``cfg.peft.mode`` and wrap it for LoRA/QLoRA (full: all parameters
-    trainable), logging what is trained and the pad/bos/eos ids. Returns ``(model, use_bf16)``."""
+    trainable), logging what is trained and the pad/bos/eos ids. An adapter's task type is seq2seq for a config
+    with a ``seq2seq`` block, causal LM otherwise. Returns ``(model, use_bf16)``."""
     from peft import LoraConfig, TaskType, get_peft_model, prepare_model_for_kbit_training
     from peft.tuners.lora import LoraLayer
 
@@ -95,7 +97,7 @@ def build_model(cfg, device, tokenizer):
     lora_config = None
     if finetune_mode in ("lora", "qlora"):
         lora_config = LoraConfig(
-            task_type=TaskType.CAUSAL_LM, # type of task to train on
+            task_type=TaskType.SEQ_2_SEQ_LM if cfg.get("seq2seq") is not None else TaskType.CAUSAL_LM,
             inference_mode=False, # set to False for training
             r=cfg.peft.lora.r, # dimension of the smaller matrices
             lora_alpha=cfg.peft.lora.alpha, # scaling factor
@@ -131,9 +133,10 @@ def build_model(cfg, device, tokenizer):
     return model, use_bf16
 
 
-def trainer_args(cfg, outdir, use_bf16, **extra):
+def trainer_args(cfg, outdir, use_bf16, args_class=None, **extra):
     """``trl.SFTConfig`` from ``cfg.train`` (and W&B/output settings); ``extra`` adds or replaces
-    keyword arguments for one script (e.g. CPT's packing settings)."""
+    keyword arguments for one script (e.g. CPT's packing settings). ``args_class`` replaces ``SFTConfig``
+    (seq2seq: ``transformers.TrainingArguments``), without the two keys only ``SFTConfig`` has."""
     from trl import SFTConfig
 
     kwargs = dict(
@@ -167,7 +170,12 @@ def trainer_args(cfg, outdir, use_bf16, **extra):
         metric_for_best_model=cfg.train.metric_for_best_model,
     )
     kwargs.update(extra)
-    training_args = SFTConfig(**kwargs)
+    if args_class is None:
+        args_class = SFTConfig
+    else:   # SFT-only keys; hydra_config.SEQ2SEQ_FORCED_TRAIN saves them as false
+        kwargs.pop("completion_only_loss")
+        kwargs.pop("packing")
+    training_args = args_class(**kwargs)
 
     logging.info(training_args)
     return training_args

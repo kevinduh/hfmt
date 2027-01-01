@@ -1,0 +1,35 @@
+# This config is a generic starting point for training an encoder-decoder model from scratch (random weights).
+
+# optimizer and learning rate
+max_steps: 50000
+lr_scheduler_type: inverse_sqrt
+learning_rate: 5e-4
+warmup_steps: 4000
+optim: adamw_torch_fused
+seed: 42
+
+# loss function
+weight_decay: 0.0001
+label_smoothing_factor: 0.1
+completion_only_loss: false
+
+# batch size
+train_batch_size: 128
+eval_batch_size: 64
+gradient_accumulation_steps: 1
+gradient_checkpointing: false
+packing: false
+
+# logging
+logging_steps: 100
+eval_steps: 1000
+save_steps: ${train.eval_steps}
+save_total_limit: 3
+inference_callback_interval: 1   # dev decoding + BLEU every N evaluations (and at the last step); 0 = never
+
+# early stopping
+load_best_model_at_end: true
+metric_for_best_model: eval_sp_bleu
+greater_is_better: true
+early_stopping_patience: 10
+early_stopping_threshold: 0.0

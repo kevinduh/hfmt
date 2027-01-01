@@ -1,0 +1,6 @@
+# This config is the default seq2seq setup: start from the checkpoint's weights, truncate training pairs at 256 tokens.
+
+init: pretrained      # pretrained | scratch (random weights, the checkpoint's config)
+max_length: 256       # training truncation of source and target, in tokens
+src_lang: null        # M2M100/NLLB: de / deu_Latn; Marian: unset
+tgt_lang: null        # M2M100/NLLB: en / eng_Latn; Marian: only multilingual checkpoints (>>eng<<)

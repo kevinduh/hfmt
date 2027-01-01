@@ -101,30 +101,39 @@ Findings:
 
 ## C. Model code (plan §4, R2)
 
-- [ ] `seq2seq_model.py`: `load_model(cfg, device)`: pretrained with `AutoModelForSeq2SeqLM.from_pretrained`, scratch with
+- [x] `seq2seq_model.py`: `load_model(cfg, device)`: pretrained with `AutoModelForSeq2SeqLM.from_pretrained`, scratch with
       `from_config` after `set_seed(cfg.train.seed)`; dtype and 4-bit loading by `peft.mode`, as `load_base_model` does.
-- [ ] Families `Marian` and `M2M100`: `prepare` (once at load: tokenizer languages, `forced_bos_token_id` in
+- [x] Families `Marian` and `M2M100`: `prepare` (once at load: tokenizer languages, `forced_bos_token_id` in
       `model.generation_config`), `source_prefix`, `encode` (truncation at `seq2seq.max_length`).
-- [ ] Shared `generate` for a batch: right padding, `decode.max_length` truncation of the source, the whole output decoded,
+- [x] Shared `generate` for a batch: right padding, `decode.max_length` truncation of the source, the whole output decoded,
       `skip_special_tokens`.
-- [ ] `mt_model`: `load_base_model`, `load_trained_model` (full: the seq2seq auto class; lora/qlora: adapter on the seq2seq base)
+- [x] `mt_model`: `load_base_model`, `load_trained_model` (full: the seq2seq auto class; lora/qlora: adapter on the seq2seq base)
       hand seq2seq configs to `seq2seq_model`; `load_tokenizer` gets an optional config to run `prepare`;
       `inference_on_eval_data` branches on `model.config.is_encoder_decoder`; `decode_test_sets` passes `source_prefix(cfg)` for
       seq2seq and `cfg.instruction` otherwise.
-- [ ] `train_common`: `build_model` takes the PEFT task type from the config; `trainer_args` takes the arguments class
+- [x] `train_common`: `build_model` takes the PEFT task type from the config; `trainer_args` takes the arguments class
       (`SFTConfig` by default, so SFT and CPT calls don't change).
-- [ ] `tools/inspect_model.py`: builds encoder-decoder checkpoints with the seq2seq auto class; skips the prompt-overhead section
-      for them.
+- [x] `tools/inspect_model.py`: builds encoder-decoder checkpoints with the seq2seq auto class; skips the memory estimate and
+      config highlights for them (their formulas assume decoder-only attributes); the template section says "no chat template".
+- Also: `inf_translation.py` passes the config to `load_tokenizer`, so a seq2seq tokenizer gets its languages; a language
+  code the tokenizer doesn't know is an error at job start (`seq2seq_model.language_id`); sources are cut at the smaller of
+  `decode.max_length` and the model's positions (Marian's position table ends at 512). With `init: scratch` and qlora,
+  the 4-bit settings can't apply to a model built from its config: a warning in the log, no check (plan H5).
 
 **Done when**
-- [ ] [cluster] `test_mt_model.py` and `test_sft_translation.py` pass unchanged.
-- [ ] [cluster] New `hfmt/test_seq2seq_model.py` passes: for each family, encoded made-up pairs have the ids A found (language
+- [x] [cluster] `test_mt_model.py` (2) and `test_sft_translation.py` (6) pass unchanged.
+- [x] [cluster] New `hfmt/test_seq2seq_model.py` passes (6): for each family, encoded made-up pairs have the ids A found (language
       codes where expected, eos last); `prepare` sets `forced_bos_token_id` to the id of `eng_Latn` / `__en__`;
       `source_prefix` is `">>eng<< "` for a Marian config with `tgt_lang: eng` and `""` otherwise; scratch weights differ from
       pretrained ones with the same shapes; `peft.mode` full loads fp32, lora bf16.
-- [ ] [cluster] Control for R2: a small causal LM decodes the same made-up test file through `launch.sh inf` before and after
+- [x] [cluster] Control for R2: a small causal LM decodes the same made-up test file through `launch.sh inf` before and after
       the change (the old code from a worktree of `main`); `test1.pred.trg` and `scores.json` are byte-identical.
-- [ ] [cluster] `tools/inspect_model.py` runs on opus-mt-de-en and a causal checkpoint; the causal one's output is unchanged.
+      Done with `check_causal_decoding.py` (`decode_test_sets` directly, Qwen2.5-0.5B-Instruct bf16, 8 made-up French
+      sentences), once with `git archive HEAD` (a154daa) and once with the working tree: `test1.pred.trg` byte-identical;
+      `scores.json` identical except the two file paths (the runs used two folders), scores 43.87 / 47.05 / 75.27 / 51.85 both.
+- [x] [cluster] `tools/inspect_model.py` runs on opus-mt-de-en and a causal checkpoint; the causal one's output is unchanged
+      (Qwen2.5-0.5B-Instruct, old and new script: identical apart from timings). For opus-mt it lists 18 each of
+      `q_proj`, `k_proj`, `v_proj`, `out_proj` and says the memory estimate isn't computed for encoder-decoder models.
 
 ## D. Training script (plan §2, §4, R5 to R8)
 

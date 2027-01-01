@@ -16,7 +16,7 @@ import sys
 from collections import Counter, defaultdict
 
 import torch
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForSeq2SeqLM, AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, for hfmt
 from hfmt.mt_model import CHAT_TEMPLATE_KWARGS, format_input_prompt  # noqa: E402  (no heavy imports at module level)
@@ -55,8 +55,9 @@ def main(checkpoint):
     # Build on the meta device: real shapes, no memory, no download of weights.
     try:
         config = AutoConfig.from_pretrained(checkpoint)
+        encoder_decoder = getattr(config, "is_encoder_decoder", False)   # Marian, M2M100, NLLB (feature 20_seq2seq)
         with torch.device("meta"):
-            model = AutoModelForCausalLM.from_config(config)
+            model = (AutoModelForSeq2SeqLM if encoder_decoder else AutoModelForCausalLM).from_config(config)
     except Exception as e:
         sys.exit(f"inspect_model: can't build {checkpoint} on the meta device: {e}")
     tc = config.get_text_config()
@@ -110,78 +111,84 @@ def main(checkpoint):
     print(f"  rest (layers, norms)          {P - P_emb - P_head:>16,d}")
     print(f"  of which Linear weights (P_lin, quantized by qlora): {P_lin:,d}")
 
-    # ------------------------------------------------------------------------------------------
-    header("5. Training memory estimate (peak *allocated* GPU memory for one training step)")
-    h, L, I, V = tc.hidden_size, tc.num_hidden_layers, tc.intermediate_size, tc.vocab_size
-    head_dim = getattr(tc, "head_dim", None) or h // tc.num_attention_heads
-    kv = tc.num_key_value_heads * head_dim
-    rows = [("full", None, None),
-            ("lora   [q_proj, v_proj] r=8", ["q_proj", "v_proj"], 8),
-            ("qlora  [q_proj, v_proj] r=8", ["q_proj", "v_proj"], 8),
-            ("lora   all linear r=16", all_linear, 16)]
-    print("  A guide, not a guarantee (expect +-30%); gradient checkpointing on; AdamW; bf16 activations.")
-    print(f"  The GPU needs more: + ~{CONTEXT_BYTES / GIB:.1f} GiB CUDA context, + what the caching allocator keeps")
-    print("  (nvidia-smi / max_memory_reserved; with varying batch shapes it can grow to fill the GPU).")
-    print("  Checked on A100s (2026-10-18; Qwen2.5-0.5B/1.5B, tiny-aya; 20 steps): measured / estimate = 0.86-1.04.")
-    print(f"  Values: P={P:,}  P_lin={P_lin:,}  h={h}  I={I}  L={L}  n_kv*head_dim={kv}  V={V:,}")
+    if encoder_decoder:
+        header("5-6. Memory estimate and config highlights")
+        print("  not computed for encoder-decoder models (the formulas are for decoder-only ones);")
+        print(f"  layers {config.encoder_layers} + {config.decoder_layers}, d_model {config.d_model}, "
+              f"vocabulary {config.vocab_size:,}, max positions {config.max_position_embeddings}")
+    else:
+        # ------------------------------------------------------------------------------------------
+        header("5. Training memory estimate (peak *allocated* GPU memory for one training step)")
+        h, L, I, V = tc.hidden_size, tc.num_hidden_layers, tc.intermediate_size, tc.vocab_size
+        head_dim = getattr(tc, "head_dim", None) or h // tc.num_attention_heads
+        kv = tc.num_key_value_heads * head_dim
+        rows = [("full", None, None),
+                ("lora   [q_proj, v_proj] r=8", ["q_proj", "v_proj"], 8),
+                ("qlora  [q_proj, v_proj] r=8", ["q_proj", "v_proj"], 8),
+                ("lora   all linear r=16", all_linear, 16)]
+        print("  A guide, not a guarantee (expect +-30%); gradient checkpointing on; AdamW; bf16 activations.")
+        print(f"  The GPU needs more: + ~{CONTEXT_BYTES / GIB:.1f} GiB CUDA context, + what the caching allocator keeps")
+        print("  (nvidia-smi / max_memory_reserved; with varying batch shapes it can grow to fill the GPU).")
+        print("  Checked on A100s (2026-10-18; Qwen2.5-0.5B/1.5B, tiny-aya; 20 steps): measured / estimate = 0.86-1.04.")
+        print(f"  Values: P={P:,}  P_lin={P_lin:,}  h={h}  I={I}  L={L}  n_kv*head_dim={kv}  V={V:,}")
 
-    def fixed_terms(mode, names, rank):
-        """(label, equation with numbers, bytes) for the parts that don't depend on batch/length."""
-        T = P if mode == "full" else adapter_params(groups, names, rank)
-        if mode == "full":
-            weights = ("weights (fp32)", f"4*P = 4*{P:,}", 4 * P)
-        elif mode == "lora":
-            weights = ("weights (bf16) + adapters (fp32)", f"2*P + 4*T = 2*{P:,} + 4*{T:,}", 2 * P + 4 * T)
-        else:
-            weights = ("weights (NF4 Linear, fp32 rest) + adapters",
-                       f"{NF4_BYTES:.3f}*P_lin + 4*(P-P_lin) + 4*T = {NF4_BYTES:.3f}*{P_lin:,} + 4*{P - P_lin:,} + 4*{T:,}",
-                       NF4_BYTES * P_lin + 4 * (P - P_lin) + 4 * T)
-        return T, [weights,
-                   ("gradients (fp32)", f"4*T = 4*{T:,}", 4 * T),
-                   ("AdamW state (m, v fp32)", f"8*T = 8*{T:,}", 8 * T)]
+        def fixed_terms(mode, names, rank):
+            """(label, equation with numbers, bytes) for the parts that don't depend on batch/length."""
+            T = P if mode == "full" else adapter_params(groups, names, rank)
+            if mode == "full":
+                weights = ("weights (fp32)", f"4*P = 4*{P:,}", 4 * P)
+            elif mode == "lora":
+                weights = ("weights (bf16) + adapters (fp32)", f"2*P + 4*T = 2*{P:,} + 4*{T:,}", 2 * P + 4 * T)
+            else:
+                weights = ("weights (NF4 Linear, fp32 rest) + adapters",
+                           f"{NF4_BYTES:.3f}*P_lin + 4*(P-P_lin) + 4*T = {NF4_BYTES:.3f}*{P_lin:,} + 4*{P - P_lin:,} + 4*{T:,}",
+                           NF4_BYTES * P_lin + 4 * (P - P_lin) + 4 * T)
+            return T, [weights,
+                       ("gradients (fp32)", f"4*T = 4*{T:,}", 4 * T),
+                       ("AdamW state (m, v fp32)", f"8*T = 8*{T:,}", 8 * T)]
 
-    def token_terms(b, s):
-        """(label, equation with numbers, bytes) for the parts that grow with batch * length."""
-        return [("activations saved (layer inputs)", f"2*b*s*h*L = 2*{b}*{s}*{h}*{L}", 2 * b * s * h * L),
-                ("one layer recomputed in backward", f"2*b*s*(6h + 2*kv + 4I) = 2*{b}*{s}*(6*{h} + 2*{kv} + 4*{I})",
-                 2 * b * s * (6 * h + 2 * kv + 4 * I)),
-                ("logits + loss", f"14*b*s*V = 14*{b}*{s}*{V:,}", 14 * b * s * V)]
+        def token_terms(b, s):
+            """(label, equation with numbers, bytes) for the parts that grow with batch * length."""
+            return [("activations saved (layer inputs)", f"2*b*s*h*L = 2*{b}*{s}*{h}*{L}", 2 * b * s * h * L),
+                    ("one layer recomputed in backward", f"2*b*s*(6h + 2*kv + 4I) = 2*{b}*{s}*(6*{h} + 2*{kv} + 4*{I})",
+                     2 * b * s * (6 * h + 2 * kv + 4 * I)),
+                    ("logits + loss", f"14*b*s*V = 14*{b}*{s}*{V:,}", 14 * b * s * V)]
 
-    b, s = DETAIL
-    for label, names, rank in rows:
-        mode = label.split()[0]
-        T, fixed = fixed_terms(mode, names, rank)
-        terms = fixed + token_terms(b, s)
-        note = "" if mode == "full" or T else "   (none of these names is in this model)"
-        print(f"\n  {label} at batch {b} x length {s}  (T = trainable = {T:,}){note}")
-        for name, eq, n_bytes in terms:
-            print(f"    {name:42s} {eq:96s} = {gib(n_bytes):>11s}")
-        print(f"    {'total':42s} {'':96s} = {gib(sum(t[2] for t in terms)):>11s}")
+        b, s = DETAIL
+        for label, names, rank in rows:
+            mode = label.split()[0]
+            T, fixed = fixed_terms(mode, names, rank)
+            terms = fixed + token_terms(b, s)
+            note = "" if mode == "full" or T else "   (none of these names is in this model)"
+            print(f"\n  {label} at batch {b} x length {s}  (T = trainable = {T:,}){note}")
+            for name, eq, n_bytes in terms:
+                print(f"    {name:42s} {eq:96s} = {gib(n_bytes):>11s}")
+            print(f"    {'total':42s} {'':96s} = {gib(sum(t[2] for t in terms)):>11s}")
 
-    per_token = sum(t[2] for t in token_terms(1, 1))
-    print(f"\n  Per token in a batch (all modes): 2*h*L + 2*(6h + 2*kv + 4I) + 14*V = {per_token:,} B "
-          f"= {per_token / 1024 ** 2:.2f} MiB")
-    print("  So: allocated ~ fixed part (weights, gradients, AdamW) + batch * length * per-token part.")
+        per_token = sum(t[2] for t in token_terms(1, 1))
+        print(f"\n  Per token in a batch (all modes): 2*h*L + 2*(6h + 2*kv + 4I) + 14*V = {per_token:,} B "
+              f"= {per_token / 1024 ** 2:.2f} MiB")
+        print("  So: allocated ~ fixed part (weights, gradients, AdamW) + batch * length * per-token part.")
 
-    print(f"\n  {'GiB allocated':34s}" + "".join(f"{f'{b}x{s}':>12s}" for b, s in SETTINGS))
-    for label, names, rank in rows:
-        _, fixed = fixed_terms(label.split()[0], names, rank)
-        totals = [sum(t[2] for t in fixed) + sum(t[2] for t in token_terms(b, s)) for b, s in SETTINGS]
-        print(f"  {label:34s}" + "".join(f"{t / GIB:12.1f}" for t in totals))
-    print("  (columns: batch x sequence length after padding to the longest in the batch)")
+        print(f"\n  {'GiB allocated':34s}" + "".join(f"{f'{b}x{s}':>12s}" for b, s in SETTINGS))
+        for label, names, rank in rows:
+            _, fixed = fixed_terms(label.split()[0], names, rank)
+            totals = [sum(t[2] for t in fixed) + sum(t[2] for t in token_terms(b, s)) for b, s in SETTINGS]
+            print(f"  {label:34s}" + "".join(f"{t / GIB:12.1f}" for t in totals))
+        print("  (columns: batch x sequence length after padding to the longest in the batch)")
 
-    # ------------------------------------------------------------------------------------------
-    header("6. Config highlights")
-    quant = getattr(config, "quantization_config", None)
-    for key, value in [("model_type", config.model_type), ("architectures", getattr(config, "architectures", None)),
-                       ("layers", L), ("hidden size", h), ("intermediate size", I),
-                       ("attention heads", tc.num_attention_heads), ("key/value heads", tc.num_key_value_heads),
-                       ("head dim", head_dim), ("vocabulary", V),
-                       ("max positions", getattr(tc, "max_position_embeddings", None)),
-                       ("sliding window", getattr(tc, "sliding_window", None)),
-                       ("dtype", getattr(tc, "dtype", None)), ("tie_word_embeddings", tied),
-                       ("quantization_config", quant if quant else "none")]:
-        print(f"  {key:22s} {value}")
+        # ------------------------------------------------------------------------------------------
+        header("6. Config highlights")
+        quant = getattr(config, "quantization_config", None)
+        for key, value in [("model_type", config.model_type), ("architectures", getattr(config, "architectures", None)),
+                           ("layers", L), ("hidden size", h), ("intermediate size", I),
+                           ("attention heads", tc.num_attention_heads), ("key/value heads", tc.num_key_value_heads),
+                           ("head dim", head_dim), ("vocabulary", V),
+                           ("max positions", getattr(tc, "max_position_embeddings", None)),
+                           ("sliding window", getattr(tc, "sliding_window", None)),
+                           ("dtype", getattr(tc, "dtype", None)), ("tie_word_embeddings", tied),
+                           ("quantization_config", quant if quant else "none")]:
+            print(f"  {key:22s} {value}")
 
     # ------------------------------------------------------------------------------------------
     header("7. Tokenizer and chat template")

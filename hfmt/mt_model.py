@@ -4,6 +4,10 @@ Training (``sft_translation.py``) and inference (``inf_translation.py``) load th
 same way for each ``peft.mode``, so a trained adapter is always decoded on the base it was
 trained on (e.g. 4-bit only for ``qlora``).
 
+Encoder-decoder models (a config with a ``seq2seq`` block, feature 20_seq2seq) are loaded, prepared and decoded by
+``seq2seq_model``: loading branches on ``cfg.seq2seq``, decoding on ``model.config.is_encoder_decoder``. So training,
+``decode_test_sets`` and ``inf_translation.py`` serve both, and their files and scores come from the same code.
+
 Heavy imports (torch, transformers, ...) live inside functions so config-only use stays fast.
 """
 
@@ -25,13 +29,17 @@ def format_input_prompt(instruction_prefix, content):
     return [{"content": instruction_prefix + "\n" + content, "role": "user"}]
 
 
-def load_tokenizer(checkpoint):
+def load_tokenizer(checkpoint, cfg=None):
     """``checkpoint``'s tokenizer, with the eos token as pad token when it has none. Every hfmt path
-    loads its tokenizer here."""
+    loads its tokenizer here. With a seq2seq ``cfg``, its languages are set on the tokenizer
+    (``seq2seq_model.prepare_tokenizer``): seq2seq paths must pass it."""
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(checkpoint)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
+    if cfg is not None and cfg.seq2seq is not None:
+        from hfmt.seq2seq_model import prepare_tokenizer
+        prepare_tokenizer(tokenizer, cfg)
     return tokenizer
 
 
@@ -39,7 +47,7 @@ def load_base_model(cfg, device):
     """Load ``cfg.checkpoint`` for ``cfg.peft.mode``: fp32 for ``full``, bf16 for ``lora``, 4-bit
     with bf16 compute for ``qlora``. bf16 includes PyTorch's emulation, so a V100 (no native bf16)
     runs the same precision as an A100/L40S; fp16 is used only on a card with no bf16 at all.
-    Returns ``(model, use_bf16)``."""
+    A seq2seq config is loaded by ``seq2seq_model.load_model`` at the same precision. Returns ``(model, use_bf16)``."""
     import torch
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
@@ -51,10 +59,7 @@ def load_base_model(cfg, device):
     logging.info(f"finetune_mode: {finetune_mode}, use_bf16: {use_bf16}, compute_dtype: {compute_dtype}")
     if finetune_mode in ("full", "lora"):
         model_dtype = torch.float32 if finetune_mode == "full" else compute_dtype
-        model = AutoModelForCausalLM.from_pretrained(
-            cfg.checkpoint,
-            dtype=model_dtype,
-        ).to(device)
+        load_kwargs = {}
     elif finetune_mode == "qlora":
         model_dtype = compute_dtype
         bnb_config = BitsAndBytesConfig(
@@ -63,14 +68,15 @@ def load_base_model(cfg, device):
             bnb_4bit_quant_type=cfg.peft.quant.bnb_4bit_quant_type,
             bnb_4bit_compute_dtype=compute_dtype
         )
-        model = AutoModelForCausalLM.from_pretrained(
-            cfg.checkpoint,
-            dtype=model_dtype,
-            quantization_config=bnb_config,
-            device_map = {"": torch.cuda.current_device()}
-        )
+        load_kwargs = {"quantization_config": bnb_config, "device_map": {"": torch.cuda.current_device()}}
     else:
         raise ValueError(f"Unknown mode: {finetune_mode}")
+    if cfg.get("seq2seq") is not None:
+        from hfmt.seq2seq_model import load_model
+        return load_model(cfg, device, model_dtype, load_kwargs), use_bf16
+    model = AutoModelForCausalLM.from_pretrained(cfg.checkpoint, dtype=model_dtype, **load_kwargs)
+    if not load_kwargs:   # full/lora: onto the device; qlora: device_map placed it
+        model = model.to(device)
     return model, use_bf16
 
 
@@ -103,7 +109,12 @@ def load_trained_model(cfg, model_dir, device):
     from peft import PeftModel, prepare_model_for_kbit_training
 
     if cfg.peft.mode == "full":
-        model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32).to(device)
+        if cfg.get("seq2seq") is not None:
+            from transformers import AutoModelForSeq2SeqLM
+            from hfmt.seq2seq_model import prepare_model
+            model = prepare_model(AutoModelForSeq2SeqLM.from_pretrained(model_dir, dtype=torch.float32).to(device), cfg)
+        else:
+            model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32).to(device)
     else:
         base, _ = load_base_model(cfg, device)
         if cfg.peft.mode == "qlora":
@@ -138,14 +149,19 @@ def merge_trained_model(cfg, model_dir, out_dir, device):
         logging.warning(warning)
     model = PeftModel.from_pretrained(base, model_dir).merge_and_unload()
     model.save_pretrained(out_dir)
-    load_tokenizer(cfg.checkpoint).save_pretrained(out_dir)
+    load_tokenizer(cfg.checkpoint, cfg).save_pretrained(out_dir)
     return warning
 
 
 def inference_on_eval_data(tokenizer, model, eval_data, predictions_file, device, instruction_prefix, decode, text_field='text'):
     """Decode ``eval_data[text_field]`` in batches of ``decode.batch_size``, write one stripped hypothesis per
     line to ``predictions_file`` and return them. Prompts are ``format_input_prompt(instruction_prefix, ...)``
-    rendered with ``CHAT_TEMPLATE_KWARGS``, exactly as training rendered them."""
+    rendered with ``CHAT_TEMPLATE_KWARGS``, exactly as training rendered them. An encoder-decoder model is decoded
+    by ``seq2seq_model.inference_on_eval_data`` instead, with ``instruction_prefix`` as the text before each source."""
+    if getattr(model.config, "is_encoder_decoder", False):
+        from hfmt.seq2seq_model import inference_on_eval_data as seq2seq_inference
+        return seq2seq_inference(tokenizer, model, eval_data, predictions_file, device, instruction_prefix, decode,
+                                 text_field)
     from torch.utils.data import DataLoader
     logging.info(f"inference_on_eval_data: Tokenizer setting originally {tokenizer.padding_side = } {tokenizer.truncation_side = }")
     original_padding_side = tokenizer.padding_side
@@ -202,13 +218,18 @@ def decode_test_sets(cfg, tokenizer, model, outdir, device):
 
     test = cfg.data.test
     trgs = list(test.trg) if test.trg is not None else [None] * len(test.src)
+    if cfg.get("seq2seq") is not None:   # an encoder-decoder model: no prompt, maybe a Marian >>tgt<< tag
+        from hfmt.seq2seq_model import source_prefix
+        prefix = source_prefix(cfg, model.config.model_type)
+    else:
+        prefix = cfg.instruction
     results = {}
     for i, (src, trg) in enumerate(zip(test.src, trgs), start=1):
         name = f"test{i}"
         logging.info(f"Decoding {name}: {src}")
         data = load_dataset("text", data_files=[src], streaming=False, split="train")
         preds = inference_on_eval_data(tokenizer, model, data, os.path.join(outdir, f"{name}.pred.trg"), device,
-                                       cfg.instruction, cfg.decode)
+                                       prefix, cfg.decode)
         results[name] = {"src": src, "trg": trg}
         if trg is not None:
             refs = load_dataset("text", data_files=[trg], streaming=False, split="train")["text"]

@@ -179,24 +179,37 @@ Findings:
 
 ## E. Inference and merge (plan §1, Q5)
 
-- [ ] Nothing new to build if C is right: `launch.sh inf` and `launch.sh merge` go through `mt_model`.
+- [x] Nothing new to build if C is right: `launch.sh inf` and `launch.sh merge` go through `mt_model`. Confirmed: no code changed in E.
 
 **Done when**
-- [ ] [cluster] `launch.sh inf <run>/run_config.yaml` on a D run: `test1.pred.trg` and `scores.json` identical to training's.
-- [ ] [cluster] `launch.sh inf` of the NLLB experiment yaml decodes the checkpoint zero-shot into `base_ckpt_inf/<inf_name>/`;
+- [x] [cluster] `launch.sh inf <run>/run_config.yaml` on a D run: `test1.pred.trg` and `scores.json` identical to training's.
+      Both kept D runs (NLLB full, M2M100 LoRA): both files byte-identical (`cmp`).
+- [x] [cluster] `launch.sh inf` of the NLLB experiment yaml decodes the checkpoint zero-shot into `base_ckpt_inf/<inf_name>/`;
       its scores equal A's zero-shot run on the same made-up file.
-- [ ] [cluster] A LoRA run from D (made-up data), then `launch.sh merge`: `model_merged/` is written; an experiment with it as
+      Decoded on a second made-up file (`outputs/p20_d/data/unseen.{de,en}`, 8 sentences, not in training; its first two are
+      A's): the first two lines equal A's zero-shot output exactly ("The house is very old.", "My sister drinks coffee
+      every morning.").
+- [x] [cluster] A LoRA run from D (made-up data), then `launch.sh merge`: `model_merged/` is written; an experiment with it as
       `checkpoint` decodes the test file to the same lines as the adapter did (if not, the differing lines are counted and
       explained; bf16 rounding is the expected cause).
+      `model_merged/` holds weights, tokenizer, `merge_info.yaml` (warning null) and `forced_bos_token_id` 128022. As
+      `checkpoint` of the experiment (`peft=full_finetune run_name=m2m_merged`): 0 differing lines against the adapter,
+      on the training test file (both `sp_bleu` 100) and on the unseen file, where the output isn't perfect (both
+      `sp_bleu` 45.70, chrF 67.93), so the comparison can fail there.
 
 ## F. `tools/run_status.py` (plan F7)
 
-- [ ] Kind `train_seq2seq` from an experiment's defaults (`seq2seq`) and from a saved config's `seq2seq` block; seq2seq runs
+- [x] Kind `train_seq2seq` from an experiment's defaults (`seq2seq`) and from a saved config's `seq2seq` block; seq2seq runs
       decode, so `has_test` as for SFT; fix commands use `launch.sh train_seq2seq`.
 
 **Done when**
-- [ ] `test_run_status.py` passes with new cases: made-up seq2seq run folders in the interrupted, no-inference and done states
+- [x] `test_run_status.py` passes with new cases: made-up seq2seq run folders in the interrupted, no-inference and done states
       get the expected state and a `train_seq2seq` command; an unlaunched seq2seq experiment is listed with it.
+      `test_seq2seq_runs`: finished, no_inference, interrupted and failed seq2seq folders get their states, `has_test`,
+      and `launch.sh train_seq2seq` / `launch.sh inf` / `job.sh train_seq2seq` commands; a seq2seq experiment yaml
+      is kind `train_seq2seq` beside an SFT one, and `main` lists both never-launched ones with their own command.
+      27 passed (26 before). On the real D runs (`outputs/p20_d/outputs`): both `finished`, MATCH yes, and the
+      deleted Marian run's experiment listed as `bash egs/launch.sh train_seq2seq ...`.
 
 ## G. TED de-en example (plan "What we know already", Q1, Q2)
 

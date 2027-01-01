@@ -20,14 +20,16 @@ folder is any folder with a run_config.yaml (written by hfmt/grid.py); folders u
 and Slurm:
   running/pending      the training job is in squeue
   finished             model/, and inference scores (<run>/inf/<inf_name>/scores.json) if the run has test sets
-                       (a CPT run, one whose run_config.yaml has a cpt block, never decodes: model/ is enough)
+                       (a CPT run, one whose run_config.yaml has a cpt block, never decodes: model/ is enough;
+                       a seq2seq run, one with a seq2seq block, decodes as SFT does)
   inf_running/pending  model/, and the inference job (launch.sh inf) is in squeue
   no_inference         model/ but no inference scores -> launch.sh inf <run>/run_config.yaml
                        (REASON: the inference error, if one ran and failed)
   bad_model            model/ was cut off while saving (no model/training_info.yaml, no scores) -> delete
                        it, then run this tool again (runs from before 2026-11-02 have no training_info.yaml)
   interrupted          a complete checkpoint-N (trainer_state.json), no model/ -> launch.sh sft <run>/run_config.yaml
-                       (launch.sh cpt for a CPT run, here and in the commands below)
+                       (launch.sh cpt for a CPT run, launch.sh train_seq2seq for a seq2seq run, here and in
+                       the commands below)
                        (resume; also after a crash midway: check REASON first, e.g. OOM -> --slurm gres=...)
   bad_checkpoint       the last checkpoint-N was cut off while saving -> delete it, then run this tool again
   failed               a log but no checkpoint: died before its first save -> sbatch egs/job.sh sft <run>
@@ -123,7 +125,7 @@ RELAUNCHED = {"failed", "not_started", "interrupted", "no_inference"}   # --rela
 FIX_TITLES = {
     "no_inference": "decode the test sets of the trained model (written to <run>/inf/<inf_name>/)",
     "bad_model": "model/ was cut off while saving: training didn't finish",
-    "interrupted": "resume from the last complete checkpoint (launch.sh sft|cpt <run>/run_config.yaml)",
+    "interrupted": "resume from the last complete checkpoint (launch.sh sft|cpt|train_seq2seq <run>/run_config.yaml)",
     "failed": "rerun from the saved run_config.yaml, in the same folder",
     "not_started": "run from the saved run_config.yaml, in the same folder",
     "bad_checkpoint": "a checkpoint was cut off while saving (resume refuses it)",
@@ -208,11 +210,17 @@ def _is_dataset_default(entry):
     return isinstance(entry, str) and os.path.basename(entry).startswith("dataset")
 
 
+def _kind(has_block):
+    """The launch.sh kind of a run (hydra_config.config_kind, without the schema): "cpt" or "train_seq2seq" if
+    ``has_block("cpt")`` or ``has_block("seq2seq")`` (the block that marks it), else "sft"."""
+    return "cpt" if has_block("cpt") else "train_seq2seq" if has_block("seq2seq") else "sft"
+
+
 def read_experiment(path):
     """{"path", "run_name", "jobs", "kind", "output_root"} of an experiment yaml (jobs: its grid size, 1 for
-    a single-run file; kind: "cpt" if its defaults pick a cpt option, else "sft"; output_root: where its run
-    folders go), or None if it isn't one. The grid is hydra.sweeper.params, one axis per key,
-    comma-separated values."""
+    a single-run file; kind: "cpt" or "train_seq2seq" if its defaults pick a cpt or seq2seq option, else
+    "sft"; output_root: where its run folders go), or None if it isn't one. The grid is
+    hydra.sweeper.params, one axis per key, comma-separated values."""
     cfg, error = _load_yaml(path)
     defaults = cfg.get("defaults") if isinstance(cfg, dict) else None
     if error or not isinstance(defaults, list) or len(defaults) < 2 or defaults[0] != "config" \
@@ -222,7 +230,7 @@ def read_experiment(path):
     jobs = 1
     for values in params.values():
         jobs *= len(str(values).split(","))
-    kind = "cpt" if any(isinstance(d, dict) and "cpt" in d for d in defaults) else "sft"
+    kind = _kind(lambda block: any(isinstance(d, dict) and block in d for d in defaults))
     output_root = cfg.get("output_root") if isinstance(cfg.get("output_root"), str) else None
     return {"path": path, "run_name": cfg["run_name"], "jobs": jobs, "kind": kind,
             "output_root": os.path.abspath(output_root or os.path.join(os.path.dirname(path), "outputs"))}
@@ -262,7 +270,7 @@ def inspect_folder(path):
     inf_config = os.path.join(inf_dir, "inf_config.yaml")
     inf_cfg = _load_yaml(inf_config)[0] if os.path.isfile(inf_config) else None
     inf_scores = _scores(os.path.join(inf_dir, "scores.json"))
-    kind = "cpt" if cfg.get("cpt") else "sft"           # a CPT run's saved config has a cpt block
+    kind = _kind(lambda block: bool(cfg.get(block)))     # a CPT or seq2seq run's saved config has its block
     output_root = cfg.get("output_root")
     info.update(
         run_name=cfg.get("run_name") or os.path.basename(path),

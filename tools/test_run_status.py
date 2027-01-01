@@ -40,12 +40,13 @@ def write_logs(folder, logs):
 
 def make_run(root, folder, run_name="sweep", *, model=False, scores=None, inf_scores=None, checkpoints=(),
              logs=(), inf_logs=(), preds=None, inf_preds=None, inf_decode=None, test=True, max_steps=400,
-             metric="eval_sp_bleu", cpt=False, output_root=None):
+             metric="eval_sp_bleu", cpt=False, seq2seq=False, output_root=None):
     """A run folder like grid.py + training (+ launch.sh inf) leave it. model: True (saved, with
     training_info.yaml) or "partial" (cut off while saving); checkpoints: (step, complete[, best_step,
     best]); logs: (file name, text); scores/inf_scores: the scores.json content; preds/inf_preds: the
     lines of test1.pred.trg. Any inf_* argument also writes inf/test/inf_config.yaml (decode: inf_decode).
-    cpt: a CPT run (the saved config has a cpt block); output_root: the saved output_root."""
+    cpt: a CPT run (the saved config has a cpt block); seq2seq: a seq2seq run (a seq2seq block, and the
+    cpt: null every saved config has); output_root: the saved output_root."""
     path = os.path.join(root, folder)
     os.makedirs(path)
     cfg = {"run_name": run_name, "inf_name": "test", "slurm": SLURM, "decode": DECODE,
@@ -53,6 +54,9 @@ def make_run(root, folder, run_name="sweep", *, model=False, scores=None, inf_sc
            "data": {"test": TEST if test else None}}
     if cpt:
         cfg["cpt"] = {"use_monotext": True, "use_bitext": True, "bitext_format": "separate"}
+    if seq2seq:
+        cfg["cpt"] = None
+        cfg["seq2seq"] = {"init": "scratch", "max_length": 256, "src_lang": None, "tgt_lang": None}
     if output_root:
         cfg["output_root"] = output_root
     with open(os.path.join(path, "run_config.yaml"), "w") as f:
@@ -446,6 +450,36 @@ def test_experiments_in_pair_folders_with_shared_dataset():
     assert f"bash egs/launch.sh sft {rel(exps['tuk-eng', 'sft'])}" not in text
     assert f"bash egs/launch.sh cpt {rel(exps['tuk-eng', 'cpt'])}" in text           # CPT experiments get launch.sh cpt
     assert f"bash egs/launch.sh cpt {rel(exps['shn-eng', 'cpt'])}" in text
+
+
+def test_seq2seq_runs():
+    root = tempfile.mkdtemp()
+    ck = [(50, True)]
+    runs = {"done": decoded(root, "s2s_done", "s2s_done", checkpoints=ck, seq2seq=True),
+            "no_inf": make_run(root, "s2s_noinf", "s2s_noinf", model=True, scores=bleu(66.3), checkpoints=ck, seq2seq=True),
+            "int": make_run(root, "s2s_int", "s2s_int", checkpoints=[(50, True), (100, True, 50, 63.2)], seq2seq=True),
+            "fail": make_run(root, "s2s_fail", "s2s_fail", logs=[("slurm-79.out", TRACEBACK)], seq2seq=True)}
+    infos = {k: R.inspect_folder(p) for k, p in runs.items()}
+    assert all(i["kind"] == "train_seq2seq" and i["has_test"] for i in infos.values())    # seq2seq runs decode
+    assert [R.classify(infos[k]) for k in runs] == ["finished", "no_inference", "interrupted", "failed"]
+    assert R.checkpoints_deletable(infos["done"]) and not R.checkpoints_deletable(infos["int"])
+    rc = lambda k: f"{infos[k]['path']}/run_config.yaml"
+    assert R.fix_command("interrupted", infos["int"]) == f"bash egs/launch.sh train_seq2seq {rc('int')}"
+    assert R.fix_command("no_inference", infos["no_inf"]) == f"bash egs/launch.sh inf {rc('no_inf')}"
+    assert R.fix_command("failed", infos["fail"]).endswith(f" egs/job.sh train_seq2seq {infos['fail']['path']}")
+    # an experiment yaml: the seq2seq default marks it, and a never launched one gets launch.sh train_seq2seq
+    folder = os.path.join(root, "de-en")
+    os.makedirs(os.path.join(folder, "outputs"))
+    exp = write_experiment(folder, "seq2seq_nllb.yaml", "seq2seq_nllb",
+                           defaults=("config", "dataset", {"seq2seq": "default"}))
+    sft = write_experiment(folder, "sft_lora.yaml", "sft_lora")
+    assert R.read_experiment(exp)["kind"] == "train_seq2seq" and R.read_experiment(sft)["kind"] == "sft"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        R.main([os.path.join(folder, "outputs"), "--no-slurm"])
+    text = out.getvalue()
+    assert f"bash egs/launch.sh train_seq2seq {os.path.relpath(exp, R.ROOT)}" in text
+    assert f"bash egs/launch.sh sft {os.path.relpath(sft, R.ROOT)}" in text
 
 
 def test_read_real_experiments():

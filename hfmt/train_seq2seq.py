@@ -1,263 +1,135 @@
-import time
-import os
-import torch
-import evaluate
-import numpy as np
-import csv
-import argparse
+"""Training of an encoder-decoder MT model: Marian (OpusMT), M2M100 or NLLB (Hydra-driven, feature 20_seq2seq).
+
+From the checkpoint's weights (``seq2seq.init: pretrained``) or from random weights built from its config
+(``seq2seq.init: scratch``); tokenizer and architecture are always the checkpoint's. The family's own parts (languages,
+Marian's ``>>tgt<<`` tag, loading) are in ``seq2seq_model.py``; the rest is SFT's: the MT callback (dev BLEU, early
+stopping), resume, ``model/`` with ``training_info.yaml`` and its dev check, and test decoding into ``test<i>.pred.trg``
+and ``scores.json`` with ``mt_model.decode_test_sets``. W&B gets the config and numbers only (CLAUDE.md).
+
+Normally launched by `egs/launch.sh train_seq2seq`. Direct single run (debugging; output goes to Hydra's default folder
+unless hydra.run.dir=... is given; local_setting.sh provides the data location):
+    source egs/tedtalks/de-en/local_setting.sh
+    python -m hfmt.train_seq2seq --config-dir egs/tedtalks/de-en --config-name seq2seq_nllb_finetune [overrides]
+
+Heavy imports (torch, transformers, ...) live inside functions so config-only use stays fast.
+"""
+
 import logging
-import sys
-import wandb
-import yaml
-from datetime import datetime
-from datasets import load_dataset, concatenate_datasets, DatasetDict
-from transformers import AutoTokenizer, AutoConfig, DataCollatorForSeq2Seq, GenerationConfig
-from transformers import AutoModelForSeq2SeqLM, Seq2SeqTrainingArguments, Seq2SeqTrainer
-from torch.utils.data import DataLoader
+import os
+import time
 
-os.environ["WANDB_PROJECT"]="hfmt"
-# W&B gets metrics only (CLAUDE.md): no console output (the log below has example text), no model,
-# no code, no git. The Trainer creates the run here, so the run metadata (hostname, username) is not
-# suppressed; hfmt/sft_translation.py's explicit wandb.init does that.
-os.environ["WANDB_CONSOLE"] = "off"
-os.environ["WANDB_ERROR_REPORTING"] = "false"   # no error reports (exception text) from the wandb package itself
-os.environ["WANDB_LOG_MODEL"] = "false"
-os.environ["WANDB_DISABLE_CODE"] = "true"
-os.environ["WANDB_DISABLE_GIT"] = "true"
-experiment_id=""
+import hydra
+from hydra.core.hydra_config import HydraConfig
+from omegaconf import OmegaConf
 
-def main():
+from hfmt.hydra_config import Config, apply_forced_train, check_config, register_configs
+from hfmt.mt_model import decode_test_sets, inference_on_eval_data, load_tokenizer, score
+from hfmt.seq2seq_model import collator, encode, source_prefix
+from hfmt.sft_translation import DECODE_METRICS, check_model_dev_scores, make_mt_callback
+from hfmt.train_common import build_model, init_wandb, inspect_first_batch, save_model, train, trainer_args
 
 
+def load_pairs(cfg):
+    """``train`` and ``dev`` as ``src``/``trg`` columns: each side's files read in list order, joined line by line,
+    as in ``sft_translation.py``."""
+    from datasets import DatasetDict, concatenate_datasets, load_dataset
 
-    ###################################
-    ## Set arguments
-    parser = argparse.ArgumentParser(description="Train Machine Translation using HuggingFace")
-    parser.add_argument("-t", "--train", required=True, help="Training configuration YAML file")
-    parser.add_argument("-e", "--eval", help="Eval source text")
-    parser.add_argument("-c", "--checkpoint", required=True, help="Checkpoint")
-    parser.add_argument("-p", "--pretrain", action='store_true', 
-                        help="If specified, use Pretrain; Else, Train From Scratch")
-    parser.add_argument("-o", "--outdir", required=True, help="Output directory")
-    parser.add_argument("-i", "--instruction", type=str, default="", help="Instruction prefix")
-    parser.add_argument("--max_steps", type=int, default=10000, help="Max number of train steps")
-    parser.add_argument("--learning_rate", type=float, default=2e-5)
-    parser.add_argument("--batch_size", type=int, default=16)
-    parser.add_argument("--weight_decay", type=float, default=0.01)
-    parser.add_argument("--logging_steps", type=int, default=10)
-    parser.add_argument("--eval_steps", type=int, default=1000)
-    parser.add_argument("--lr_scheduler_type", type=str, default="linear")
-    parser.add_argument("--warmup_steps", type=int, default=0)
-    parser.add_argument("--label_smoothing_factor", type=float, default=0.0)
-    parser.add_argument("--seed", type=int, default=42)
-    
-    args = parser.parse_args()
+    train, dev = cfg.data.train, cfg.data.dev
+    logging.info(f"Loading data... train={OmegaConf.to_container(train)} dev={OmegaConf.to_container(dev)}")
+    src = load_dataset("text", data_files={"train": list(train.src), "dev": list(dev.src)}).rename_column("text", "src")
+    trg = load_dataset("text", data_files={"train": list(train.trg), "dev": list(dev.trg)}).rename_column("text", "trg")
+    return DatasetDict({split: concatenate_datasets([src[split], trg[split]], axis=1) for split in ("train", "dev")})
 
-    logging.basicConfig(filename=os.path.join(args.outdir, "hfmt.log"), level=logging.INFO, \
-        format='%(asctime)s - %(levelname)s - %(message)s', filemode="w")
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-    logging.info(args)
 
-    # wandb.init(name=args.outdir, project='hfmt', dir=os.path.join(args.outdir,'wandb'),
-    #            config=args)
-    
-    ###################################
-    ## User settings 
-    global instruction_prefix
-    instruction_prefix = args.instruction
-    logging.info(f"instruction: '{instruction_prefix}'")
+@hydra.main(config_path="../conf", config_name="config", version_base=None)
+def main(cfg: Config) -> None:
+    import datasets
+    import torch
+    from transformers import Trainer, TrainingArguments
 
-    global experiment_id
-    experiment_id = args.outdir.replace(os.sep,'_').replace('models_','')
-    tokenizer = AutoTokenizer.from_pretrained(args.checkpoint)
+    check_config(cfg)
+    if cfg.seq2seq is None:
+        raise SystemExit("train_seq2seq: no seq2seq block in the config; an SFT config runs with sft_translation.py")
+    for key, old, new, reason in apply_forced_train(cfg):   # set already in a run_config.yaml saved by launch.sh
+        logging.info(f"seq2seq: train.{key} {old} -> {new} ({reason})")
+    outdir = HydraConfig.get().runtime.output_dir
+    logging.info(f"Run folder: {outdir}")
+    logging.info(f"Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
+    os.environ["WANDB_LOG_MODEL"] = "false"          # never upload models to W&B
+    os.environ["WANDB_CONSOLE"] = "off"              # never upload console output (it has example text)
+    os.environ["WANDB_ERROR_REPORTING"] = "false"    # no error reports (exception text) from the wandb package itself
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    # Resume: egs/job.sh train_seq2seq_resume sets HFMT_SFT_RESUME=1, as for SFT (feature 12).
+    resume = os.environ.get("HFMT_SFT_RESUME") == "1"
+    logging.info(f"Resume from the last checkpoint: {resume}")
+    init_wandb(cfg, outdir, resume)                  # config + aggregate metrics only (CLAUDE.md)
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    logging.info(f"Using device: {device}")
+    datasets.config.HF_DATASETS_OFFLINE = True
+    tokenizer = load_tokenizer(cfg.checkpoint, cfg)  # with the run's languages (M2M100/NLLB)
 
-    ###################################
-    ## Helper functions
-    def preprocess_fn(samples):
-        inputs = [instruction_prefix + " " + s for s in samples["src"]]
-        targets = [s for s in samples["trg"]]
-        model_inputs = tokenizer(inputs, text_target=targets,
-                                max_length=128, truncation=True)
-        return model_inputs
+    ## Model (pretrained or random weights; LoRA if peft says so), then the data encoded for it
+    logging.info("======== Model ========")
+    model, use_bf16 = build_model(cfg, device, tokenizer)
+    model_type = model.config.model_type
+    prefix = source_prefix(cfg, model_type)
+    logging.info(f"seq2seq: family {model_type}, init {cfg.seq2seq.init}, src_lang {cfg.seq2seq.src_lang}, "
+                 f"tgt_lang {cfg.seq2seq.tgt_lang}, source prefix {prefix!r}, "
+                 f"forced_bos_token_id {model.generation_config.forced_bos_token_id}")
 
+    logging.info("======== Loading data ========")
+    start = time.time()
+    pairs = load_pairs(cfg)
+    encoded = pairs.map(encode, batched=True, remove_columns=["src", "trg"],
+                        fn_kwargs={"tokenizer": tokenizer, "cfg": cfg, "model_type": model_type})
+    for split in ("train", "dev"):
+        logging.info(f"{split}: {len(encoded[split]):,} pairs, {sum(encoded[split]['cut']):,} cut at "
+                     f"seq2seq.max_length={cfg.seq2seq.max_length} tokens")
+    encoded = encoded.remove_columns("cut")
+    logging.info(f"Loading data - Elapsed time: {time.time() - start:.1f}s")
 
-    def get_data(train_yamlfile, tokenizer):
-        with open(train_yamlfile) as F:
-            train_yaml = yaml.safe_load(F)
-        logging.info(f"Loading data... {train_yaml}")
-        d_src = load_dataset("text", data_files={"train":train_yaml["train"]["src"], "dev":train_yaml["dev"]["src"]}, streaming=False).rename_column("text", "src")
-        d_trg = load_dataset("text", data_files={"train":train_yaml["train"]["trg"], "dev":train_yaml["dev"]["trg"]}, streaming=False).rename_column("text", "trg")
-        data = DatasetDict({"train": concatenate_datasets([d_src['train'], d_trg['train']], axis=1),
-                            "dev": concatenate_datasets([d_src['dev'], d_trg['dev']], axis=1)})                            
+    ## Trainer: transformers' own (TRL's SFTConfig keys don't apply, hydra_config.SEQ2SEQ_FORCED_TRAIN)
+    training_args = trainer_args(cfg, outdir, use_bf16, args_class=TrainingArguments)
+    trainer = Trainer(model=model, args=training_args, train_dataset=encoded["train"], eval_dataset=encoded["dev"],
+                      data_collator=collator(tokenizer, model), processing_class=tokenizer)
+    inspect_first_batch(trainer, tokenizer, model)
+    trainer.add_callback(make_mt_callback(early_stopping_patience=cfg.train.early_stopping_patience,
+                                          early_stopping_threshold=cfg.train.early_stopping_threshold,
+                                          data=pairs["dev"], model=model, tokenizer=tokenizer, outdir=outdir,
+                                          device=device, instruction_prefix=prefix, decode=cfg.decode,
+                                          interval=cfg.train.inference_callback_interval))
 
-        data = data.map(preprocess_fn, batched=True)
-        return data
+    ## Training, model/, and a dev decode of model/ against the callback's BLEU at its step (as in SFT)
+    train(trainer, model, cfg, outdir, resume)
+    model, info = save_model(trainer, model, tokenizer, outdir)
+    logging.info("======== Dev decoding of model/ ========")
+    dev_preds = inference_on_eval_data(tokenizer, model, pairs["dev"], os.path.join(outdir, "dev.model.pred"), device,
+                                       prefix, cfg.decode, "src")
+    info.update(check_model_dev_scores(trainer.state.log_history, info["model_global_step"],
+                                       score(dev_preds, pairs["dev"]["trg"])))
+    log = logging.error if info["model_dev_check"].startswith("MISMATCH") else logging.info
+    log(f"model/ dev check: {info['model_dev_check']} (dev scores {info['model_dev_scores']})")
+    OmegaConf.save(OmegaConf.create(info), os.path.join(outdir, "model", "training_info.yaml"))
+    logging.info(f"model/ holds step {info['model_global_step']} "
+                 f"({info['metric_for_best_model']} best {info['best_metric']} at step {info['best_global_step']})")
+    import wandb
+    if wandb.run is not None:                          # numbers only (CLAUDE.md)
+        wandb.run.summary.update({f"dev/model/{k}": v for k, v in info["model_dev_scores"].items()})
 
-
-    def postprocess_text(preds, labels):
-        preds = [pred.strip() for pred in preds]
-        labels = [[label.strip()] for label in labels]
-        return preds, labels
-
-
-    metric1 = evaluate.load("sacrebleu", experiment_id=experiment_id+"_sacrebleu")
-    metric2 = evaluate.load("chrf", experiment_id=experiment_id+"_chrf")
-    def compute_metrics(eval_preds):
-        preds, labels = eval_preds
-        if isinstance(preds, tuple):
-            preds = preds[0]
-        preds = np.asarray(preds)
-        # If predictions are logits, convert to token ids.
-        if preds.ndim == 3:
-            preds = np.argmax(preds, axis=-1)
-        # Ensure integer token ids and guard against out-of-range values.
-        if not np.issubdtype(preds.dtype, np.integer):
-            preds = np.rint(preds).astype(np.int64)
-        pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
-        if pad_id is None:
-            pad_id = 0
-        vocab_size = getattr(tokenizer, "vocab_size", None)
-        try:
-            pred_min = int(np.min(preds))
-            pred_max = int(np.max(preds))
-        except ValueError:
-            pred_min = None
-            pred_max = None
-        invalid_count = None
-        if vocab_size is not None:
-            invalid_count = int(np.sum((preds < 0) | (preds >= vocab_size)))
-        logging.info(
-            "compute_metrics preds: dtype=%s min=%s max=%s vocab_size=%s invalid_count=%s",
-            preds.dtype,
-            pred_min,
-            pred_max,
-            vocab_size,
-            invalid_count,
-        )
-        if vocab_size is not None:
-            preds = np.where(preds < 0, pad_id, preds)
-            preds = np.where(preds >= vocab_size, pad_id, preds)
-        decoded_preds = tokenizer.batch_decode(preds, skip_special_tokens=True)
-        labels = np.where(labels != -100, labels, tokenizer.pad_token_id)
-        decoded_labels = tokenizer.batch_decode(labels, skip_special_tokens=True)
-        decoded_preds, decoded_labels = postprocess_text(decoded_preds, decoded_labels)
-        r1 = metric1.compute(predictions=decoded_preds, references=decoded_labels)
-        r2 = metric2.compute(predictions=decoded_preds, references=decoded_labels)
-        result = {
-            "bleu": round(r1["score"],2), 
-            "chrf": round(r2["score"],2),
-            "precisions": [round(p,1) for p in r1["precisions"]],
-            "bp": round(r1["bp"],2),
-            "ref_len": r1["ref_len"], 
-            "sys_len": r1["sys_len"]
-            }
-        prediction_lens = [np.count_nonzero(pred != tokenizer.pad_token_id) for pred in preds]
-        result["sys_len_avg"] = round(np.mean(prediction_lens),2)
-        return result
-
-
-    ###################################
-    ## Load data
-    logging.info(f"======== Loading data ========")
-    start_time = time.time()
-    D = get_data(args.train, tokenizer)
-    logging.info(D)
-    data_collator = DataCollatorForSeq2Seq(tokenizer=tokenizer, model=args.checkpoint)
-    end_time = time.time()
-    logging.info(f"Loading data - Elapsed time: {end_time-start_time:.1f}s")
-
-    ###################################
-    ## Model Configuration
-    logging.info(f"======== Model Configuration ========")
-    config = AutoConfig.from_pretrained(args.checkpoint)
-    if args.pretrain == True:
-        logging.info("Fine-tuning a pretrained model")
-        model = AutoModelForSeq2SeqLM.from_pretrained(args.checkpoint).to(device)
+    ## Test sets (skipped when the dataset has none)
+    logging.info("======== Testing ========")
+    if cfg.data.test is not None and cfg.data.test.src:
+        results = decode_test_sets(cfg, tokenizer, model, outdir, device)   # test<i>.pred.trg + scores.json
+        if wandb.run is not None:                                          # numbers only, no paths (CLAUDE.md)
+            for name, r in results.items():
+                for k in (m.removeprefix("eval_") for m in DECODE_METRICS):
+                    if k in r:
+                        wandb.run.summary[f"test/{name}/{k}"] = r[k]
     else:
-        logging.info("Training from scratch with pretrained model's config only")
-        model = AutoModelForSeq2SeqLM.from_config(config).to(device)
+        logging.info("No test files (data.test.src) -- skipping test decoding.")
 
-    generation_config = GenerationConfig.from_pretrained(args.checkpoint)
 
-    training_args = Seq2SeqTrainingArguments(
-        output_dir=args.outdir,
-        eval_strategy="steps",
-        learning_rate=args.learning_rate,
-        per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.batch_size,
-        weight_decay=args.weight_decay,
-        save_total_limit=3,
-        max_steps=args.max_steps,
-        predict_with_generate=True,
-        fp16=False,
-        push_to_hub=False,
-        report_to="wandb",
-        run_name=args.outdir.replace(os.sep,'_').replace('models_',''),
-        logging_steps=args.logging_steps,
-        eval_steps=args.eval_steps,
-        generation_config=generation_config,
-        overwrite_output_dir=True,
-        seed=args.seed,
-        label_smoothing_factor=args.label_smoothing_factor,
-        lr_scheduler_type=args.lr_scheduler_type,
-        warmup_steps=args.warmup_steps
-    )
-    logging.info(training_args)
-
-    trainer = Seq2SeqTrainer(
-        model=model,
-        args=training_args,
-        train_dataset=D["train"],
-        eval_dataset=D["dev"],
-        tokenizer=tokenizer,
-        data_collator=data_collator,
-        compute_metrics=compute_metrics,
-    )
-
-    num_param = sum(p.numel() for p in model.parameters())
-    logging.info(f"Number of parameters: {num_param}")
-    # for i in model.named_parameters():
-    #     logging.info(f"{i[0]} -> {i[1].device}")
-        
-
-    ###################################
-    ## Training
-    logging.info(f"======== Training ========")
-    start_time = time.time()
-    trainer.train()
-    end_time = time.time()
-    logging.info(f"Training - Elapsed time: {end_time-start_time:.1f}s")
-
-    ###################################
-    ## Inference on Eval set
-    logging.info(f"======== Testing ========")
-    eval_data = load_dataset("text", data_files=args.eval, streaming=False, split="train")
-    eval_dataloader = DataLoader(eval_data, batch_size=64)
-
-    start_time = time.time()
-    with open(os.path.join(args.outdir,"eval.pred.trg"), "w") as O:
-        for i, eval_batch in enumerate(eval_dataloader):
-            orig_inputs = [instruction_prefix + " " + s for s in eval_batch["text"]]
-            test_inputs = tokenizer(orig_inputs, max_length=128, 
-                truncation=True, padding=True, return_tensors="pt").to(device)
-            test_outputs = model.generate(**test_inputs, max_new_tokens=128, do_sample=False)
-            test_outputs_detok = tokenizer.batch_decode(test_outputs, skip_special_tokens=True)
-            for testout in test_outputs_detok:
-                O.write(testout + "\n")
-
-            if i <= 3:
-                logging.info(f"{i}:")
-                logging.info(f"original_inputs: {orig_inputs}")
-                logging.info(f"inputs: {test_inputs}")
-                logging.info(f"inputlen: {test_inputs['input_ids'][0].shape} {test_inputs['input_ids'][1].shape}")
-                logging.info(f"outputs: {test_outputs}")
-                logging.info(f"detokenized outputs w/ special token: {tokenizer.batch_decode(test_outputs)}")
-
-    end_time = time.time()
-    logging.info(f"Testing - Elapsed time for {len(eval_data)} sentences in {i+1} batches: {end_time-start_time:.1f}s")
+register_configs()
 
 if __name__ == "__main__":
     main()

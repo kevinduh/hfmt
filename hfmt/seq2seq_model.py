@@ -133,6 +133,35 @@ def encode(batch, tokenizer, cfg, model_type):
     return enc
 
 
+def shift_right(labels, pad_token_id, decoder_start_token_id):
+    """Decoder inputs from labels, as the models' own ``shift_tokens_right`` does: the start token first, the labels
+    moved one place right, the loss mask (-100) replaced by pad."""
+    shifted = labels.new_full(labels.shape, pad_token_id)
+    shifted[:, 1:] = labels[:, :-1]
+    shifted[:, 0] = decoder_start_token_id
+    return shifted.masked_fill(shifted == -100, pad_token_id)
+
+
+def collator(tokenizer, model):
+    """``DataCollatorForSeq2Seq``, plus ``decoder_input_ids`` for models that can't make them from the labels
+    themselves (M2M100/NLLB have no ``prepare_decoder_input_ids_from_labels``; Marian has). Needed with label
+    smoothing: the Trainer then takes ``labels`` out of the batch before the forward pass, and without labels an
+    M2M100 model gets no decoder input at all."""
+    from transformers import DataCollatorForSeq2Seq
+
+    base = DataCollatorForSeq2Seq(tokenizer, model=model)
+    if hasattr(model, "prepare_decoder_input_ids_from_labels"):
+        return base
+    pad, start = model.config.pad_token_id, model.config.decoder_start_token_id
+
+    def collate(features):
+        batch = base(features)
+        batch["decoder_input_ids"] = shift_right(batch["labels"], pad, start)
+        return batch
+
+    return collate
+
+
 def inference_on_eval_data(tokenizer, model, eval_data, predictions_file, device, prefix, decode, text_field="text"):
     """The encoder-decoder counterpart of ``mt_model.inference_on_eval_data`` (same arguments; ``prefix`` is
     ``source_prefix``): right padding, sources cut at ``decode.max_length`` (and at the model's positions), the whole

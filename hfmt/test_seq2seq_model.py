@@ -99,6 +99,30 @@ def test_decode_test_sets_scores_a_file():
     assert open(os.path.join(tmp, "test1.pred.trg")).read().splitlines() == ZERO_SHOT[NLLB]
 
 
+def test_collator_gives_the_models_own_decoder_inputs():
+    """M2M100 (no prepare_decoder_input_ids_from_labels): our decoder_input_ids equal the model's own shift; Marian
+    keeps DataCollatorForSeq2Seq's. The loss with them equals the model's loss from labels alone."""
+    from transformers.models.m2m_100.modeling_m2m_100 import shift_tokens_right
+    pairs = [PAIR, ("Das Kind lacht.", "The child laughs.")]
+    for checkpoint in (M2M, MARIAN):
+        cfg = config(checkpoint)
+        tok = load_tokenizer(checkpoint, cfg)
+        model, _ = load_base_model(cfg, "cuda")
+        model.eval()
+        model_type = model.config.model_type
+        features = [{k: v[0] for k, v in seq2seq_model.encode({"src": [s], "trg": [t]}, tok, cfg, model_type).items()
+                     if k != "cut"} for s, t in pairs]
+        batch = seq2seq_model.collator(tok, model)(features)
+        expected = shift_tokens_right(batch["labels"], model.config.pad_token_id, model.config.decoder_start_token_id)
+        assert torch.equal(batch["decoder_input_ids"], expected), checkpoint
+        batch = {k: v.to("cuda") for k, v in batch.items()}
+        with torch.no_grad():
+            with_inputs = model(**batch).loss
+            from_labels = model(**{k: v for k, v in batch.items() if k != "decoder_input_ids"}).loss
+        assert torch.allclose(with_inputs, from_labels), (checkpoint, with_inputs, from_labels)
+        del model
+
+
 def test_scratch_weights_and_lora_precision():
     pretrained, _ = load_base_model(config(MARIAN), "cuda")
     scratch, _ = load_base_model(config(MARIAN, init="scratch"), "cuda")

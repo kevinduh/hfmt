@@ -137,24 +137,45 @@ Findings:
 
 ## D. Training script (plan §2, §4, R5 to R8)
 
-- [ ] `hfmt/train_seq2seq.py` (replaces the old file): Hydra main as `sft_translation.py`; forced train keys applied again;
+- [x] `hfmt/train_seq2seq.py` (replaces the old file): Hydra main as `sft_translation.py`; forced train keys applied again;
       `set_seed`; pairs loaded as in SFT; `encode` with a logged count of lines cut by `max_length`; `Trainer` with
       `TrainingArguments` and `DataCollatorForSeq2Seq`; `inspect_first_batch`; `make_mt_callback` with the source prefix;
       `train` (resume); `save_model`; `model_dev_check`; test decoding; W&B numbers only through `init_wandb`.
-- [ ] Made-up check experiment in `features/20_seq2seq/check/` (its own `dataset.yaml`, 200 made-up pairs; dev = the training
+      Seeds: the Trainer seeds from `train.seed`; scratch weights are seeded in `seq2seq_model.load_model`.
+      Found by the first GPU run: with label smoothing the Trainer takes `labels` out of the batch before the forward
+      pass, and M2M100/NLLB (no `prepare_decoder_input_ids_from_labels`, unlike Marian) then get no decoder input
+      ("You cannot specify both decoder_input_ids and decoder_inputs_embeds"). `seq2seq_model.collator` adds
+      `decoder_input_ids` for them; `test_collator_gives_the_models_own_decoder_inputs` checks they equal the model's
+      own `shift_tokens_right` and give the same loss.
+- [x] Made-up check experiment in `features/20_seq2seq/check/` (its own `dataset.yaml`, 200 made-up pairs; dev = the training
       pairs, so a model that learned them scores 100).
+      Done as a generator instead: `features/20_seq2seq/make_check_data.py <folder>` writes the 200 pairs, a `dataset.yaml`
+      with absolute paths and three experiments (marian scratch, nllb full, m2m100 lora) outside version control
+      (used: `outputs/p20_d/`).
 
 **Done when**
-- [ ] [cluster] opus-mt from scratch on the made-up set reaches dev `sp_bleu` 100 and `model_dev_check: ok`; hypotheses have
+- [x] [cluster] opus-mt from scratch on the made-up set reaches dev `sp_bleu` 100 and `model_dev_check: ok`; hypotheses have
       the references' lengths (R6).
-- [ ] [cluster] NLLB and M2M100 fine-tuned (pretrained) on the made-up set: dev BLEU rises above their zero-shot score on it;
+      1500 steps: dev and test `sp_bleu` 100 from step 250 on, `model/` = step 250, `model_dev_check: ok`; all 200 test
+      hypotheses equal the references.
+- [x] [cluster] NLLB and M2M100 fine-tuned (pretrained) on the made-up set: dev BLEU rises above their zero-shot score on it;
       `model_dev_check: ok`; `training_info.yaml`'s step is the best dev BLEU step in `trainer_state.json`.
-- [ ] [cluster] Resume: a run stopped after its first checkpoint and launched again from `run_config.yaml` continues from that
+      Zero-shot NLLB (`launch.sh inf` of the experiment) on the test file: `sp_bleu` 44.70. After 200 steps, NLLB full and
+      M2M100 LoRA (1,179,648 trainable parameters): 100 at every evaluation; `model/` = step 50 = `best_global_step`;
+      `model_dev_check: ok`; forced_bos 256047 / 128022 in the logs.
+- [x] [cluster] Resume: a run stopped after its first checkpoint and launched again from `run_config.yaml` continues from that
       step, ends at `max_steps`, and its `log_history` has no step twice.
-- [ ] [cluster] The same config run twice from scratch gives the same loss at step 10 (seed, plan §3).
-- [ ] [cluster] W&B check: one run with `WANDB_MODE=offline` and a made-up marker word in the training pairs; the marker is not
+      Stopped during step 300 (checkpoints 100-300, no `model/`); the relaunch logged "Resume ... True", loaded
+      `checkpoint-300`, evaluated step 400 only and ended at 400; loss steps 50..400 and eval steps 100..400 each once.
+- [x] [cluster] The same config run twice from scratch gives the same loss at step 10 (seed, plan §3).
+      Both 8.155 at step 10, eval_loss 6.948431968688965 at step 20.
+- [x] [cluster] W&B check: one run with `WANDB_MODE=offline` and a made-up marker word in the training pairs; the marker is not
       in the run's `wandb/` folder.
-- [ ] The check runs' folders are deleted afterwards, except the one E needs.
+      The marker is in 5 local files (log, predictions) and in none of the 36 under `wandb/`; the offline run holds
+      `test/test1/sp_bleu`, `dev/model/sp_bleu` and `eval/loss`, no `output.log`, no source or target words.
+- [x] The check runs' folders are deleted afterwards, except the one E needs.
+      Kept for E: `outputs/p20_d/outputs/seq2seq_nllb_finetune` (with its zero-shot `base_ckpt_inf/`) and
+      `seq2seq_m2m100_lora`, their `checkpoint-*` folders removed.
 
 ## E. Inference and merge (plan §1, Q5)
 
